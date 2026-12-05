@@ -1,0 +1,65 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: FM_0336_City_Brickwall_Old_D__sharedassets248_38
+  m_Shader: {fileID: 4800000, guid: d4040033321556d69fc7c56aca688278, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 1
+  m_CustomRenderQueue: 2000
+  stringTagMap:
+    RenderType: Opaque
+  disabledShaderPasses: []
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _Mask:
+        m_Texture: {fileID: 2800000, guid: b4a56692a5fb5989b579b4e63d2716fa, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: 428fa27d2e7c5dea899a9421a01ea7ae, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Layer1:
+        m_Texture: {fileID: 2800000, guid: 02fab1524480588eaabf6edfe47ba8b3, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Layer2:
+        m_Texture: {fileID: 2800000, guid: 428fa27d2e7c5dea899a9421a01ea7ae, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Smoothness: 0.2
+    - _Metallic: 0.0
+    - _Surface: 0
+    - _AlphaClip: 0
+    - _Cutoff: 0.5
+    - _Blend: 0
+    - _SrcBlend: 1
+    - _DstBlend: 0
+    - _SrcBlendAlpha: 1
+    - _DstBlendAlpha: 0
+    - _ZWrite: 1
+    - _Cull: 0
+    - _QueueOffset: 0
+    - _ReceiveShadows: 1
+    - _WorkflowMode: 1
+    - _Exponent: 4
+    m_Colors:
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _Tint0: {r: 0.929, g: 0.8106, b: 0.674, a: 1}
+    - _Tint1: {r: 0.915, g: 0.8546, b: 0.8157, a: 1}
+    - _Tint2: {r: 0.7116, g: 0.7555, b: 0.766, a: 1}
+  m_BuildTextureStacks: []

@@ -1,0 +1,65 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: FM_0107_Factory_Brick_block_01_D__sharedassets5_616
+  m_Shader: {fileID: 4800000, guid: d4040033321556d69fc7c56aca688278, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 1
+  m_CustomRenderQueue: 2000
+  stringTagMap:
+    RenderType: Opaque
+  disabledShaderPasses: []
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _Mask:
+        m_Texture: {fileID: 2800000, guid: 0f807ca1b8b25e4cb30e57f528290e0c, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: 347093e9c95c5669bc61857e801ee41c, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Layer1:
+        m_Texture: {fileID: 2800000, guid: 2c00018726505a4dad8b54c400fecbb2, type: 3}
+        m_Scale: {x: 1.1, y: 1.1}
+        m_Offset: {x: 0, y: 1}
+    - _Layer2:
+        m_Texture: {fileID: 2800000, guid: 9eb82b74fe675712b042f8329d41f59b, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Smoothness: 0.2
+    - _Metallic: 0.0
+    - _Surface: 0
+    - _AlphaClip: 0
+    - _Cutoff: 0
+    - _Blend: 0
+    - _SrcBlend: 1
+    - _DstBlend: 0
+    - _SrcBlendAlpha: 1
+    - _DstBlendAlpha: 0
+    - _ZWrite: 1
+    - _Cull: 0
+    - _QueueOffset: 0
+    - _ReceiveShadows: 1
+    - _WorkflowMode: 1
+    - _Exponent: 8.5
+    m_Colors:
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _Tint0: {r: 1, g: 1, b: 1, a: 1}
+    - _Tint1: {r: 0.95, g: 0.95, b: 0.95, a: 1}
+    - _Tint2: {r: 0.9451, g: 1, b: 0.9, a: 1}
+  m_BuildTextureStacks: []

@@ -1,0 +1,65 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: FM_0227_plite_tile__sharedassets14_62
+  m_Shader: {fileID: 4800000, guid: d4040033321556d69fc7c56aca688278, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 1
+  m_CustomRenderQueue: 2000
+  stringTagMap:
+    RenderType: Opaque
+  disabledShaderPasses: []
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _Mask:
+        m_Texture: {fileID: 2800000, guid: e0090c4e2e5157e4b3cc116968efb7b9, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: d11140879d2a5dea9c731688d5afbcf6, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Layer1:
+        m_Texture: {fileID: 2800000, guid: e4a45550ce1c5f11b9275e614ef3e073, type: 3}
+        m_Scale: {x: 1.5, y: 1.5}
+        m_Offset: {x: 0, y: 1}
+    - _Layer2:
+        m_Texture: {fileID: 2800000, guid: 0f6fcdff42c05f67a09392cfcc9ed270, type: 3}
+        m_Scale: {x: 1.5, y: 1.5}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Smoothness: 0.2
+    - _Metallic: 0.0
+    - _Surface: 0
+    - _AlphaClip: 0
+    - _Cutoff: 0.5
+    - _Blend: 0
+    - _SrcBlend: 1
+    - _DstBlend: 0
+    - _SrcBlendAlpha: 1
+    - _DstBlendAlpha: 0
+    - _ZWrite: 1
+    - _Cull: 0
+    - _QueueOffset: 0
+    - _ReceiveShadows: 1
+    - _WorkflowMode: 1
+    - _Exponent: 4
+    m_Colors:
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _Tint0: {r: 0.6698, g: 0.6667, b: 0.6667, a: 1}
+    - _Tint1: {r: 1, g: 1, b: 1, a: 1}
+    - _Tint2: {r: 0.9245, g: 0.9245, b: 0.9245, a: 1}
+  m_BuildTextureStacks: []
