@@ -7,19 +7,20 @@ using UnityEngine.Animations.Rigging;
 public sealed class FootGroundingConstraint : RigConstraint<FootGroundingJob, FootGroundingData, FootGroundingBinder>
 {
     // 动画系统在全身接管或停用时撤回贴地影响，并让下一次启用重新采样。
-    internal void SetInfluence(float influence)
+    internal void SetInfluence(float influence, Vector2 contacts)
     {
         bool active = isActiveAndEnabled && influence > 0f;
         if (active != data.sampling)
             data.generation++;
         data.sampling = active;
+        data.footContacts = contacts;
         weight = active ? influence : 0f;
     }
 
     // 断开或停用采样时释放两条腿，避免目标代理停在上一次命中点。
     private void OnDisable()
     {
-        SetInfluence(0f);
+        SetInfluence(0f, Vector2.zero);
         data.left.EnableTargets(false);
         data.right.EnableTargets(false);
     }
@@ -68,20 +69,20 @@ public struct SolePoints
     };
 }
 
-// 维护动画求解所需的骨架、物理探测和基础层接触曲线绑定。
+// 维护骨架和地面探测配置，接收当前地面姿势的双脚接触权重。
 [Serializable]
 public struct FootGroundingData : IAnimationJobData
 {
     public CapsuleCollider capsule;
     public Transform pelvis;
     public GroundFootBinding left, right;
-    public GroundFootContacts contacts;
+    [NonSerialized] public Vector2 footContacts;
     public FootGroundProbe probe;
     [NonSerialized] public bool sampling;
     [NonSerialized] public int generation;
 
     // 确认两条腿与主点配置均可求解。
-    public bool IsValid() => capsule && pelvis && contacts && probe != null && left.IsValid() && right.IsValid();
+    public bool IsValid() => capsule && pelvis && probe != null && left.IsValid() && right.IsValid();
 
     // 为新增约束建立默认探测配置。
     public void SetDefaultValues()
@@ -97,7 +98,7 @@ public sealed class FootGroundingBinder : AnimationJobBinder<FootGroundingJob, F
     // 绑定模型骨骼和同一动画流内的下游约束。
     public override FootGroundingJob Create(Animator animator, ref FootGroundingData data, Component component)
     {
-        data.probe.Bind(animator);
+        data.probe.Bind();
         return new FootGroundingJob
         {
             pelvis = ReadWriteTransformHandle.Bind(animator, data.pelvis),

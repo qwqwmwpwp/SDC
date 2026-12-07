@@ -15,10 +15,10 @@ public sealed class CharacterRigPose
     public LimbGoal rightHand = new LimbGoal();
 
     // 提交各部位输入；骨骼实际由模型 RigBuilder 按四层顺序求解。
-    internal void Apply(float weight)
+    internal void Apply(float weight, Vector2 footContacts)
     {
         if (grounding)
-            grounding.SetInfluence(weight);
+            grounding.SetInfluence(weight, footContacts);
         pelvis.Apply(weight);
         torso.Apply(weight);
         leftShoulder.Apply(weight);

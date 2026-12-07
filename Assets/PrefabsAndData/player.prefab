@@ -99,6 +99,20 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier:
   modelAnimator: {fileID: 7714452746910651271}
+  gaitSettings: {fileID: 11400000, guid: ec797cdadd0b4600a3eac1bbd7eba7d1, type: 2}
+  controllerGaits:
+  - {fileID: -4321779066546965491, guid: 432038c1e3365217ad05b7d670b59cf5, type: 3}
+  - {fileID: -4321779066546965491, guid: e7ec51f00e5f55ea9e593355955640d8, type: 3}
+  - {fileID: -4321779066546965491, guid: 9479f7a3abce59489de4c4a7f917e5a4, type: 3}
+  - {fileID: -4321779066546965491, guid: cf84c1ea52f052689e9774596503a493, type: 3}
+  - {fileID: -4321779066546965491, guid: 47bed78bf1255891a035d7133956af4d, type: 3}
+  - {fileID: -4321779066546965491, guid: 0ae9bd1ae7665ccab9f47f3f66e87e05, type: 3}
+  - {fileID: -4321779066546965491, guid: e0012690cedb5ec8b256128acdd9fc13, type: 3}
+  - {fileID: -4321779066546965491, guid: 0b3bbaa95c5e5a4fbf5558da083cad92, type: 3}
+  - {fileID: -4321779066546965491, guid: 898134cef39a581fb3fd340ac71dc879, type: 3}
+  - {fileID: -4321779066546965491, guid: 978462180a2354cab65479ac1f9bbdf0, type: 3}
+  - {fileID: -4321779066546965491, guid: 4e42fb6707b95c879530890c4f1b9c8d, type: 3}
+  - {fileID: -4321779066546965491, guid: f15167c4b720565593a7d0a8957c7384, type: 3}
   rigPose:
     grounding: {fileID: 7300610001}
     pelvis:
@@ -1425,7 +1439,6 @@ MonoBehaviour:
         forefoot: {x: -0.0930007, y: 0.1385968, z: -0.0066567}
         toe: {x: -0.0923498, y: 0.2015096, z: -0.0099057}
         outside: {x: -0.0927623, y: 0.1409152, z: 0.0382829}
-    contacts: {fileID: 11400000, guid: ec797cdadd0b4600a3eac1bbd7eba7d1, type: 2}
     probe:
       groundLayers:
         serializedVersion: 2

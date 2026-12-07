@@ -2,10 +2,13 @@ using UnityEngine;
 
 // 组装角色行为、刚体与动画，统一安排渲染帧和物理步的交接。
 [RequireComponent(typeof(Rigidbody))]
-[DefaultExecutionOrder(-5)] // 在 RigBuilder.Update 同步地面采样之前发布本帧行为。
+[DefaultExecutionOrder(-5)] // 先发布行为和模型姿势，再由相机跟随角色。
 public class Player : MonoBehaviour
 {
     [SerializeField] private Animator modelAnimator;
+    [UnityEngine.Serialization.FormerlySerializedAs("animationSet")]
+    [SerializeField] private CharacterAnimationSet gaitSettings;
+    [SerializeField, HideInInspector] private GaitFootContacts[] controllerGaits; // 由模型控制器的移动状态生成。
     [SerializeField] private CharacterRigPose rigPose = new CharacterRigPose();
     [SerializeField] private CharacterInputPipeline[] inputPipelines = System.Array.Empty<CharacterInputPipeline>();
     [SerializeField, Min(0f)] private float walkSpeed = 2f;
@@ -36,14 +39,16 @@ public class Player : MonoBehaviour
         behaviorSystem = new BehaviorSystem(new IdleBehavior(),
             new RollBehavior(command, rollSpeed, rollDuration),
             new AimBehavior(command), new MoveBehavior(command, walkSpeed, runSpeed));
-        if (modelAnimator && modelAnimator.runtimeAnimatorController)
-            characterAnimation = new CharacterAnimation(modelAnimator, rigPose);
     }
 
-    // 启用时为首帧安排默认待机。
+    // 启用时安排默认待机，并绑定当前模型的动画通道与步态标定。
     private void OnEnable()
     {
         behaviorSystem.Start();
+        if (modelAnimator && gaitSettings)
+            characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, controllerGaits, rigPose);
+        else if (modelAnimator)
+            Debug.LogError("模型缺少步态标定资源。", this);
     }
 
     // 先发布本帧输入，再更新行为并派发运动和表现。
@@ -101,5 +106,6 @@ public class Player : MonoBehaviour
         characterPhysics.Target = default;
         characterPhysics.ResetMotion();
         characterAnimation?.Reset();
+        characterAnimation = null;
     }
 }

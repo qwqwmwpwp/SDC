@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -17,17 +16,14 @@ public sealed class FootGroundProbe
     [SerializeField, Min(0.01f)] private float maxPelvisAdjustSpeed = 1f; // 骨盆下降和回升共用的速度上限，单位为米/秒。
     [SerializeField, Min(0.001f)] private float surfaceFadeTime = 0.08f;
 
-    private Animator animator;
     private RaycastHit[] hits = new RaycastHit[8];
-    private readonly List<AnimatorClipInfo> activeClips = new List<AnimatorClipInfo>(12);
     private Vector3 previousPosition;
     private Quaternion previousRotation;
     private int lastFrame = -1;
 
     // 重新建图时清除上次求值的时空基准。
-    internal void Bind(Animator model)
+    internal void Bind()
     {
-        animator = model;
         lastFrame = -1;
     }
 
@@ -52,7 +48,7 @@ public sealed class FootGroundProbe
         float minUp = Mathf.Cos(maxSlope * Mathf.Deg2Rad);
         bool grounded = data.sampling && data.capsule.enabled && radius > 0f &&
             Cast(scene, root, origin, radius, 0.16f, minUp, float.PositiveInfinity, out _);
-        Vector2 contact = grounded ? data.contacts.Read(animator, activeClips) : Vector2.zero;
+        Vector2 contact = grounded ? data.footContacts : Vector2.zero;
 
         for (int side = 0; side < 2; ++side)
         {
