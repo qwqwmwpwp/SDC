@@ -9,7 +9,7 @@ public sealed class CharacterCommand
     public Vector3 MoveDirection => current.MoveDirection;
     public Vector3 AimDirection => current.AimDirection;
     public bool WantsAim => current.WantsAim;
-    public bool WantsRun => current.WantsRun;
+    public bool WantsWalk => current.WantsWalk;
     public bool WantsRoll => pendingRoll.HasValue;
 
     // 在所有管线登记完毕后发布输入，点按只锁存第一份尚未消费的现场。

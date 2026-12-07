@@ -21,7 +21,13 @@ AnimatorController:
     m_DefaultInt: 0
     m_DefaultBool: 0
     m_Controller: {fileID: 9100000}
-  - m_Name: TurnRate
+  - m_Name: WalkTurnWeight
+    m_Type: 1
+    m_DefaultFloat: 0
+    m_DefaultInt: 0
+    m_DefaultBool: 0
+    m_Controller: {fileID: 9100000}
+  - m_Name: RunTurnWeight
     m_Type: 1
     m_DefaultFloat: 0
     m_DefaultInt: 0
@@ -149,7 +155,7 @@ BlendTree:
   m_Childs:
   - serializedVersion: 2
     m_Motion: {fileID: 7400002, guid: cdc07abc677a8204b8df61732ee972d8, type: 3}
-    m_Threshold: -28.81
+    m_Threshold: -1
     m_Position: {x: 0, y: 0}
     m_TimeScale: 1
     m_CycleOffset: 0
@@ -165,16 +171,16 @@ BlendTree:
     m_Mirror: 0
   - serializedVersion: 2
     m_Motion: {fileID: 7400002, guid: afa5e3a31bd4d264492cd56194866e22, type: 3}
-    m_Threshold: 28.43
+    m_Threshold: 1
     m_Position: {x: 0, y: 0}
     m_TimeScale: 1
     m_CycleOffset: 0
     m_DirectBlendParameter: ForwardSpeed
     m_Mirror: 0
-  m_BlendParameter: TurnRate
+  m_BlendParameter: WalkTurnWeight
   m_BlendParameterY: ForwardSpeed
-  m_MinThreshold: -28.81
-  m_MaxThreshold: 28.43
+  m_MinThreshold: -1
+  m_MaxThreshold: 1
   m_UseAutomaticThresholds: 0
   m_NormalizedBlendValues: 0
   m_BlendType: 0
@@ -188,7 +194,7 @@ BlendTree:
   m_Childs:
   - serializedVersion: 2
     m_Motion: {fileID: 7400002, guid: f930a3aa31f7e4847ac9a68093057b85, type: 3}
-    m_Threshold: -70.93
+    m_Threshold: -1
     m_Position: {x: 0, y: 0}
     m_TimeScale: 1
     m_CycleOffset: 0
@@ -204,16 +210,16 @@ BlendTree:
     m_Mirror: 0
   - serializedVersion: 2
     m_Motion: {fileID: 7400002, guid: 35c31251c0d3b9e43a3168aa9e9a4e43, type: 3}
-    m_Threshold: 70.93
+    m_Threshold: 1
     m_Position: {x: 0, y: 0}
     m_TimeScale: 1
     m_CycleOffset: 0
     m_DirectBlendParameter: ForwardSpeed
     m_Mirror: 0
-  m_BlendParameter: TurnRate
+  m_BlendParameter: RunTurnWeight
   m_BlendParameterY: ForwardSpeed
-  m_MinThreshold: -70.93
-  m_MaxThreshold: 70.93
+  m_MinThreshold: -1
+  m_MaxThreshold: 1
   m_UseAutomaticThresholds: 0
   m_NormalizedBlendValues: 0
   m_BlendType: 0

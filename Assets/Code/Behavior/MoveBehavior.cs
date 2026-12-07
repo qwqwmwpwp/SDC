@@ -9,7 +9,7 @@ public sealed class MoveBehavior : BehaviorBase
     public override ActionIntent Animation => new ActionIntent(CharacterAction.Ground);
     public override bool AllowsFacingOverride => true;
     public override MotionTarget Motion => new MotionTarget(
-        command.MoveDirection * (command.WantsRun ? runSpeed : walkSpeed), command.MoveDirection);
+        command.MoveDirection * (command.WantsWalk ? walkSpeed : runSpeed), command.MoveDirection);
 
     // 保存移动输入和走跑速度，申请下半身。
     public MoveBehavior(CharacterCommand command, float walkSpeed, float runSpeed) : base(BehaviorParts.LowerBody)

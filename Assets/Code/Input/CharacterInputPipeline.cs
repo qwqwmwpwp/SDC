@@ -5,7 +5,7 @@ public struct CharacterInputFrame
 {
     public Vector3 MoveDirection;
     public Vector3 AimDirection;
-    public bool WantsRun;
+    public bool WantsWalk;
     public bool WantsAim;
     public bool RollPressed;
 }

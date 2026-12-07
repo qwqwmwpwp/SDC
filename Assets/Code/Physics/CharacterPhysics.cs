@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // 保存最近物理步得到的局部水平速度和绕世界竖轴的转速。
@@ -16,24 +17,136 @@ public readonly struct MotionSnapshot
     }
 }
 
-// 使用动态刚体执行水平运动目标并读取模拟结果。
+// 管理角色的主动移动、地面制动和沿坡重力。
 public sealed class CharacterPhysics
 {
     private readonly Rigidbody body;
+    private readonly List<ContactPoint> contacts = new List<ContactPoint>(8);
+    private Vector3 movementVelocity; // 主动移动的速度记录，松手站稳时同步为制动后的实际切向速度。
+    private Vector3 gravityVelocity; // 尚未被支撑抵消的重力增量，用于着地交接。
     public MotionTarget Target { private get; set; }
     public Vector3 Forward => body.rotation * Vector3.forward;
 
     // 绑定竖直角色根节点上的刚体。
     public CharacterPhysics(Rigidbody body) => this.body = body;
 
-    // 每个固定步只修正距离目标尚缺的水平速度，并限制转身幅度。
-    public void Step(float seconds, float acceleration, float braking, float turnRate)
+    // 用本步的碰撞点替换同一外部碰撞体的旧接触。
+    public void UpdateContacts(Collision collision)
     {
-        Vector3 horizontal = Vector3.ProjectOnPlane(body.velocity, Vector3.up);
-        float response = Target.Velocity.sqrMagnitude < horizontal.sqrMagnitude ? braking : acceleration;
-        Vector3 change = Vector3.ClampMagnitude(Target.Velocity - horizontal, response * seconds);
-        body.AddForce(change, ForceMode.VelocityChange);
+        RemoveContacts(collision.collider);
+        for (int i = 0; i < collision.contactCount; i++)
+            contacts.Add(collision.GetContact(i));
+    }
 
+    // 释放已经结束的碰撞对，不影响角色同时接触的其他表面。
+    public void RemoveContacts(Collider other)
+    {
+        for (int i = contacts.Count - 1; i >= 0; i--)
+        {
+            if (contacts[i].otherCollider == other)
+                contacts.RemoveAt(i);
+        }
+    }
+
+    // 停用时释放接触和本次控制期间累积的速度记录。
+    public void ResetMotion()
+    {
+        contacts.Clear();
+        movementVelocity = Vector3.zero;
+        gravityVelocity = Vector3.zero;
+    }
+
+    // 按移动目标与承重状态选择制动速度，将本步移动和支撑的速度变化一次提交给刚体。
+    public void Step(float seconds, float acceleration, float resistance, float groundSupport, float turnRate)
+    {
+        Vector3 gravityStep = body.useGravity ? Physics.gravity * seconds : Vector3.zero;
+        Vector3 support = ReadSupport(body.velocity + gravityStep);
+        Vector3 supportChange = ResolveGravity(gravityStep, support, groundSupport * seconds,
+            out bool canStand, out Vector3 landingRecovery);
+        Vector3 plane = support == Vector3.zero ? Vector3.up : support;
+        Vector3 target = Target.Velocity;
+        bool brakeOnGround = canStand && target == Vector3.zero;
+
+        // 松手时读取上一步物理解算的实际速度；若本步正回收落地残速，只同步速度，下一步再制动。
+        Vector3 source = brakeOnGround ? body.velocity - landingRecovery : movementVelocity;
+        Vector3 previous = Vector3.ProjectOnPlane(source, plane);
+        float brakeStep = brakeOnGround && landingRecovery.sqrMagnitude > 0f ? 0f : resistance * seconds;
+        movementVelocity = Vector3.MoveTowards(previous, Vector3.zero, brakeStep);
+        if (target != Vector3.zero)
+        {
+            Vector3 direction = Vector3.ProjectOnPlane(target, plane).normalized;
+            movementVelocity = Vector3.MoveTowards(movementVelocity, direction * target.magnitude, acceleration * seconds);
+        }
+
+        body.AddForce(movementVelocity - previous + supportChange, ForceMode.VelocityChange);
+        Turn(seconds, turnRate);
+    }
+
+    // 根据接触校正已被碰撞挡住的移动分量，并从脚下承重接触中选取支撑面。
+    private Vector3 ReadSupport(Vector3 freeVelocity)
+    {
+        Vector3 center = body.worldCenterOfMass;
+        Vector3 support = Vector3.zero;
+        float bestUp = 0.001f; // 排除竖墙法线中的浮点误差。
+        for (int i = contacts.Count - 1; i >= 0; i--)
+        {
+            ContactPoint contact = contacts[i];
+            Collider other = contact.otherCollider;
+            if (!other || !other.enabled || !other.gameObject.activeInHierarchy)
+            {
+                contacts.RemoveAt(i);
+                continue;
+            }
+
+            Vector3 normal = contact.normal;
+            if (Vector3.Dot(freeVelocity, normal) > 0f)
+                continue;
+            if (Vector3.Dot(movementVelocity, normal) < 0f)
+                movementVelocity = Vector3.ProjectOnPlane(movementVelocity, normal);
+            if (Vector3.Dot(gravityVelocity, normal) < 0f)
+                gravityVelocity = Vector3.ProjectOnPlane(gravityVelocity, normal);
+            if (contact.point.y < center.y && normal.y > bestUp)
+            {
+                support = normal;
+                bestUp = normal.y;
+            }
+        }
+        return support;
+    }
+
+    // 求支撑的速度变化，并向移动逻辑提供可站稳判定和本步收回的沿坡重力速度。
+    private Vector3 ResolveGravity(Vector3 gravityStep, Vector3 support, float supportBudget,
+        out bool canStand, out Vector3 landingRecovery)
+    {
+        canStand = false;
+        landingRecovery = Vector3.zero;
+        if (support == Vector3.zero)
+        {
+            gravityVelocity += gravityStep;
+            return Vector3.zero;
+        }
+
+        Vector3 alongSlope = Vector3.ProjectOnPlane(gravityStep, support);
+        Vector3 held = Vector3.ClampMagnitude(alongSlope, supportBudget);
+        gravityVelocity = Vector3.ProjectOnPlane(gravityVelocity, support);
+        canStand = alongSlope.sqrMagnitude <= supportBudget * supportBudget;
+        if (!canStand)
+        {
+            gravityVelocity += alongSlope - held;
+            return -held;
+        }
+
+        // 只收回已记录且仍在刚体中同向存在的重力速度，避免反向拉动或吞掉额外推力。
+        Vector3 direction = gravityVelocity.normalized;
+        float remaining = Vector3.Dot(body.velocity - movementVelocity, direction);
+        landingRecovery = direction * Mathf.Clamp(remaining, 0f, gravityVelocity.magnitude);
+        gravityVelocity = Vector3.zero;
+        return -held - landingRecovery;
+    }
+
+    // 按转速上限绕世界竖轴转向行为指定的朝向。
+    private void Turn(float seconds, float turnRate)
+    {
         float angle = Target.Facing.sqrMagnitude > 0f
             ? Vector3.SignedAngle(Forward, Target.Facing, Vector3.up) : 0f;
         float yaw = Mathf.Clamp(angle / seconds, -turnRate, turnRate) * Mathf.Deg2Rad;
