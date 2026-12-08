@@ -7,7 +7,6 @@ using UnityEngine.Animations.Rigging;
 [DefaultExecutionOrder(100)] // 在角色及常规武器 Update 之后、Animator 求值之前提交握点。
 public sealed class CharacterWeaponMount : MonoBehaviour
 {
-    [SerializeField] private WeaponGrips startingWeapon;
     [SerializeField] private TwoBoneIKConstraint leftArm;
     [SerializeField] private TwoBoneIKConstraint rightArm;
     [SerializeField] private WeaponAimConstraint aim;
@@ -18,28 +17,38 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     public WeaponGrips Equipped => equipped;
     internal bool NeedsAimPoint => isActiveAndEnabled && aim && equipped && equipped.AimAxis && aimInfluence > 0f;
 
-    // 在首个姿态求值前装上角色预设的武器。
-    private void Awake()
-    {
-        if (startingWeapon && !TryEquip(startingWeapon))
-            Debug.LogError("初始武器缺少双手握点，或角色的手臂目标未正确绑定。", this);
-    }
+    // 在背包提交前检查武器和挂点能否共同提供双手标定。
+    internal bool CanEquip(WeaponGrips prefab) => prefab && prefab.HasBothGrips() && HasTarget(leftArm) &&
+        HasTarget(rightArm) && leftArm.data.target != rightArm.data.target;
 
     // 校验两侧绑定后才替换当前实例，失败时保留原武器和握姿。
     public bool TryEquip(WeaponGrips prefab)
     {
-        if (!prefab || !prefab.HasBothGrips() || !HasTarget(leftArm) || !HasTarget(rightArm) ||
-            leftArm.data.target == rightArm.data.target)
+        if (!CanEquip(prefab))
             return false;
 
         WeaponGrips next = Instantiate(prefab, transform, false);
         next.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+        Attach(next);
+        return true;
+    }
+
+    // 接收已经对齐到此挂点的原版装备实例，成功后由挂点管理其生命周期。
+    internal bool TryAttach(WeaponGrips instance)
+    {
+        if (!CanEquip(instance) || instance.transform.parent != transform) return false;
+        Attach(instance);
+        return true;
+    }
+
+    // 切换双手目标、瞄准轴及挂点拥有的模型。
+    private void Attach(WeaponGrips next)
+    {
         next.BindLeftFingers(leftArm.data.tip);
         Unequip();
         equipped = next;
         SyncWeaponMarkers();
         SetPoseInfluence(poseInfluence, aimInfluence);
-        return true;
     }
 
     // 先释放双手，再隐藏并销毁旧武器，防止本帧残留握姿或模型。

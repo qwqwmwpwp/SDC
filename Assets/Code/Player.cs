@@ -31,6 +31,8 @@ public class Player : MonoBehaviour
     private BehaviorSystem behaviorSystem;
     private CharacterPhysics characterPhysics;
     private CharacterAnimation characterAnimation;
+    private LocalRoleBackpack backpack;
+    internal bool InventoryOpen => backpack && backpack.IsOpen;
     internal ShoulderCameraRig View { get; set; } // 由绑定本角色的肩视角在启停时登记。
     public BehaviorSlots CurrentBehaviors => behaviorSystem?.Current ?? default;
     public CharacterRigPose RigPose => rigPose;
@@ -39,6 +41,7 @@ public class Player : MonoBehaviour
     // 为每个角色创建独立行为实例，并绑定预制体的物理和动画组件。
     private void Awake()
     {
+        backpack = GetComponent<LocalRoleBackpack>();
         characterPhysics = new CharacterPhysics(GetComponent<Rigidbody>());
         behaviorSystem = new BehaviorSystem(new IdleBehavior(),
             new AimBehavior(command), new MoveBehavior(command, walkSpeed, runSpeed));
@@ -85,6 +88,7 @@ public class Player : MonoBehaviour
             if (pipeline && pipeline.isActiveAndEnabled)
                 pipeline.Collect(forward, View, ref frame);
         }
+        frame.WantsAim &= !InventoryOpen && WeaponMount && WeaponMount.Equipped && WeaponMount.Equipped.AimAxis;
         command.Apply(frame);
     }
 

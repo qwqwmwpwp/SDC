@@ -1,0 +1,69 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a35596ccb28c4b498ee0de9a266af7d7, type: 3}
+  m_Name: GameplayTags
+  m_EditorClassIdentifier:
+  paths:
+  - FragmentTags.Consumable.ConsumableFragment
+  - FragmentTags.Consumable.UseDefinition
+  - FragmentTags.Consume.Heal
+  - FragmentTags.Default.AssemblySizeDefinition
+  - FragmentTags.Default.Description
+  - FragmentTags.Default.GridFragment
+  - FragmentTags.Default.IconFragment
+  - FragmentTags.Default.ItemAssemblyDefinition
+  - FragmentTags.Default.StackableFragment
+  - FragmentTags.Equip.AmmoDefinition
+  - FragmentTags.Equip.Armor
+  - FragmentTags.Equip.AttachmentDefinition
+  - FragmentTags.Equip.Damage
+  - FragmentTags.Equip.EquipmentFragment
+  - FragmentTags.Equip.MagazineDefinition
+  - FragmentTags.Equip.WeaponDefinition
+  - GameItems.Ammo.Rifle
+  - GameItems.Ammo.Rifle.Standard
+  - GameItems.Attachments.Muzzle.Basic
+  - GameItems.Attachments.Optic.LowMagnification
+  - GameItems.Attachments.Optic.Mount.Basic
+  - GameItems.Consumables.Potions.Red.Small
+  - GameItems.Craftables.FireFernFruit
+  - GameItems.Equipment.Armors
+  - GameItems.Equipment.Armors.BodyArmor
+  - GameItems.Equipment.Armors.BodyArmor.Basic
+  - GameItems.Equipment.Armors.Helmet
+  - GameItems.Equipment.Armors.Helmet.Basic
+  - GameItems.Equipment.Armors.IronArmor
+  - GameItems.Equipment.Cloaks.RedCloak
+  - GameItems.Equipment.Containers.Backpack
+  - GameItems.Equipment.Containers.ChestRig
+  - GameItems.Equipment.Containers.Pocket
+  - GameItems.Equipment.Containers.SafeBox
+  - GameItems.Equipment.Weapons.Greatsword
+  - GameItems.Equipment.Weapons.MachineGun
+  - GameItems.Equipment.Weapons.Melee
+  - GameItems.Equipment.Weapons.Melee.Knife
+  - GameItems.Equipment.Weapons.Pistol
+  - GameItems.Equipment.Weapons.Pistol.Basic
+  - GameItems.Equipment.Weapons.Rifle
+  - GameItems.Equipment.Weapons.Rifle.RealMetal
+  - GameItems.Equipment.Weapons.Rifle.RealWood
+  - GameItems.Equipment.Weapons.Rifle.StyleMetal
+  - GameItems.Equipment.Weapons.Rifle.StyleWood
+  - GameItems.Equipment.Weapons.Rifle.TestA
+  - GameItems.Equipment.Weapons.Rifle.TestB
+  - GameItems.Equipment.Weapons.SMG
+  - GameItems.Equipment.Weapons.Shotgun
+  - GameItems.Equipment.Weapons.Sidearm
+  - GameItems.Equipment.Weapons.SniperRifle
+  - GameItems.Equipment.Weapons.Sword
+  - GameItems.Magazines.Rifle
+  - GameItems.Magazines.Rifle30

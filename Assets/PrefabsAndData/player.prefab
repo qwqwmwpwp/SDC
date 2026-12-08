@@ -1038,6 +1038,7 @@ GameObject:
   - component: {fileID: 4726233829102956974}
   - component: {fileID: 5792361334192230262}
   - component: {fileID: 4718838200471391068}
+  - component: {fileID: 7300650001}
   m_Layer: 0
   m_Name: player
   m_TagString: Untagged
@@ -1059,6 +1060,8 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 4462804662283176446}
+  - {fileID: 7300650011}
+  - {fileID: 7300650021}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!54 &8663444683698079102
@@ -1581,7 +1584,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: dc2586b39f2346d0a05fe2688dfb4771, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  startingWeapon: {fileID: 1002, guid: 9363bca1198d43ab8638c84df0907bdd, type: 3}
   leftArm: {fileID: 7300600040}
   rightArm: {fileID: 7300600050}
   aim: {fileID: 7300630007}
@@ -1736,3 +1738,83 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 48948dfe9d76b07488dacd46a7955fa1, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+--- !u!1001 &7300650010
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 4462804662283176445}
+    m_Modifications:
+    - target: {fileID: 500003, guid: f1322b3495de4a7ebc7a29960f5e8aac, type: 3}
+      propertyPath: slots.Array.data[8].initialItem
+      value:
+      objectReference: {fileID: 11400000, guid: 67a32bf570b847b3ad59c3ad44ad353e, type: 2}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: f1322b3495de4a7ebc7a29960f5e8aac, type: 3}
+--- !u!4 &7300650011 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 500002, guid: f1322b3495de4a7ebc7a29960f5e8aac, type: 3}
+  m_PrefabInstance: {fileID: 7300650010}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &7300650012 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 500003, guid: f1322b3495de4a7ebc7a29960f5e8aac, type: 3}
+  m_PrefabInstance: {fileID: 7300650010}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e73b06bfab4f4dfeb2ac474f7761481b, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+--- !u!1001 &7300650020
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 4462804662283176445}
+    m_Modifications: []
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
+--- !u!4 &7300650021 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 600002, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
+  m_PrefabInstance: {fileID: 7300650020}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &7300650022 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 600004, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
+  m_PrefabInstance: {fileID: 7300650020}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2a598d536ec34c40b489e04c1bbac169, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+--- !u!114 &7300650001
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3937484861260485447}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4f37586b66b94df9a06248720396706a, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  role: {fileID: 7300650012}
+  window: {fileID: 7300650022}
+  mount: {fileID: 7300620007}
+  startingRifle: {fileID: 11400000, guid: 67a32bf570b847b3ad59c3ad44ad353e, type: 2}
+  rifleGrips: {fileID: 1002, guid: 9363bca1198d43ab8638c84df0907bdd, type: 3}
+  pointerInput: {fileID: 1455365149, guid: 8fb9e28e22ae4c188c349627ed79a4d8, type: 3}

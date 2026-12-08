@@ -14,6 +14,14 @@ public sealed class WeaponGrips : MonoBehaviour
     internal Transform RightGrip => rightGrip;
     internal Transform AimAxis => aimAxis;
 
+    // 将原版装备模型的握点与瞄准轴接入本角色的双手约束。
+    internal void BindEquipmentMarkers(Transform left, Transform right, Transform axis)
+    {
+        leftGrip = left;
+        rightGrip = right;
+        aimAxis = axis;
+    }
+
     // 两个握点必须是本武器内独立的手腕标定节点。
     internal bool HasBothGrips() =>
         leftGrip && rightGrip && leftGrip != rightGrip &&

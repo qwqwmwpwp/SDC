@@ -58,8 +58,15 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         previousLock = Cursor.lockState;
         previousVisibility = Cursor.visible;
         ownsView = true;
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
+        SetInventoryCursor(player.InventoryOpen);
+    }
+
+    // 肩视角持有鼠标期间在镜头观察和背包指针之间切换。
+    internal void SetInventoryCursor(bool open)
+    {
+        if (!ownsView) return;
+        Cursor.lockState = open ? CursorLockMode.None : CursorLockMode.Locked;
+        Cursor.visible = open;
     }
 
     // 累加本帧鼠标像素位移，并将同一水平前向交给角色输入管线。
