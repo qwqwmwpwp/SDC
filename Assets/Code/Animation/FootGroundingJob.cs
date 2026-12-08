@@ -31,6 +31,7 @@ public struct FootGroundingJob : IWeightedAnimationJob
 {
     public ReadWriteTransformHandle pelvis;
     public GroundLegJob left, right;
+    public FloatProperty leftSupport, rightSupport;
     public NativeArray<GroundFootFrame> frames;
     public NativeArray<GroundPelvisState> pelvisState;
     public FloatProperty jobWeight { get; set; }
@@ -44,6 +45,8 @@ public struct FootGroundingJob : IWeightedAnimationJob
         float influence = jobWeight.Get(stream);
         var l = frames[0];
         var r = frames[1];
+        l.contact = Mathf.Clamp01(leftSupport.Get(stream));
+        r.contact = Mathf.Clamp01(rightSupport.Get(stream));
         l.captured = r.captured = influence > 0f;
         var state = pelvisState[0];
         bool needsCorrection = l.NeedsCorrection || r.NeedsCorrection;

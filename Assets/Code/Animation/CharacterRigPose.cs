@@ -7,24 +7,25 @@ using UnityEngine.Animations.Rigging;
 public sealed class CharacterRigPose
 {
     [SerializeField] private FootGroundingConstraint grounding;
+    [SerializeField] private CharacterWeaponMount weaponMount;
+    public CharacterWeaponMount WeaponMount => weaponMount;
+    public bool NeedsAimPoint => weaponMount && weaponMount.NeedsAimPoint;
     public BoneOffset pelvis = new BoneOffset();
     public BoneOffset torso = new BoneOffset();
     public BoneOffset leftShoulder = new BoneOffset();
     public BoneOffset rightShoulder = new BoneOffset();
-    public LimbGoal leftHand = new LimbGoal();
-    public LimbGoal rightHand = new LimbGoal();
 
     // 提交各部位输入；骨骼实际由模型 RigBuilder 按四层顺序求解。
-    internal void Apply(float weight, Vector2 footContacts)
+    internal void Apply(float weight, float aimWeight)
     {
         if (grounding)
-            grounding.SetInfluence(weight, footContacts);
+            grounding.SetInfluence(weight);
         pelvis.Apply(weight);
         torso.Apply(weight);
         leftShoulder.Apply(weight);
         rightShoulder.Apply(weight);
-        leftHand.Apply(weight);
-        rightHand.Apply(weight);
+        if (weaponMount)
+            weaponMount.SetPoseInfluence(weight, aimWeight);
     }
 
     // 在本帧动画给出的骨骼姿势上叠加局部位移和旋转。
@@ -46,38 +47,6 @@ public sealed class CharacterRigPose
             constraint.data.rotation = rotation;
             constraint.weight = (position == Vector3.zero && rotation == Vector3.zero)
                 ? 0f : weight * influence;
-        }
-    }
-
-    // 保存单侧手的世界空间目标和可选的肘部弯曲提示。
-    [Serializable]
-    public sealed class LimbGoal
-    {
-        [SerializeField] private TwoBoneIKConstraint chain;
-        public Transform target; // 手腕的目标世界位姿。
-        public Transform hint;
-        [Range(0f, 1f)] public float positionWeight = 1f;
-        [Range(0f, 1f)] public float rotationWeight = 1f;
-        [Range(0f, 1f)] public float hintWeight = 1f;
-
-        // 更新已绑定的目标代理，使运行时可更换目标而无需重建动画图。
-        internal void Apply(float influence)
-        {
-            if (!chain)
-                return;
-
-            float weight = target ? influence : 0f;
-            chain.weight = positionWeight > 0f || rotationWeight > 0f ? weight : 0f;
-            if (weight <= 0f)
-                return;
-
-            ref var data = ref chain.data;
-            data.target.SetPositionAndRotation(target.position, target.rotation);
-            data.targetPositionWeight = positionWeight;
-            data.targetRotationWeight = rotationWeight;
-            data.hintWeight = hint ? hintWeight * positionWeight : 0f;
-            if (hint)
-                data.hint.position = hint.position;
         }
     }
 }

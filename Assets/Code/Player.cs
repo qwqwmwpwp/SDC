@@ -8,7 +8,10 @@ public class Player : MonoBehaviour
     [SerializeField] private Animator modelAnimator;
     [UnityEngine.Serialization.FormerlySerializedAs("animationSet")]
     [SerializeField] private CharacterAnimationSet gaitSettings;
-    [SerializeField, HideInInspector] private GaitFootContacts[] controllerGaits; // 由模型控制器的移动状态生成。
+    [SerializeField, HideInInspector] private float[] gaitDurations; // 按控制器状态顺序派生的片段时长（秒）。
+    [SerializeField, HideInInspector] private float gaitStartPhase; // 参考步态的左脚接地相位。
+    [SerializeField, HideInInspector] private float gaitRightContactPhase;
+    [SerializeField, HideInInspector] private RunStopTiming[] runStops; // 按左右制动脚从控制器派生。
     [SerializeField] private CharacterRigPose rigPose = new CharacterRigPose();
     [SerializeField] private CharacterInputPipeline[] inputPipelines = System.Array.Empty<CharacterInputPipeline>();
     [SerializeField, Min(0f)] private float walkSpeed = 2f;
@@ -19,25 +22,25 @@ public class Player : MonoBehaviour
     [SerializeField, Min(0f), Tooltip("脚下支撑能够抵消的沿坡重力加速度（米/秒²）。")]
     private float groundSupport = 6f;
     [SerializeField, Min(0f)] private float turnRate = 360f;
-    [SerializeField, Min(0f)] private float rollSpeed = 3.8f;
-    [SerializeField, Min(0.01f)] private float rollDuration = 1f;
     [SerializeField, Min(0f)] private float poseFadeTime = 0.12f;
     [SerializeField, Min(0f), Tooltip("从直行混入单侧完整转向姿态的秒数，0 表示立即切换。")]
     private float turnBlendTime = 0.12f;
 
     private readonly CharacterCommand command = new CharacterCommand();
+    private readonly ReticleTarget reticle = new ReticleTarget();
     private BehaviorSystem behaviorSystem;
     private CharacterPhysics characterPhysics;
     private CharacterAnimation characterAnimation;
+    internal ShoulderCameraRig View { get; set; } // 由绑定本角色的肩视角在启停时登记。
     public BehaviorSlots CurrentBehaviors => behaviorSystem?.Current ?? default;
     public CharacterRigPose RigPose => rigPose;
+    public CharacterWeaponMount WeaponMount => rigPose.WeaponMount;
 
     // 为每个角色创建独立行为实例，并绑定预制体的物理和动画组件。
     private void Awake()
     {
         characterPhysics = new CharacterPhysics(GetComponent<Rigidbody>());
         behaviorSystem = new BehaviorSystem(new IdleBehavior(),
-            new RollBehavior(command, rollSpeed, rollDuration),
             new AimBehavior(command), new MoveBehavior(command, walkSpeed, runSpeed));
     }
 
@@ -46,7 +49,8 @@ public class Player : MonoBehaviour
     {
         behaviorSystem.Start();
         if (modelAnimator && gaitSettings)
-            characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, controllerGaits, rigPose);
+            characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, gaitDurations, gaitStartPhase,
+                gaitRightContactPhase, runStops, rigPose);
         else if (modelAnimator)
             Debug.LogError("模型缺少步态标定资源。", this);
     }
@@ -59,7 +63,16 @@ public class Player : MonoBehaviour
         behaviorSystem.Update();
         var intent = new CharacterIntent(behaviorSystem.Current);
         characterPhysics.Target = intent.Motion;
-        characterAnimation?.Apply(intent, motion, Time.deltaTime, poseFadeTime, turnBlendTime);
+        characterAnimation?.Apply(intent, motion, Time.deltaTime, poseFadeTime, turnBlendTime, resistance);
+        if (!View && rigPose.NeedsAimPoint)
+            UpdateAimPoint(Camera.main);
+    }
+
+    // 把当前输出相机的准星目标交给即将求值的动画图。
+    internal void UpdateAimPoint(Camera view)
+    {
+        if (rigPose.NeedsAimPoint)
+            WeaponMount.SetAimPoint(view ? reticle.Resolve(view, transform) : (Vector3?)null);
     }
 
     // 各管线在空白帧上依次登记，各项齐备后一次写入本角色的黑板。
@@ -70,9 +83,9 @@ public class Player : MonoBehaviour
         foreach (CharacterInputPipeline pipeline in inputPipelines)
         {
             if (pipeline && pipeline.isActiveAndEnabled)
-                pipeline.Collect(forward, ref frame);
+                pipeline.Collect(forward, View, ref frame);
         }
-        command.Apply(frame, forward);
+        command.Apply(frame);
     }
 
     // 只在固定步将最新的持续目标作用到刚体。

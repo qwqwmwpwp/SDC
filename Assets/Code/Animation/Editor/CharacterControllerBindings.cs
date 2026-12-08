@@ -23,6 +23,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
     internal static bool IsBindingAsset(string path) =>
         path.EndsWith(".controller", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".gaitcycle", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".supportclip", StringComparison.OrdinalIgnoreCase) ||
         path == AssetDatabase.GUIDToAssetPath(PlayerPrefabGuid);
 
     // 避免多个资源保存或导入时对同一预制体重复写入。
@@ -62,24 +63,32 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         var serialized = new SerializedObject(player);
         var animator = serialized.FindProperty("modelAnimator").objectReferenceValue as Animator;
         var controller = animator ? animator.runtimeAnimatorController as AnimatorController : null;
-        var expected = new GaitFootContacts[CharacterMotionLayers.GaitCount];
-        string problem = ResolveController(controller, expected);
+        var expected = new float[CharacterMotionLayers.GaitCount];
+        var stops = new RunStopTiming[2];
+        string problem = ResolveController(controller, expected, stops, out var markers);
+        if (animator && !animator.GetComponent<FootSupportChannels>())
+            problem = "模型 Animator 缺少双脚支撑通道。";
         if (!serialized.FindProperty("gaitSettings").objectReferenceValue)
-            problem = "角色缺少步态速度和待机接触标定。";
+            problem = "角色缺少步态速度标定。";
         if (problem != null)
         {
             Debug.LogError($"{player.name}：{problem}", player);
-            expected = Array.Empty<GaitFootContacts>();
+            expected = Array.Empty<float>();
+            stops = Array.Empty<RunStopTiming>();
+            markers = default;
         }
 
-        var bindings = serialized.FindProperty("controllerGaits");
+        SetFloat(serialized.FindProperty("gaitStartPhase"), markers.leftContact);
+        SetFloat(serialized.FindProperty("gaitRightContactPhase"), markers.rightContact);
+        WriteStops(serialized.FindProperty("runStops"), stops);
+        var bindings = serialized.FindProperty("gaitDurations");
         if (bindings.arraySize != expected.Length)
             bindings.arraySize = expected.Length;
         for (int i = 0; i < expected.Length; i++)
         {
             var slot = bindings.GetArrayElementAtIndex(i);
-            if (slot.objectReferenceValue != expected[i])
-                slot.objectReferenceValue = expected[i];
+            if (slot.floatValue != expected[i])
+                slot.floatValue = expected[i];
         }
         if (serialized.ApplyModifiedPropertiesWithoutUndo() && EditorUtility.IsPersistent(player))
         {
@@ -94,14 +103,45 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         return problem == null;
     }
 
-    // 按控制器实际层与状态读取片段，维护播放代码依赖的层、遮罩和时间约定。
-    private static string ResolveController(AnimatorController controller, GaitFootContacts[] result)
+    // 只在值变化时登记序列化修改，避免保存预制体反复触发导入。
+    private static void SetFloat(SerializedProperty property, float value)
     {
+        if (property.floatValue != value)
+            property.floatValue = value;
+    }
+
+    // 将实际片段的距离采样和时长同步到运行时使用的左右脚槽位。
+    private static void WriteStops(SerializedProperty slots, RunStopTiming[] stops)
+    {
+        if (slots.arraySize != stops.Length)
+            slots.arraySize = stops.Length;
+        for (int i = 0; i < stops.Length; i++)
+        {
+            var slot = slots.GetArrayElementAtIndex(i);
+            var timing = stops[i];
+            SetFloat(slot.FindPropertyRelative("duration"), timing.duration);
+            SetFloat(slot.FindPropertyRelative("frameRate"), timing.frameRate);
+            var samples = slot.FindPropertyRelative("remainingMeters");
+            if (samples.arraySize != timing.remainingMeters.Length)
+                samples.arraySize = timing.remainingMeters.Length;
+            for (int j = 0; j < samples.arraySize; j++)
+                SetFloat(samples.GetArrayElementAtIndex(j), timing.remainingMeters[j]);
+        }
+    }
+
+    // 按控制器实际层与状态读取循环和停步，维护各自的时间约定。
+    private static string ResolveController(AnimatorController controller, float[] durations, RunStopTiming[] stops,
+        out GaitMarkers markers)
+    {
+        markers = default;
+        string referencePath = null;
         if (!controller)
             return "模型缺少可解析的 Animator Controller。";
         var layers = controller.layers;
-        if (layers.Length != 2 || controller.parameters.Length != 0)
-            return "角色控制器应包含基础层和上身层，切换参数应为空。";
+        var parameters = controller.parameters;
+        if (layers.Length != 2 || parameters.Length != 1 || parameters[0].name != CharacterMotionLayers.StopTime ||
+            parameters[0].type != AnimatorControllerParameterType.Float)
+            return "需要基础层、上身层与唯一的浮点停步时间参数。";
         for (int i = 0; i < layers.Length; i++)
         {
             var layer = layers[i];
@@ -121,38 +161,77 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
                 if (CharacterMotionLayers.Layer(motion) != i)
                     continue;
                 var state = children.FirstOrDefault(child => child.state && child.state.name == motion.ToString()).state;
-                string problem = ResolveState(state, motion, result);
+                string problem = ResolveState(state, motion, durations, stops, ref referencePath);
                 if (problem != null)
                     return $"动画状态 {name}.{motion}：{problem}";
             }
             if (children.Length != (upper ? 1 : CharacterMotionLayers.MotionCount - 1))
                 return $"角色动画层 {name} 的状态数量不匹配。";
         }
-        return null;
+        markers = GaitCycleImporter.ReferenceMarkers(referencePath);
+        return markers.leftContact >= 0f && markers.leftContact < 1f && markers.rightContact >= 0f &&
+            markers.rightContact < 1f && markers.leftContact != markers.rightContact ? null : "参考步态接地相位无效。";
     }
 
-    // 走跑状态取同一制作文件的足部数据，其余状态只校验播放设置。
-    private static string ResolveState(AnimatorState state, CharacterMotion motion, GaitFootContacts[] result)
+    // 检查各层曲线所有权，并从实际播放片段提取时长和公共参考步态。
+    private static string ResolveState(AnimatorState state, CharacterMotion motion, float[] durations,
+        RunStopTiming[] stops, ref string referencePath)
     {
         if (!state || state.transitions.Length != 0)
             return "应有同名状态且不配置切换连线。";
         var clip = state.motion as AnimationClip;
-        if (!clip || state.speed != 1f || state.timeParameterActive || state.speedParameterActive ||
+        bool stop = CharacterMotionLayers.IsStop(motion);
+        if (!clip || state.speed != 1f || state.timeParameterActive != stop ||
+            (stop && state.timeParameter != CharacterMotionLayers.StopTime) || state.speedParameterActive ||
             state.cycleOffset != 0f || state.cycleOffsetParameterActive || state.mirror || state.mirrorParameterActive)
             return "需绑定正常速度、无镜像、无循环偏移的动画片段。";
-        if (!CharacterMotionLayers.IsGait(motion))
-            return null;
+        var left = AnimationUtility.GetEditorCurve(clip, FootSupportClip.Left);
+        var right = AnimationUtility.GetEditorCurve(clip, FootSupportClip.Right);
+        if (motion == CharacterMotion.Aim)
+        {
+            if (left != null || right != null)
+                return "瞄准片段不能包含左右脚支撑曲线，双脚支撑由基础层驱动。";
+            // 开启写入默认值，Animation Rigging 才能在瞄准时同步脚本设置的双臂权重。
+            return state.writeDefaultValues ? null : "瞄准状态必须开启 Write Defaults，以便同步双手 IK 权重。";
+        }
+        if (!CoversClip(left, clip.length) || !CoversClip(right, clip.length))
+            return "基础层片段需要覆盖完整时长的双脚支撑曲线。";
+        if (motion == CharacterMotion.Idle)
+            return IsConstant(left, 1f) && IsConstant(right, 1f) ? null : "待机双脚支撑应为 1。";
 
         string path = AssetDatabase.GetAssetPath(clip);
+        if (stop)
+        {
+            if (!(AssetImporter.GetAtPath(path) is ConstantSupportClipImporter) || clip.isLooping ||
+                AssetDatabase.LoadMainAssetAtPath(path) != clip)
+                return "请选择非循环的 .supportclip 停步主片段。";
+            bool leftBrake = motion == CharacterMotion.RunStopLeftFoot;
+            if ((leftBrake ? right : left).Evaluate(0f) <= (leftBrake ? left : right).Evaluate(0f))
+                return "停步入口的承重脚应与制动脚相反。";
+            var timing = ConstantSupportClipImporter.ReadStopTiming(path, clip);
+            if (timing == null || !timing.IsValid())
+                return "停步片段的双脚曲线或剩余位移标定无效。";
+            stops[leftBrake ? 0 : 1] = timing;
+            return null;
+        }
         if (!(AssetImporter.GetAtPath(path) is GaitCycleImporter) || AssetDatabase.LoadMainAssetAtPath(path) != clip)
-            return $"片段 {clip.name} 缺少配套足部数据，请选择 .gaitcycle 生成的主片段。";
-        var contacts = AssetDatabase.LoadAllAssetsAtPath(path).OfType<GaitFootContacts>().ToArray();
-        if (contacts.Length != 1 || contacts[0].duration <= 0f || contacts[0].duration != clip.length ||
-            contacts[0].left == null || contacts[0].right == null)
-            return $"片段 {clip.name} 的足部曲线或烘焙时长无效（{path}）。";
-        result[CharacterMotionLayers.GaitIndex(motion)] = contacts[0];
+            return $"请选择 .gaitcycle 生成的主片段（{clip.name}）。";
+        string reference = GaitCycleImporter.ReferencePath(path);
+        if (referencePath != null && referencePath != reference)
+            return "走跑片段应共用同一参考步态。";
+        referencePath = reference;
+        durations[CharacterMotionLayers.GaitIndex(motion)] = clip.length;
         return null;
     }
+
+    // 确认支撑曲线在片段秒制时间轴上有完整的首尾端点。
+    private static bool CoversClip(AnimationCurve curve, float length) =>
+        length > 0f && curve != null && curve.length >= 2 && Mathf.Approximately(curve[0].time, 0f) &&
+        Mathf.Approximately(curve[curve.length - 1].time, length);
+
+    // 固定支撑片段由零切线的常量曲线描述，以免关键帧之间发生漂移。
+    private static bool IsConstant(AnimationCurve curve, float value) =>
+        curve.keys.All(key => key.value == value && key.inTangent == 0f && key.outTangent == 0f);
 }
 
 // 捕获编辑器内保存控制器的情况，覆盖原生资源无需重新导入的保存路径。

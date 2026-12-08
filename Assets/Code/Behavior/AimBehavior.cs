@@ -5,7 +5,7 @@ public sealed class AimBehavior : BehaviorBase
 {
     private readonly CharacterCommand command;
     public override ActionIntent Animation => new ActionIntent(CharacterAction.Aim);
-    public override Vector3 FacingOverride => command.AimDirection;
+    public override Vector3 FacingOverride => command.ViewForward;
 
     // 保存本角色的瞄准输入。
     public AimBehavior(CharacterCommand command) : base(BehaviorParts.UpperBody) => this.command = command;

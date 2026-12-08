@@ -1,7 +1,7 @@
 using UnityEngine;
 
 // 标识可由动画资源映射的角色动作。
-public enum CharacterAction { None, Ground, Aim, Roll }
+public enum CharacterAction { None, Ground, Aim }
 
 // 描述水平目标速度和朝向；零朝向表示保持当前方向。
 public readonly struct MotionTarget

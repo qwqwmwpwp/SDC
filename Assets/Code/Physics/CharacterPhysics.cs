@@ -7,13 +7,19 @@ public readonly struct MotionSnapshot
     public readonly float SideSpeed;
     public readonly float ForwardSpeed;
     public readonly float TurnRate;
+    public readonly bool CanStand, BlockedAtRest;
+    public readonly float SurfaceSpeed; // 刚体求解后的沿支撑面速度，米/秒。
 
     // 以米每秒和度每秒记录动画所需的有符号运动量。
-    public MotionSnapshot(float sideSpeed, float forwardSpeed, float turnRate)
+    public MotionSnapshot(float sideSpeed, float forwardSpeed, float turnRate, bool canStand = false,
+        float surfaceSpeed = 0f, bool blockedAtRest = false)
     {
         SideSpeed = sideSpeed;
         ForwardSpeed = forwardSpeed;
         TurnRate = turnRate;
+        CanStand = canStand;
+        SurfaceSpeed = surfaceSpeed;
+        BlockedAtRest = blockedAtRest;
     }
 }
 
@@ -24,6 +30,7 @@ public sealed class CharacterPhysics
     private readonly List<ContactPoint> contacts = new List<ContactPoint>(8);
     private Vector3 movementVelocity; // 主动移动的速度记录，松手站稳时同步为制动后的实际切向速度。
     private Vector3 gravityVelocity; // 尚未被支撑抵消的重力增量，用于着地交接。
+    private Vector3 standingNormal; // 最近物理步确认可以站稳的支撑法线。
     public MotionTarget Target { private get; set; }
     public Vector3 Forward => body.rotation * Vector3.forward;
 
@@ -54,6 +61,7 @@ public sealed class CharacterPhysics
         contacts.Clear();
         movementVelocity = Vector3.zero;
         gravityVelocity = Vector3.zero;
+        standingNormal = Vector3.zero;
     }
 
     // 按移动目标与承重状态选择制动速度，将本步移动和支撑的速度变化一次提交给刚体。
@@ -63,6 +71,7 @@ public sealed class CharacterPhysics
         Vector3 support = ReadSupport(body.velocity + gravityStep);
         Vector3 supportChange = ResolveGravity(gravityStep, support, groundSupport * seconds,
             out bool canStand, out Vector3 landingRecovery);
+        standingNormal = canStand ? support : Vector3.zero;
         Vector3 plane = support == Vector3.zero ? Vector3.up : support;
         Vector3 target = Target.Velocity;
         bool brakeOnGround = canStand && target == Vector3.zero;
@@ -157,6 +166,20 @@ public sealed class CharacterPhysics
     public MotionSnapshot ReadMotion()
     {
         Vector3 local = Quaternion.Inverse(body.rotation) * body.velocity;
-        return new MotionSnapshot(local.x, local.z, body.angularVelocity.y * Mathf.Rad2Deg);
+        bool canStand = standingNormal != Vector3.zero && contacts.Count > 0;
+        float speed = canStand ? Vector3.ProjectOnPlane(body.velocity, standingNormal).magnitude : 0f;
+        bool blocked = false;
+        if (canStand && speed < 0.05f)
+        {
+            Vector3 forward = Vector3.ProjectOnPlane(Forward, standingNormal).normalized;
+            foreach (var contact in contacts)
+            {
+                if (Vector3.Dot(contact.normal, forward) >= -0.7f)
+                    continue;
+                blocked = true;
+                break;
+            }
+        }
+        return new MotionSnapshot(local.x, local.z, body.angularVelocity.y * Mathf.Rad2Deg, canStand, speed, blocked);
     }
 }

@@ -4,9 +4,17 @@ using UnityEngine;
 // 按实际位移和转向为基础动画层选择走跑动作。
 internal sealed class GroundGaitSelector
 {
+    // 区分待机、走路和跑步三个地面档位。
+    private enum GaitBand { Idle, Walk, Run }
+
+    // 描述与走跑档位无关的八种移动方向。
+    private enum GaitDirection { Forward, Backward, Left, Right, ForwardLeft, ForwardRight, ArcLeft, ArcRight }
+
     private const float TurnDownshiftDelay = 0.24f; // 急转时确认持续低速所需的秒数。
+    private const float ArcThreshold = 0.5f;
     private readonly CharacterAnimationSet set;
-    private CharacterMotion selected;
+    private GaitBand previousBand;
+    private GaitDirection previousDirection;
     private float walkTurn, runTurn;
     private float? lowSpeedSeconds; // 首次低于跑档维持线时从零计时。
 
@@ -30,44 +38,91 @@ internal sealed class GroundGaitSelector
     }
 
     // 按实际运动选择方向和步态，行为目标速度用于识别急转时的持续跑动意图。
-    internal CharacterMotion Select(MotionSnapshot motion, float targetSpeed, float dt, float turnTime)
+    internal CharacterMotion Select(MotionSnapshot motion, float targetSpeed, bool aiming, float dt, float turnTime)
     {
         walkTurn = TurnWeight(set.walk, walkTurn, motion.TurnRate, dt, turnTime);
         runTurn = TurnWeight(set.run, runTurn, motion.TurnRate, dt, turnTime);
         float x = Mathf.Abs(motion.SideSpeed), z = Mathf.Abs(motion.ForwardSpeed);
         float speed = Mathf.Sqrt(x * x + z * z);
-        if (speed < (selected == CharacterMotion.Idle ? 0.1f : 0.05f))
+        if (speed < (previousBand == GaitBand.Idle ? 0.1f : 0.05f))
         {
             CancelPendingDownshift();
-            return selected = CharacterMotion.Idle;
+            previousBand = GaitBand.Idle;
+            previousDirection = GaitDirection.Forward;
+            return CharacterMotion.Idle;
         }
         bool backwards = motion.ForwardSpeed < 0f;
         float lateral = x / (x + z);
         float walk = Mathf.Lerp(backwards ? set.walk.backwardSpeed : set.walk.forwardSpeed, set.walk.sideSpeed, lateral);
         float run = Mathf.Lerp(backwards ? set.run.backwardSpeed : set.run.forwardSpeed, set.run.sideSpeed, lateral);
-        bool running = SelectRun(speed, targetSpeed, walk, run, motion.TurnRate, dt);
-        bool wasSide = selected == CharacterMotion.WalkLeft || selected == CharacterMotion.WalkRight ||
-            selected == CharacterMotion.RunLeft || selected == CharacterMotion.RunRight;
-        if (lateral > (wasSide ? 0.45f : 0.55f))
-            return selected = motion.SideSpeed < 0f
-                ? (running ? CharacterMotion.RunLeft : CharacterMotion.WalkLeft)
-                : (running ? CharacterMotion.RunRight : CharacterMotion.WalkRight);
-        if (backwards)
-            return selected = running ? CharacterMotion.RunBackward : CharacterMotion.WalkBackward;
-        float turn = running ? runTurn : walkTurn;
-        if (Mathf.Abs(turn) > 0.5f)
-            return selected = turn < 0f
-                ? (running ? CharacterMotion.RunArcLeft : CharacterMotion.WalkArcLeft)
-                : (running ? CharacterMotion.RunArcRight : CharacterMotion.WalkArcRight);
-        return selected = running ? CharacterMotion.RunForward : CharacterMotion.WalkForward;
+        GaitBand band = SelectRun(speed, targetSpeed, walk, run, motion.TurnRate, dt) ? GaitBand.Run : GaitBand.Walk;
+        float turn = band == GaitBand.Run ? runTurn : walkTurn;
+        GaitDirection direction = SelectDirection(motion, lateral, turn, aiming);
+
+        // 档位和方向共用上一帧的历史，完成本帧两项选择后再更新。
+        previousBand = band;
+        previousDirection = direction;
+        return MotionFor(band, direction);
+    }
+
+    // 按局部前向速度分区，后向只区分横移和后退，纯侧向直接返回横移。
+    private GaitDirection SelectDirection(MotionSnapshot motion, float lateral, float turn, bool aiming)
+    {
+        GaitDirection side = motion.SideSpeed < 0f ? GaitDirection.Left : GaitDirection.Right;
+        if (motion.ForwardSpeed == 0f)
+            return side;
+
+        bool wasSide = previousDirection == GaitDirection.Left || previousDirection == GaitDirection.Right;
+        bool strafing = lateral > (wasSide ? 0.45f : 0.55f);
+        if (motion.ForwardSpeed < 0f)
+            return strafing ? side : GaitDirection.Backward;
+
+        return SelectForwardDirection(motion, side, strafing, turn, aiming);
+    }
+
+    // 在前向分支先判断瞄准斜移，再区分横移、弧线和直行。
+    private GaitDirection SelectForwardDirection(MotionSnapshot motion, GaitDirection side, bool strafing, float turn, bool aiming)
+    {
+        bool turning = Mathf.Abs(turn) > ArcThreshold;
+        if (aiming && !turning)
+        {
+            GaitDirection diagonal = side == GaitDirection.Left ? GaitDirection.ForwardLeft : GaitDirection.ForwardRight;
+            bool sameDiagonal = previousDirection == diagonal;
+            float angle = Mathf.Atan2(Mathf.Abs(motion.SideSpeed), motion.ForwardSpeed) * Mathf.Rad2Deg;
+            if (angle >= (sameDiagonal ? 25f : 30f) && angle <= (sameDiagonal ? 65f : 60f))
+                return diagonal;
+        }
+
+        if (strafing)
+            return side;
+        if (turning)
+            return turn < 0f ? GaitDirection.ArcLeft : GaitDirection.ArcRight;
+        return GaitDirection.Forward;
+    }
+
+    // 将移动档位与方向映射到控制器的具体走跑状态。
+    private static CharacterMotion MotionFor(GaitBand band, GaitDirection direction)
+    {
+        bool run = band == GaitBand.Run;
+        return direction switch
+        {
+            GaitDirection.Forward => run ? CharacterMotion.RunForward : CharacterMotion.WalkForward,
+            GaitDirection.Backward => run ? CharacterMotion.RunBackward : CharacterMotion.WalkBackward,
+            GaitDirection.Left => run ? CharacterMotion.RunLeft : CharacterMotion.WalkLeft,
+            GaitDirection.Right => run ? CharacterMotion.RunRight : CharacterMotion.WalkRight,
+            GaitDirection.ForwardLeft => run ? CharacterMotion.RunForwardLeft : CharacterMotion.WalkForwardLeft,
+            GaitDirection.ForwardRight => run ? CharacterMotion.RunForwardRight : CharacterMotion.WalkForwardRight,
+            GaitDirection.ArcLeft => run ? CharacterMotion.RunArcLeft : CharacterMotion.WalkArcLeft,
+            GaitDirection.ArcRight => run ? CharacterMotion.RunArcRight : CharacterMotion.WalkArcRight,
+            _ => throw new ArgumentOutOfRangeException(nameof(direction))
+        };
     }
 
     // 走跑用独立的进出阈值；仍请求跑速的急转只在持续低速达到时限后降档。
     private bool SelectRun(float speed, float targetSpeed, float walk, float run, float turnRate, float dt)
     {
         float enterRunSpeed = Mathf.Lerp(walk, run, 0.55f);
-        bool wasRunning = (int)selected >= (int)CharacterMotion.RunForward;
-        if (!wasRunning)
+        if (previousBand != GaitBand.Run)
             return speed >= enterRunSpeed;
 
         bool maintainsRun = speed >= Mathf.Lerp(walk, run, 0.45f);
@@ -95,7 +150,7 @@ internal sealed class GroundGaitSelector
     }
 
     // 结束本次连续低速计时，避免下一次急转继承旧进度。
-    internal void CancelPendingDownshift() => lowSpeedSeconds = null;
+    private void CancelPendingDownshift() => lowSpeedSeconds = null;
 
     // 在原有转向标定下平滑跟踪实际角速度。
     private static float TurnWeight(CharacterAnimationSet.DirectionalGaits gait, float current, float rate, float dt, float turnTime)

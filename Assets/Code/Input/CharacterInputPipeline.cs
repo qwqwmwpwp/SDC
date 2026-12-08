@@ -4,15 +4,14 @@ using UnityEngine;
 public struct CharacterInputFrame
 {
     public Vector3 MoveDirection;
-    public Vector3 AimDirection;
+    public Vector3 ViewForward; // 观察方向在水平面上的单位向量，用于角色转身。
     public bool WantsWalk;
     public bool WantsAim;
-    public bool RollPressed;
 }
 
 // 将一种外部输入转换为角色黑板接受的输入项。
 public abstract class CharacterInputPipeline : MonoBehaviour
 {
     // 只登记本管线负责的字段，保留其他管线已经写入的结果。
-    public abstract void Collect(Vector3 characterForward, ref CharacterInputFrame frame);
+    public abstract void Collect(Vector3 characterForward, ShoulderCameraRig view, ref CharacterInputFrame frame);
 }

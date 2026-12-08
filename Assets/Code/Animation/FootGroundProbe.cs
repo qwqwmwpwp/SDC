@@ -48,13 +48,11 @@ public sealed class FootGroundProbe
         float minUp = Mathf.Cos(maxSlope * Mathf.Deg2Rad);
         bool grounded = data.sampling && data.capsule.enabled && radius > 0f &&
             Cast(scene, root, origin, radius, 0.16f, minUp, float.PositiveInfinity, out _);
-        Vector2 contact = grounded ? data.footContacts : Vector2.zero;
 
         for (int side = 0; side < 2; ++side)
         {
             var frame = frames[side];
             frame.worldToCharacter = root.worldToLocalMatrix;
-            frame.contact = Mathf.Clamp01(contact[side]);
             frame.maxDrop = maxPelvisDrop;
             frame.maxDrift = maxSampleDrift;
             if (grounded && continuous && frame.captured && frame.generation == data.generation)
