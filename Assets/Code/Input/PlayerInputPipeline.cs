@@ -6,6 +6,7 @@ using RPG4.LoadoutTemplate;
 public sealed class PlayerInputPipeline : CharacterInputPipeline
 {
     [SerializeField] private InputActionAsset actions;
+    [SerializeField] private ShoulderCameraRig shoulderView;
 
     private InputActionMap map;
     private InputAction move;
@@ -13,6 +14,9 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     private InputAction aim;
     private InputAction walk;
     private LocalRoleBackpack backpack;
+    private CharacterEquipment equipment;
+    private bool HasShoulderView => shoulderView && shoulderView.isActiveAndEnabled;
+    private readonly ReticleTarget reticle = new ReticleTarget();
     private readonly InputAction[] selections = new InputAction[4];
     private static readonly LoadoutSlotId[] WeaponSlots = { LoadoutSlotId.PrimaryWeapon1, LoadoutSlotId.PrimaryWeapon2,
         LoadoutSlotId.SecondaryWeapon, LoadoutSlotId.MeleeWeapon };
@@ -26,6 +30,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         aim = map?.FindAction("Aim");
         walk = map?.FindAction("Walk");
         backpack = GetComponentInParent<LocalRoleBackpack>();
+        equipment = GetComponentInParent<CharacterEquipment>();
         for (int i = 0; i < selections.Length; i++) selections[i] = map?.FindAction("Weapon" + (i + 1));
         if (move == null || aim == null || walk == null)
         {
@@ -44,28 +49,43 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     private void OnDestroy() => map?.Dispose();
 
     // 用本帧水平视向换算移动和转身，镜头俯仰保留在观察目标上。
-    public override void Collect(Vector3 characterForward, ShoulderCameraRig view, ref CharacterInputFrame frame)
+    public override void Collect(Vector3 characterForward, ref CharacterInputFrame frame)
     {
-        if (view && look == null)
+        if (HasShoulderView && look == null)
         {
             Debug.LogError("肩视角需要输入资源中的 Player/Look 动作。", this);
             enabled = false;
             return;
         }
-        if (backpack && backpack.isActiveAndEnabled)
+        if (equipment)
+        {
             for (int i = 0; i < selections.Length; i++)
+            {
                 if (selections[i] != null && selections[i].WasPressedThisFrame())
-                    backpack.Role.TrySelectWeapon(WeaponSlots[i], out _);
+                    equipment.TrySelectWeapon(WeaponSlots[i], out _);
+            }
+        }
         bool browsing = backpack && backpack.IsOpen;
-        Vector3 forward = view
-            ? view.ApplyLook(browsing ? Vector2.zero : look.ReadValue<Vector2>())
+        Vector3 forward = HasShoulderView
+            ? shoulderView.ApplyLook(browsing ? Vector2.zero : look.ReadValue<Vector2>())
             : ReadCameraForward(characterForward);
         Vector2 axis = move.ReadValue<Vector2>();
         Vector3 right = Vector3.Cross(Vector3.up, forward);
         frame.MoveDirection = Vector3.ClampMagnitude(right * axis.x + forward * axis.y, 1f);
         frame.ViewForward = forward;
-        frame.WantsAim = !browsing && aim.IsPressed();
+        frame.WantsAim = aim.IsPressed();
         frame.WantsWalk = walk.IsPressed();
+    }
+
+    // 每帧先更新肩视角，再按姿态需求从同帧画面解析准星；无肩视角时沿用主摄像机。
+    public override void AfterBehaviorUpdate(Transform character, bool isAiming, bool needsAimPoint, ref Vector3? point)
+    {
+        if (HasShoulderView)
+            shoulderView.RefreshView(isAiming);
+        if (!needsAimPoint)
+            return;
+        Camera camera = HasShoulderView ? shoulderView.OutputCamera : Camera.main;
+        point = camera ? reticle.Resolve(camera, character) : (Vector3?)null;
     }
 
     // 未配置肩视角的场景沿用主摄像机的水平朝向。

@@ -15,7 +15,8 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     private float poseInfluence;
     private float aimInfluence;
     public WeaponGrips Equipped => equipped;
-    internal bool NeedsAimPoint => isActiveAndEnabled && aim && equipped && equipped.AimAxis && aimInfluence > 0f;
+    internal bool SupportsAim => equipped && equipped.AimAxis;
+    internal bool NeedsAimPoint => isActiveAndEnabled && aim && SupportsAim && aimInfluence > 0f;
 
     // 在背包提交前检查武器和挂点能否共同提供双手标定。
     internal bool CanEquip(WeaponGrips prefab) => prefab && prefab.HasBothGrips() && HasTarget(leftArm) &&
@@ -78,7 +79,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
             rightArm.weight = gripWeight;
     }
 
-    // 只有装备提供瞄准轴且相机提供有效目标时才施加瞄准修正。
+    // 只有装备提供瞄准轴且输入管线提供有效世界目标时才施加瞄准修正。
     internal void SetAimPoint(Vector3? point)
     {
         if (!aim)

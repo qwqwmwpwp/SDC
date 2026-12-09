@@ -1039,6 +1039,7 @@ GameObject:
   - component: {fileID: 5792361334192230262}
   - component: {fileID: 4718838200471391068}
   - component: {fileID: 7300650001}
+  - component: {fileID: 7300650002}
   m_Layer: 0
   m_Name: player
   m_TagString: Untagged
@@ -1812,9 +1813,27 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4f37586b66b94df9a06248720396706a, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  role: {fileID: 7300650012}
+  equipment: {fileID: 7300650002}
   window: {fileID: 7300650022}
+  pointerInput: {fileID: 1455365149, guid: 8fb9e28e22ae4c188c349627ed79a4d8, type: 3}
+--- !u!1 &7301116901 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 600001, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
+  m_PrefabInstance: {fileID: 7300650020}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &7300650002
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3937484861260485447}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b11bd70d29914e238cb9856f7eb31d2f, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  role: {fileID: 7300650012}
   mount: {fileID: 7300620007}
   startingRifle: {fileID: 11400000, guid: 67a32bf570b847b3ad59c3ad44ad353e, type: 2}
   rifleGrips: {fileID: 1002, guid: 9363bca1198d43ab8638c84df0907bdd, type: 3}
-  pointerInput: {fileID: 1455365149, guid: 8fb9e28e22ae4c188c349627ed79a4d8, type: 3}

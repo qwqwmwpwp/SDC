@@ -2,7 +2,7 @@ using Cinemachine;
 using UnityEngine;
 
 // 维护独立于角色转身的观察目标，并按已生效的瞄准行为调整镜头构图。
-[DefaultExecutionOrder(-4)] // 在 Player 仲裁之后、RigBuilder 同步之前生成本帧准星目标。
+[DefaultExecutionOrder(-4)] // 在角色输入管线之后补刷未求值的镜头。
 public sealed class ShoulderCameraRig : MonoBehaviour
 {
     [SerializeField] private Player player;
@@ -24,11 +24,13 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     private float yaw;
     private float pitch;
     private float aimWeight;
+    private int lastRefreshFrame = -1;
     private CursorLockMode previousLock;
     private bool previousVisibility;
     private bool ownsView;
     private CinemachineBrain.UpdateMethod previousUpdate;
     private CinemachineBrain.BrainUpdateMethod previousBlend;
+    internal Camera OutputCamera => brain && brain.isActiveAndEnabled ? brain.OutputCamera : null;
 
     // 首次从角色朝向建立观察坐标，随后只接受玩家的观察输入。
     private void Awake()
@@ -47,10 +49,9 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         ApplyPose();
     }
 
-    // 登记本角色的观察来源，接管鼠标及镜头求值时机。
+    // 接管鼠标及镜头求值时机。
     private void OnEnable()
     {
-        player.View = this;
         previousUpdate = brain.m_UpdateMethod;
         previousBlend = brain.m_BlendUpdateMethod;
         brain.m_UpdateMethod = CinemachineBrain.UpdateMethod.ManualUpdate;
@@ -77,7 +78,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         return Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
     }
 
-    // 在行为仲裁之后完成构图、避障和实际输出相机求值，再用同一画面查询准星。
+    // 角色没有调度此镜头时仍保持跟随，并在绑定的角色被销毁时退出。
     private void Update()
     {
         if (!player)
@@ -86,7 +87,15 @@ public sealed class ShoulderCameraRig : MonoBehaviour
             return;
         }
 
-        bool aiming = player.CurrentBehaviors.Upper is AimBehavior;
+        RefreshView(player.IsAiming);
+    }
+
+    // 按本帧生效的行为更新构图与避障，供玩家输入管线读取同一帧画面。
+    internal void RefreshView(bool aiming)
+    {
+        if (lastRefreshFrame == Time.frameCount)
+            return;
+        lastRefreshFrame = Time.frameCount;
         aimWeight = Mathf.MoveTowards(aimWeight, aiming ? 1f : 0f,
             Time.deltaTime / (aiming ? aimInTime : aimOutTime));
         if (aimReticle)
@@ -94,7 +103,6 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         ApplyPose();
         if (brain.isActiveAndEnabled)
             brain.ManualUpdate();
-        player.UpdateAimPoint(brain.isActiveAndEnabled ? brain.OutputCamera : null);
     }
 
     // 以同一过渡权重更新距离和肩偏移，观察方向始终采用玩家的世界角度。
@@ -107,15 +115,13 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         follow.ShoulderOffset.x = Mathf.Lerp(freeSideOffset, aimSideOffset, blend);
     }
 
-    // 退出肩视角时撤销绑定并恢复先前的镜头调度和光标状态。
+    // 退出肩视角时恢复先前的镜头调度和光标状态。
     private void OnDisable()
     {
         if (aimReticle)
             aimReticle.enabled = false;
         if (ownsView)
         {
-            if (player && player.View == this)
-                player.View = null;
             if (brain)
             {
                 brain.m_UpdateMethod = previousUpdate;

@@ -27,13 +27,12 @@ public class Player : MonoBehaviour
     private float turnBlendTime = 0.12f;
 
     private readonly CharacterCommand command = new CharacterCommand();
-    private readonly ReticleTarget reticle = new ReticleTarget();
     private BehaviorSystem behaviorSystem;
     private CharacterPhysics characterPhysics;
     private CharacterAnimation characterAnimation;
     private LocalRoleBackpack backpack;
     internal bool InventoryOpen => backpack && backpack.IsOpen;
-    internal ShoulderCameraRig View { get; set; } // 由绑定本角色的肩视角在启停时登记。
+    internal bool IsAiming { get; private set; } // 保存本帧生效结果，供未被输入管线刷新的跟随镜头读取。
     public BehaviorSlots CurrentBehaviors => behaviorSystem?.Current ?? default;
     public CharacterRigPose RigPose => rigPose;
     public CharacterWeaponMount WeaponMount => rigPose.WeaponMount;
@@ -58,24 +57,31 @@ public class Player : MonoBehaviour
             Debug.LogError("模型缺少步态标定资源。", this);
     }
 
-    // 先发布本帧输入，再更新行为并派发运动和表现。
+    // 先仲裁行为并派发运动和姿态，再更新镜头并采集同一帧的瞄准点。
     private void Update()
     {
         CollectInput();
         MotionSnapshot motion = characterPhysics.ReadMotion();
         behaviorSystem.Update();
         var intent = new CharacterIntent(behaviorSystem.Current);
+        IsAiming = intent.IsAiming;
         characterPhysics.Target = intent.Motion;
         characterAnimation?.Apply(intent, motion, Time.deltaTime, poseFadeTime, turnBlendTime, resistance);
-        if (!View && rigPose.NeedsAimPoint)
-            UpdateAimPoint(Camera.main);
+        UpdateViewAndAimPoint();
     }
 
-    // 把当前输出相机的准星目标交给即将求值的动画图。
-    internal void UpdateAimPoint(Camera view)
+    // 将已生效的瞄准状态交给输入管线，姿态仍需要目标时才提交最终坐标。
+    private void UpdateViewAndAimPoint()
     {
-        if (rigPose.NeedsAimPoint)
-            WeaponMount.SetAimPoint(view ? reticle.Resolve(view, transform) : (Vector3?)null);
+        bool needsAimPoint = rigPose.NeedsAimPoint;
+        Vector3? point = null;
+        foreach (CharacterInputPipeline pipeline in inputPipelines)
+        {
+            if (pipeline && pipeline.isActiveAndEnabled)
+                pipeline.AfterBehaviorUpdate(transform, IsAiming, needsAimPoint, ref point);
+        }
+        if (needsAimPoint)
+            WeaponMount.SetAimPoint(point);
     }
 
     // 各管线在空白帧上依次登记，各项齐备后一次写入本角色的黑板。
@@ -86,9 +92,9 @@ public class Player : MonoBehaviour
         foreach (CharacterInputPipeline pipeline in inputPipelines)
         {
             if (pipeline && pipeline.isActiveAndEnabled)
-                pipeline.Collect(forward, View, ref frame);
+                pipeline.Collect(forward, ref frame);
         }
-        frame.WantsAim &= !InventoryOpen && WeaponMount && WeaponMount.Equipped && WeaponMount.Equipped.AimAxis;
+        frame.WantsAim &= !InventoryOpen && WeaponMount && WeaponMount.SupportsAim;
         command.Apply(frame);
     }
 
@@ -119,6 +125,7 @@ public class Player : MonoBehaviour
     private void OnDisable()
     {
         behaviorSystem.Stop();
+        IsAiming = false;
         command.Clear();
         characterPhysics.Target = default;
         characterPhysics.ResetMotion();

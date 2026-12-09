@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Animations.Rigging;
 
-// 在双臂 IK 之前，让本帧躯干和武器朝向实际画面上的目标。
+// 在双臂 IK 之前，让本帧躯干和武器朝向输入管线提供的世界目标。
 public sealed class WeaponAimConstraint : RigConstraint<WeaponAimJob, WeaponAimData, WeaponAimBinder> { }
 
 // 绑定躯干、零姿势修正挂点和常驻瞄准轴，配置躯干承担的转动比例。
@@ -87,7 +87,7 @@ public struct WeaponAimJob : IWeightedAnimationJob
     }
 }
 
-// 创建姿态句柄并将相机的世界目标绑定到逐帧同步的属性。
+// 创建姿态句柄并将世界瞄准点绑定到逐帧同步的属性。
 public sealed class WeaponAimBinder : AnimationJobBinder<WeaponAimJob, WeaponAimData>
 {
     // 只绑定角色的常驻节点，换装时由挂点同步新武器的轴线。

@@ -38,6 +38,7 @@ public readonly struct CharacterIntent
     public readonly ActionIntent Base;
     public readonly ActionIntent Upper;
     public readonly bool UsesFullBody;
+    public bool IsAiming => !UsesFullBody && Upper.Action == CharacterAction.Aim;
 
     // 全身动作只占用基础播放通道；独立上身可以提供瞄准朝向。
     public CharacterIntent(BehaviorSlots current)

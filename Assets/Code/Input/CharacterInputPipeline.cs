@@ -13,5 +13,8 @@ public struct CharacterInputFrame
 public abstract class CharacterInputPipeline : MonoBehaviour
 {
     // 只登记本管线负责的字段，保留其他管线已经写入的结果。
-    public abstract void Collect(Vector3 characterForward, ShoulderCameraRig view, ref CharacterInputFrame frame);
+    public abstract void Collect(Vector3 characterForward, ref CharacterInputFrame frame);
+
+    // 行为生效后每帧更新观察结果；需要瞄准点时，负责该目标的管线可以写入或撤回世界坐标。
+    public virtual void AfterBehaviorUpdate(Transform character, bool isAiming, bool needsAimPoint, ref Vector3? point) { }
 }

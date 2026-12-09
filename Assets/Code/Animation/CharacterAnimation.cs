@@ -67,7 +67,7 @@ internal sealed class CharacterAnimation
     {
         if (!BindController())
             return;
-        bool aiming = !intent.UsesFullBody && intent.Upper.Action == CharacterAction.Aim;
+        bool aiming = intent.IsAiming;
         float targetSpeed = intent.Motion.Velocity.magnitude;
         var gait = ground.Select(motion, targetSpeed, aiming, dt, turnTime);
         bool moving = targetSpeed > 0f;
