@@ -13,7 +13,6 @@ namespace RPG4.LoadoutTemplate
             = new Queue<(LoadoutCommitRecord, Action)>();
         private bool executing;
         private bool transactionInvalidated;
-        private bool restoring;
         private bool publishing;
 
         internal LoadoutCommitCoordinator(RoleLoadoutController role, string epoch = null,
@@ -24,13 +23,14 @@ namespace RPG4.LoadoutTemplate
             Epoch = epoch ?? Guid.NewGuid().ToString("N");
         }
 
-        internal string Epoch { get; private set; }
+        internal string Epoch { get; }
         internal long Revision { get; private set; }
         internal bool IsExecuting => executing;
         internal bool IsPublishing => publishing || publications.Count != 0;
         internal bool CanAdvance => Revision < long.MaxValue;
         internal event Action<LoadoutCommitRecord> Committed;
 
+        // 读取角色及当前战利品或独立端点的提交版本。
         internal LoadoutStateVersion Capture(LootSource source = null)
         {
             if (standaloneEndpoint != null)
@@ -39,14 +39,7 @@ namespace RPG4.LoadoutTemplate
                     ? null : standaloneEndpoint.Snapshot;
                 return new LoadoutStateVersion(Epoch, Revision, snapshot?.Id, snapshot?.Revision ?? 0);
             }
-            return new LoadoutStateVersion(Epoch, Revision, source?.Id, source?.Revision ?? (role != null && role.NetworkManaged ? -1 : 0));
-        }
-
-        internal void ResetVersion(string epoch, long revision = 0)
-        {
-            if (string.IsNullOrEmpty(epoch) || revision < 0) throw new ArgumentException("角色版本无效。");
-            Epoch = epoch;
-            Revision = revision;
+            return new LoadoutStateVersion(Epoch, Revision, source?.Id, source?.Revision ?? 0);
         }
 
         private void AdvanceVersion()
@@ -75,19 +68,6 @@ namespace RPG4.LoadoutTemplate
             return true;
         }
 
-        internal bool TryEnterRestore(out IDisposable transaction, out LoadoutFailure failure)
-        {
-            transaction = null;
-            if (executing || IsPublishing)
-                return Fail(LoadoutResultCode.NotReady, "角色旧世代库存事务尚未结束。", out failure);
-            executing = true;
-            restoring = true;
-            transactionInvalidated = false;
-            transaction = new Transaction(this, null);
-            failure = default;
-            return true;
-        }
-
         // 暂停必须立即生效，包括准备中和版本耗尽时；其通知仍进入同一提交队列。
         internal void CommitSystemState(LoadoutOperationKey key, Action applyState, Action publish)
         {
@@ -109,17 +89,35 @@ namespace RPG4.LoadoutTemplate
             return true;
         }
 
+        // 在现有事务内一次写入手持槽差量并排队，发布时仍使用统一的提交顺序。
+        internal bool TryCommitShot(PreparedFirearmShot shot, LoadoutSlotEndpoint current, LoadoutOperationKey key,
+            LoadoutStateVersion before, out LoadoutFailure failure)
+        {
+            using var sample = LoadoutProfiler.Commit.Auto();
+            if (!executing || !CanAdvance)
+                return Fail(LoadoutResultCode.NotReady, "库存当前不能提交射击。", out failure);
+            if (!ValidateVersion(before, out failure)) return false;
+            if (!shot.Matches(current))
+                return Fail(LoadoutResultCode.RevisionConflict, "手持武器或弹药已改变。", out failure);
+
+            var after = new LoadoutStateVersion(Epoch, Revision + 1, before.SourceId, before.SourceRevision);
+            var commit = new LoadoutCommitRecord(key, before, after, new[] { shot.Change }, runtimeItemsChanged: true);
+            shot.Apply();
+            AdvanceVersion();
+            Queue(commit, null);
+            return true;
+        }
+
+        // 校验参与者的版本，写入本地变更并生成对应的提交记录。
         internal bool TryCommit(PreparedLoadoutOperation prepared, LoadoutOperationKey key,
             LoadoutStateVersion before, LootSource source, out LoadoutCommitRecord commit,
             out LoadoutFailure failure, LoadoutCommitCoordinator other = null,
             LoadoutOperationKey otherKey = default, LoadoutStateVersion otherBefore = default,
-            Action completeModel = null, string restoredEpoch = null)
+            Action completeModel = null)
         {
             commit = null;
             if (!executing || other != null && !other.executing)
                 return Fail(LoadoutResultCode.NotReady, "库存提交未持有事务。", out failure);
-            if (restoring != (restoredEpoch != null))
-                return Fail(LoadoutResultCode.InvalidRequest, "恢复与普通库存提交的事务类型不匹配。", out failure);
             if (!ValidateVersion(before, out failure)
                 || other != null && !other.ValidateVersion(otherBefore, out failure)) return false;
             if (source != null)
@@ -134,8 +132,7 @@ namespace RPG4.LoadoutTemplate
             }
             if (!prepared.TryCommit(out failure)) return false;
             completeModel?.Invoke();
-            if (restoredEpoch != null) ResetVersion(restoredEpoch);
-            else if (role != null) AdvanceVersion();
+            if (role != null) AdvanceVersion();
             if (other != null && other.role != null) other.AdvanceVersion();
             commit = prepared.CreateCommitRecord(key, before, Capture(source));
             prepared.CommittedRecord = commit;
@@ -184,11 +181,11 @@ namespace RPG4.LoadoutTemplate
             private readonly LoadoutCommitCoordinator other;
             internal Transaction(LoadoutCommitCoordinator owner, LoadoutCommitCoordinator other)
             { this.owner = owner; this.other = other; }
+            // 释放本次库存事务持有的参与者。
             public void Dispose()
             {
                 if (owner == null) return;
                 owner.executing = false;
-                owner.restoring = false;
                 owner.transactionInvalidated = false;
                 if (other != null)
                 {

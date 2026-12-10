@@ -58,7 +58,7 @@ public sealed class FootGroundProbe
             if (grounded && continuous && frame.captured && frame.generation == data.generation)
             {
                 var points = frame.localSample.TransformBy(root.localToWorldMatrix);
-                bool found = Sample(scene, root, points, baseY, minUp, ref frame);
+                bool found = Sample(scene, root, points, baseY, minUp, data.singlePoint, ref frame);
                 frame.surfaceWeight = Mathf.MoveTowards(frame.surfaceWeight, found ? 1f : 0f,
                     Time.deltaTime / Mathf.Max(0.001f, surfaceFadeTime));
             }
@@ -70,31 +70,30 @@ public sealed class FootGroundProbe
         }
     }
 
-    // 以 A 的命中高度减去胶囊底部高度，B、C、D 只参与坡向计算。
+    // 两档共用主点高度；远景使用主点法线，近景补采三点拟合鞋底平面。
     private bool Sample(PhysicsScene scene, Transform root, SolePoints p, float baseY, float minUp,
-        ref GroundFootFrame frame)
+        bool singlePoint, ref GroundFootFrame frame)
     {
         if (!ProbePoint(scene, root, p.anchor, baseY, minUp, out var a))
             return false;
+        frame.heightOffset = a.point.y - baseY;
+        frame.normal = singlePoint ? a.normal : SampleNormal(scene, root, p, baseY, minUp, a);
+        frame.queriedWorld = p;
+        return true;
+    }
+
+    // 以同一平面上的前掌、脚尖与外侧命中拟合坡向，退化时沿用主点法线。
+    private Vector3 SampleNormal(PhysicsScene scene, Transform root, SolePoints p, float baseY, float minUp, RaycastHit a)
+    {
         bool b = ProbePoint(scene, root, p.forefoot, baseY, minUp, out var front) && SamePlane(a, front);
         bool c = ProbePoint(scene, root, p.toe, baseY, minUp, out var toe) && SamePlane(a, toe);
         bool d = ProbePoint(scene, root, p.outside, baseY, minUp, out var side) && SamePlane(a, side);
-        Vector3 normal = a.normal;
-        if (d && (b || c))
-        {
-            Vector3 along = b ? (front.point - a.point).normalized : Vector3.zero;
-            if (c)
-                along += (toe.point - a.point).normalized;
-            Vector3 fitted = Vector3.Cross(along, side.point - a.point).normalized;
-            if (fitted.y < 0f)
-                fitted = -fitted;
-            if (fitted.y >= minUp && Vector3.Dot(fitted, a.normal) >= 0.9f)
-                normal = fitted;
-        }
-        frame.heightOffset = a.point.y - baseY;
-        frame.normal = normal;
-        frame.queriedWorld = p;
-        return true;
+        if (!d || (!b && !c)) return a.normal;
+        Vector3 along = b ? (front.point - a.point).normalized : Vector3.zero;
+        if (c) along += (toe.point - a.point).normalized;
+        Vector3 fitted = Vector3.Cross(along, side.point - a.point).normalized;
+        if (fitted.y < 0f) fitted = -fitted;
+        return fitted.y >= minUp && Vector3.Dot(fitted, a.normal) >= 0.9f ? fitted : a.normal;
     }
 
     // 四个关键点均由胶囊底部水平面以上一米垂直投射。

@@ -18,7 +18,7 @@ namespace RPG4.LoadoutTemplate
         private LoadoutWindowSession session;
         private EventSubscription resultSubscription;
         private int sequence, pending;
-        private bool canDrop;
+        private bool canDrop, previewed, previewRotation;
         public bool IsDragging => active != null && pending == 0;
         public bool IsWaiting => pending != 0;
         public string LockedItemId => item?.Id;
@@ -40,14 +40,21 @@ namespace RPG4.LoadoutTemplate
             return true;
         }
 
-        // 使用实际命中控件的本地数据预览放置，只更新一个高亮目标。
+        // 只在本次拖动的实际目标、快照、位置或朝向变化时重新判定放置。
         internal void Preview(LoadoutSlotUI slot, ContainerUI grid, Vector2Int origin)
         {
             if (!IsDragging) return;
+            var snapshot = slot != null ? slot.Snapshot : grid?.Snapshot;
+            if (previewed && highlightedSlot == slot && highlightedGrid == grid &&
+                ReferenceEquals(target, snapshot) && targetOrigin == origin && previewRotation == item.Rotated)
+                return;
+
             ClearHighlight();
+            previewed = true;
+            previewRotation = item.Rotated;
             highlightedSlot = slot;
             highlightedGrid = grid;
-            target = slot != null ? slot.Snapshot : grid?.Snapshot;
+            target = snapshot;
             targetOrigin = origin;
             targetItem = null;
             canDrop = false;
@@ -120,6 +127,7 @@ namespace RPG4.LoadoutTemplate
             LoadoutDragVisual view = active;
             active = null;
             pending = 0;
+            previewed = false;
             resultSubscription.Dispose();
             ClearHighlight();
             Feedback = reason;

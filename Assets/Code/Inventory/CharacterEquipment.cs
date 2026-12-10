@@ -12,8 +12,6 @@ public sealed class CharacterEquipment : MonoBehaviour
 {
     [SerializeField] private RoleLoadoutController role;
     [SerializeField] private CharacterWeaponMount mount;
-    [SerializeField] private LoadoutItemDefinition startingRifle;
-    [SerializeField] private WeaponGrips rifleGrips;
     private ItemId shown;
     private WeaponView sourceView;
     private bool started;
@@ -35,16 +33,15 @@ public sealed class CharacterEquipment : MonoBehaviour
         return false;
     }
 
-    // 为装备数据端指定本角色独立的事件地址。
+    // 检查本角色的装备接线并绑定枪械库存操作。
     private void Awake()
     {
-        if (!role || !mount || !startingRifle || !mount.CanEquip(rifleGrips))
+        if (!role || !mount || !mount.HasHandTargets)
         {
-            Debug.LogError("角色装备缺少数据端或有效的初始武器挂点。", this);
+            Debug.LogError("角色装备缺少库存或角色挂点。", this);
             enabled = false;
             return;
         }
-        role.BindLocalOwner(gameObject);
         firearmInventory = new CharacterFirearmInventory(role);
     }
 
@@ -100,19 +97,19 @@ public sealed class CharacterEquipment : MonoBehaviour
         ClearWeapon();
         if (syncRequested || !isActiveAndEnabled) return;
         EquipmentFragment definition = item.GetFragment<EquipmentFragment>();
-        GameObject prefab = definition.EquipPrefab;
-        WeaponGrips grips = entry.DefinitionId == startingRifle.DefinitionId ? rifleGrips :
-            (prefab ? prefab.GetComponent<WeaponGrips>() : null);
-        if (grips && mount.TryEquip(grips))
+        GameObject prefab = entry.HeldPrefab;
+        if (!prefab && role.ManifestCatalog && role.ManifestCatalog.TryGet(item.ItemType, out ItemManifest manifest))
+            prefab = manifest.HeldPrefab;
+        if (!prefab) prefab = definition.EquipPrefab;
+        var grips = prefab ? prefab.GetComponent<WeaponGrips>() : null;
+        if (!grips || (item.WeaponState != null && (!grips.ShotView || !grips.ShotView.BaseMuzzle || !grips.AimAxis))
+            || !mount.TryEquip(grips))
         {
-            sourceView = mount.Equipped.ShotView;
-            if (sourceView && item.WeaponState != null) sourceView.Bind(item);
-        }
-        else if (item.WeaponState == null || !SourceWeaponMount.TryEquip(mount, rifleGrips, item, out sourceView))
-        {
-            Debug.LogError("手持物品缺少可用的模型或握点：" + entry.DefinitionId, this);
+            Debug.LogError("手持物品缺少可用的模型、视图或握点：" + entry.DefinitionId, this);
             return;
         }
+        sourceView = mount.Equipped.ShotView;
+        if (sourceView && item.WeaponState != null) sourceView.Bind(item);
         shown = item.ItemId;
         CurrentWeapon = BindAction(item, definition);
     }

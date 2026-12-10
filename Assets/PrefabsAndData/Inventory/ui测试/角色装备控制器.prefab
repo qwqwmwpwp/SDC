@@ -10,6 +10,7 @@ GameObject:
   m_Component:
   - component: {fileID: 500002}
   - component: {fileID: 500003}
+  - component: {fileID: 500004}
   m_Layer: 0
   m_Name: 角色装备控制器
   m_TagString: Untagged
@@ -35,6 +36,22 @@ Transform:
   - {fileID: 504002}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &500004
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 500001}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4f37586b66b94df9a06248720396706a, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  role: {fileID: 500003}
+  roleAddress: {fileID: 0}
+  ownerKey: local-player
+  interactionDistance: 3
 --- !u!114 &500003
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -47,7 +64,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e73b06bfab4f4dfeb2ac474f7761481b, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  ownerKey: local-player
   manifestCatalog: {fileID: 11400000, guid: 30764ee9304076d49882ee9672e4fab9, type: 2}
   selectedWeaponSlot: 8
   runtimeItemDefinitions:

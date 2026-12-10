@@ -31,14 +31,12 @@ namespace RPG4.LoadoutTemplate
 
         // 返回 true 表示已有回执或应拒绝。只有新编号会推进最高编号并进入执行。
         internal bool TryReplay(LoadoutOperationRequest request, LoadoutOperationKey key, LoadoutStateVersion current,
-            out LoadoutOperationOutcome outcome, out bool replayed, string contextId = null)
+            out LoadoutOperationOutcome outcome, string contextId = null)
         {
             outcome = null;
-            replayed = false;
             if (receipts.TryGetValue(request.RequestId, out Receipt receipt))
             {
-                replayed = receipt.Matches(request, key, contextId);
-                outcome = replayed
+                outcome = receipt.Matches(request, key, contextId)
                     ? new LoadoutOperationOutcome(key, receipt.Outcome.Code, receipt.Outcome.Message, receipt.Outcome.Commit, current)
                     : new LoadoutOperationOutcome(key, LoadoutResultCode.DuplicateRequestConflict,
                         "重复请求编号对应不同操作。", null, current);

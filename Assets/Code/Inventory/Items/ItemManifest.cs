@@ -11,6 +11,9 @@ namespace RPG4.Backpack.Items
     public sealed class ItemManifest : ScriptableObject
     {
         [SerializeField] private BackpackTag itemType; // 物品类型标签。
+        [SerializeField, Tooltip("此类型默认使用的已校准角色手持模型。")]
+        private GameObject heldPrefab;
+        public GameObject HeldPrefab => heldPrefab;
         [SerializeReference] private List<ItemFragment> fragments = new List<ItemFragment>(); // 片段模板列表。
         [NonSerialized] private ReadOnlyCollection<ItemFragment> readOnlyFragments; // Fragments 的只读包装缓存，首次访问时惰性创建。
 

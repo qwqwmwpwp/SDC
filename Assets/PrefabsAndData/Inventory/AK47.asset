@@ -21,4 +21,5 @@ MonoBehaviour:
   equipmentType:
     name: GameItems.Equipment.Weapons.Rifle
   containerType: 0
+  heldPrefab: {fileID: 1000, guid: 9363bca1198d43ab8638c84df0907bdd, type: 3}
   itemManifest: {fileID: 11400000, guid: 42c885270a814363b41bac417923d007, type: 2}

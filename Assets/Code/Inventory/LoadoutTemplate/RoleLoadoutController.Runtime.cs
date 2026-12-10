@@ -22,8 +22,6 @@ namespace RPG4.LoadoutTemplate
 
         internal IReadOnlyList<LoadoutItemDefinition> RuntimeDefinitions => runtimeItemDefinitions;
         internal void ApplySelectedWeapon(LoadoutSlotId slot) { selectedWeaponSlot = slot; }
-        internal static bool IsWeaponSlot(LoadoutSlotId slot) => slot == LoadoutSlotId.PrimaryWeapon1
-            || slot == LoadoutSlotId.PrimaryWeapon2 || slot == LoadoutSlotId.SecondaryWeapon || slot == LoadoutSlotId.MeleeWeapon;
 
         public bool TryGetCurrentWeapon(out RuntimeItem item, out ItemManifestCatalog catalog)
         {
@@ -31,35 +29,20 @@ namespace RPG4.LoadoutTemplate
             item = CurrentWeaponEntry()?.RuntimeItem;
             return item != null;
         }
-        // 按原有选中槽与回退顺序返回完整条目，供项目绑定专用手持模型。
-        public ItemDisplayData CurrentWeaponEntry()
-        {
-            ItemDisplayData item = ReadWeapon(SelectedWeaponSlot);
-            foreach (LoadoutSlotId slot in WeaponFallbackOrder)
-            {
-                if (item != null) break;
-                if (slot != SelectedWeaponSlot) item = ReadWeapon(slot);
-            }
-            return item;
-        }
-        private static readonly LoadoutSlotId[] WeaponFallbackOrder = { LoadoutSlotId.PrimaryWeapon1,
-            LoadoutSlotId.PrimaryWeapon2, LoadoutSlotId.SecondaryWeapon, LoadoutSlotId.MeleeWeapon };
-        // 只按装备定义声明的手持行为选择武器，空槽沿用既有回退顺序。
-        private ItemDisplayData ReadWeapon(LoadoutSlotId slot)
-        {
-            ItemDisplayData candidate = (GetSlot(slot) as LoadoutSlotEndpoint)?.Item;
-            EquipmentFragment equipment = candidate?.RuntimeItem?.GetFragment<EquipmentFragment>();
-            return equipment != null && equipment.HeldWeaponKind != HeldWeaponKind.None ? candidate : null;
-        }
-
         /// <summary>按槽位和储物顺序收集角色可独立操作的根物品。</summary>
         public void CopyOwnedRootItems(List<RuntimeItem> destination)
         {
             if (destination == null) throw new ArgumentNullException(nameof(destination));
             destination.Clear();
+            destination.AddRange(EnumerateOwnedRootItems());
+        }
+
+        // 按既有槽位顺序逐个读取根物品，允许查询者找到候选后立即停止。
+        public IEnumerable<RuntimeItem> EnumerateOwnedRootItems()
+        {
             foreach (ItemDisplayData display in ReadItems())
                 if (display.RuntimeItem != null && display.RuntimeItem.ParentItem == null)
-                    destination.Add(display.RuntimeItem);
+                    yield return display.RuntimeItem;
         }
         public bool TryGetOwnedRuntimeItem(ItemId id, out RuntimeItem item)
         {
@@ -68,23 +51,22 @@ namespace RPG4.LoadoutTemplate
                 if (ItemAssemblyTraversal.TryFind(display.RuntimeItem, id, out item)) return true;
             return false;
         }
-        private ContainerSnapshot ReadSlot(LoadoutSlotId slot) => GetSlot(slot)?.Snapshot;
+
+        // 直接读取本体和内部物品，保持槽位编号及储物区的原有枚举顺序。
         private IEnumerable<ItemDisplayData> ReadItems()
         {
-            foreach (LoadoutSlotId slot in Enum.GetValues(typeof(LoadoutSlotId)))
+            foreach (LoadoutSlotId slot in LoadoutSlots.All)
             {
-                ContainerSnapshot snapshot = ReadSlot(slot);
-                if (snapshot == null) continue;
-                foreach (ItemDisplayData item in snapshot.Items)
-                {
-                    yield return item;
-                    if (item.Storage != null) foreach (ItemDisplayData stored in item.Storage.Items) yield return stored;
-                }
+                ItemDisplayData item = GetRoleSlot(slot)?.Item;
+                if (item == null) continue;
+                yield return item;
+                if (item.Storage == null) continue;
+                foreach (ItemDisplayData stored in item.Storage.Items) yield return stored;
             }
         }
         public bool TrySelectWeapon(LoadoutSlotId slot, out string error)
         {
-            if (!CanStartRuntime(out error) || !IsWeaponSlot(slot)) return Fail(error ?? "不是持握武器槽。", out error);
+            if (!CanStartRuntime(out error) || !slot.Layout().IsWeapon) return Fail(error ?? "不是持握武器槽。", out error);
             if (slot == selectedWeaponSlot) return true;
             if (!CommitCoordinator.TryEnter(out IDisposable transaction, out LoadoutFailure failure))
                 return Fail(failure.Reason, out error);
@@ -116,14 +98,14 @@ namespace RPG4.LoadoutTemplate
                 || item.ParentItem != null || !item.IsConsumable || item.GetFragment<ConsumableUseDefinitionFragment>() == null)
             { item = null; return Fail("消耗品不存在、不可使用或已被动作占用。", out error); }
             consumableReservations.Add(id, actionId); LoadoutRuntimeItems.Reserve(id);
-            MarkRulesDirty();
+            RulesChanged?.Invoke();
             return true;
         }
         public bool ReleaseConsumableReservation(ItemId id, ulong actionId)
         {
             if (!IsAuthority || CommitCoordinator.IsExecuting || !consumableReservations.TryGetValue(id, out ulong active) || active != actionId) return false;
             consumableReservations.Remove(id); LoadoutRuntimeItems.Release(id);
-            MarkRulesDirty();
+            RulesChanged?.Invoke();
             return true;
         }
         public bool TryConsumeReserved(ItemId id, ulong actionId, IReservedConsumeEffect effect, out string error)
@@ -139,50 +121,6 @@ namespace RPG4.LoadoutTemplate
                 return null;
             }, out error, effect: effect, consumed: id);
         }
-        // 只读查询当前持有物品是否可用，沿用提交时的弹药与参数规则。
-        public bool CanFire(ItemId id)
-        {
-            RuntimeItem item = CurrentWeaponEntry()?.RuntimeItem;
-            return item != null && item.ItemId == id && !LoadoutRuntimeItems.IsReserved(item)
-                && FirearmAmmoRules.TryGetShotParameters(item, manifestCatalog, out _);
-        }
-
-        // 只在选中武器的库存事务中消耗一发，并返回实际扣除的弹种与参数。
-        public bool TryConsumeShot(ItemId weaponId, out ConsumedRound round, out string error)
-        {
-            ConsumedRound pending = default;
-            bool success = ExecuteRuntime(work =>
-            {
-                if (CurrentWeaponEntry()?.RuntimeItem?.ItemId != weaponId) return "武器已卸下。";
-                RuntimeItem weapon = work.Find(weaponId);
-                if (LoadoutRuntimeItems.IsReserved(weapon) ||
-                    !FirearmAmmoRules.TryGetShotParameters(weapon, manifestCatalog, out WeaponCombatParameters parameters))
-                    return "武器被占用、损坏或没有可用弹药。";
-
-                WeaponItemState state = weapon.WeaponState;
-                pending = new ConsumedRound(state, parameters);
-                MagazineItemState magazine = state.Magazine?.MagazineState;
-                BackpackTag next = magazine != null && magazine.RoundCount > 0 ? magazine.RemoveFirst() : default;
-                state.ApplyRuntime(state.Durability - state.Definition.DurabilityPerShot, next, pending.Sequence);
-                return null;
-            }, out error);
-            round = success ? pending : default;
-            return success;
-        }
-
-        // 将当前武器弹匣中的首发送入空膛，事务失败时丢弃全部变更。
-        public bool TryChamberRound(ItemId weaponId, out string error) => ExecuteRuntime(work =>
-        {
-            if (CurrentWeaponEntry()?.RuntimeItem?.ItemId != weaponId) return "武器已卸下。";
-            RuntimeItem weapon = work.Find(weaponId);
-            WeaponItemState state = weapon?.WeaponState;
-            if (state == null || LoadoutRuntimeItems.IsReserved(weapon) || !FirearmAmmoRules.CanChamber(state, manifestCatalog))
-                return "武器不可用、已上膛或弹匣没有兼容弹药。";
-            BackpackTag next = state.Magazine.MagazineState.RemoveFirst();
-            state.ApplyRuntime(state.Durability, next, state.ShotSequence);
-            return null;
-        }, out error);
-
         public bool TryLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) => LoadMagazine(magazineId, ammoId, count, false, out error);
         public bool CanLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) => LoadMagazine(magazineId, ammoId, count, true, out error);
         private bool LoadMagazine(ItemId magazineId, ItemId ammoId, int count, bool preview, out string error) =>
@@ -258,8 +196,10 @@ namespace RPG4.LoadoutTemplate
             IReservedConsumeEffect effect = null, ItemId consumed = default) =>
             ExecuteRuntime(mutate, out _, out error, preview, effect, consumed);
 
+        // 将请求范围内的物品副本统一校验、提交并发布变更。
         private bool ExecuteRuntime(Func<RuntimeWorkspace, string> mutate, out LoadoutCommitRecord commit,
-            out string error, bool preview = false, IReservedConsumeEffect effect = null, ItemId consumed = default)
+            out string error, bool preview = false, IReservedConsumeEffect effect = null, ItemId consumed = default,
+            ItemId? equippedWeapon = null)
         {
             commit = null;
             if (!CanStartRuntime(out error)) return false;
@@ -272,15 +212,14 @@ namespace RPG4.LoadoutTemplate
                 LoadoutStateVersion before = CaptureStateVersion();
                 LoadoutOperationKey key = CreateOperationKey(LoadoutOperationChannel.Runtime);
                 PreparedLoadoutOperation prepared;
-                using (LoadoutDiagnostics.Begin(LoadoutDiagnosticStage.Prepare))
+                using (LoadoutProfiler.Prepare.Auto())
                 {
-                    if (!RuntimeWorkspace.TryCreate(this, out RuntimeWorkspace work, out error)) return false;
+                    if (!RuntimeWorkspace.TryCreate(this, equippedWeapon, out RuntimeWorkspace work, out error)) return false;
                     error = mutate(work);
                     if (error != null) return false;
                     if (!work.TryPrepare(out Dictionary<ILoadoutEndpoint, List<ItemDisplayData>> changes,
                         out Dictionary<ILoadoutEndpoint, object> states, out error)) return false;
                     prepared = new PreparedLoadoutOperation(changes, states, work.Dependencies);
-
                 }
                 if (!CommitCoordinator.ValidateVersion(before, out failure) || !prepared.ValidateDependencies(out failure))
                     return Fail(failure.Reason, out error);
@@ -342,14 +281,28 @@ namespace RPG4.LoadoutTemplate
             internal Dictionary<ILoadoutEndpoint, LoadoutRuleSnapshot> Dependencies { get; }
                 = new Dictionary<ILoadoutEndpoint, LoadoutRuleSnapshot>();
             private readonly HashSet<RuntimeItem> clonedRoots = new HashSet<RuntimeItem>();
+            private LoadoutSlotEndpoint equippedSlot;
+            private ItemId equippedId;
             private RuntimeWorkspace(RoleLoadoutController role) { this.role = role; }
-            internal static bool TryCreate(RoleLoadoutController role, out RuntimeWorkspace work, out string error)
+            // 扣弹与上膛只准备实际手持槽，跨容器操作准备完整库存。
+            internal static bool TryCreate(RoleLoadoutController role, ItemId? equippedWeapon,
+                out RuntimeWorkspace work, out string error)
             {
-                work = new RuntimeWorkspace(role); error = null;
+                work = new RuntimeWorkspace(role);
+                error = null;
+                if (equippedWeapon.HasValue)
+                {
+                    LoadoutSlotEndpoint slot = role.CurrentWeaponEndpoint();
+                    if (slot == null || slot.Item.RuntimeItem.ItemId != equippedWeapon.Value)
+                        return Fail("武器已卸下。", out error);
+                    work.equippedSlot = slot;
+                    work.equippedId = equippedWeapon.Value;
+                    return work.Add(slot, out error);
+                }
                 foreach (RoleSlotConfiguration config in role.slots)
                 {
                     if (!work.Add(role.GetSlot(config.slotId), out error)) return false;
-                    if ((int)config.slotId < 4 && config.containerController.Container != null
+                    if (config.slotId.HasStorage() && config.containerController.Container != null
                         && !work.Add(config.containerController, out error)) return false;
                 }
                 return true;
@@ -457,23 +410,32 @@ namespace RPG4.LoadoutTemplate
                             return false;
                         }
                     }
-                    bool changed = current.Count != original[pair.Key].Items.Count;
-                    if (!changed)
-                    {
-                        for (int i = 0; i < current.Count; i++)
-                        {
-                            if (Same(current[i], original[pair.Key].Items[i])) continue;
-                            changed = true;
-                            break;
-                        }
-                    }
-                    if (!changed) continue;
+                    if (!ContentsChanged(pair.Key, current)) continue;
                     if (original[pair.Key].Revision == int.MaxValue) { error = "库存端点版本耗尽。"; return false; }
                     if (!pair.Key.TryPrepare(current, out object state, out error)) return false;
                     changes.Add(pair.Key, current); prepared.Add(pair.Key, state);
                 }
                 return true;
             }
+            // 对成功修改的手持工作副本直接识别版本差异，其余事务按原内容比较。
+            private bool ContentsChanged(ILoadoutEndpoint endpoint, List<ItemDisplayData> current)
+            {
+                var before = original[endpoint].Items;
+                if (current.Count != before.Count) return true;
+                if (endpoint == equippedSlot && current.Count == 1)
+                {
+                    RuntimeItem prior = before[0].RuntimeItem;
+                    RuntimeItem candidate = current[0].RuntimeItem;
+                    if (prior != null && candidate != null && prior.ItemId == equippedId &&
+                        candidate.ItemId == equippedId && clonedRoots.Contains(candidate) &&
+                        candidate.Revision != prior.Revision)
+                        return true;
+                }
+                for (int i = 0; i < current.Count; i++)
+                    if (!Same(current[i], before[i])) return true;
+                return false;
+            }
+
             private static bool Same(ItemDisplayData first, ItemDisplayData second)
             {
                 if (first.Id != second.Id || first.Count != second.Count || first.Origin != second.Origin || first.Size != second.Size

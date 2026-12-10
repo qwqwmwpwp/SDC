@@ -5,7 +5,8 @@ using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
-    public enum LootSectionKind { Equipment, ChestRig, Pocket, Backpack, FixedGrid }
+    // 战利品协议使用的稳定分区编号。
+    public enum LootSectionKind { Equipment = 0, ChestRig = 1, Pocket = 2, Backpack = 3, FixedGrid = 4 }
     public enum LootAccessPolicy { WithdrawalOnly, ReadWrite }
 
     /// <summary>顺序展示入口。本体与储物共用独立数据，不引用死亡角色组件。</summary>
@@ -122,15 +123,16 @@ namespace RPG4.LoadoutTemplate
             if (!EnsureInitialized(out error)) return false;
             var candidate = new LootSource { PreparedOwner = this };
             var equipment = new List<ItemDisplayData>();
-            foreach (LoadoutSlotId id in Enum.GetValues(typeof(LoadoutSlotId)))
+            foreach (LoadoutSlotId id in LoadoutSlots.All)
             {
-                if (id == LoadoutSlotId.SafeBox) continue;
+                var layout = id.Layout();
+                if (!layout.Loot.HasValue) continue;
                 ILoadoutEndpoint endpoint = GetSlot(id);
                 ContainerSnapshot snapshot = endpoint.Snapshot;
                 candidate.PreparedSlots.Add(endpoint, snapshot);
                 foreach (ItemDisplayData item in snapshot.Items)
                 {
-                    if ((int)id >= 4) equipment.Add(item);
+                    if (layout.Loot == LootSectionKind.Equipment) equipment.Add(item);
                     else if (item.Storage != null) candidate.PreparedStorages.Add(item.Storage, item.Storage.Revision);
                 }
             }
@@ -140,10 +142,12 @@ namespace RPG4.LoadoutTemplate
             if (!BackpackContainerData.TryCreate(candidate.Id + "/equipment", ContainerKind.None, null, cells, packed,
                 out BackpackContainerData grid, out error)) return false;
             candidate.Add(LootSectionKind.Equipment, grid);
-            for (int i = 0; i < 3; i++)
+            foreach (LoadoutSlotId id in LoadoutSlots.All)
             {
-                var item = ((LoadoutSlotEndpoint)GetSlot((LoadoutSlotId)i)).Item;
-                if (item?.Storage != null) candidate.Add((LootSectionKind)(i + 1), item.Storage, i == 1 ? null : item);
+                var layout = id.Layout();
+                if (!layout.IsLootStorage) continue;
+                var item = GetRoleSlot(id).Item;
+                if (item?.Storage != null) candidate.Add(layout.Loot.Value, item.Storage, layout.DropBody ? item : null);
             }
             source = candidate; return true;
         }
@@ -177,7 +181,7 @@ namespace RPG4.LoadoutTemplate
                 }
                 foreach (RoleSlotConfiguration configuration in slots)
                 {
-                    if ((int)configuration.slotId >= 3) continue;
+                    if (!configuration.slotId.Layout().IsLootStorage) continue;
                     ILoadoutEndpoint grid = configuration.containerController;
                     ContainerSnapshot current = grid.Snapshot;
                     if (current.Revision == int.MaxValue)
@@ -210,7 +214,7 @@ namespace RPG4.LoadoutTemplate
         {
             foreach (RoleSlotConfiguration configuration in slots)
                 if (ReferenceEquals(GetSlot(configuration.slotId), endpoint)
-                    || ((int)configuration.slotId < 4 && ReferenceEquals(configuration.containerController, endpoint))) return true;
+                    || (configuration.slotId.HasStorage() && ReferenceEquals(configuration.containerController, endpoint))) return true;
             return false;
         }
     }

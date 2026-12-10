@@ -18,9 +18,11 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     internal bool SupportsAim => equipped && equipped.AimAxis;
     internal bool NeedsAimPoint => isActiveAndEnabled && aim && SupportsAim && aimInfluence > 0f;
 
-    // 在背包提交前检查武器和挂点能否共同提供双手标定。
-    internal bool CanEquip(WeaponGrips prefab) => prefab && prefab.HasBothGrips() && HasTarget(leftArm) &&
-        HasTarget(rightArm) && leftArm.data.target != rightArm.data.target;
+    // 两侧腕部约束均需配置可独立写入的目标。
+    internal bool HasHandTargets => HasTarget(leftArm) && HasTarget(rightArm) && leftArm.data.target != rightArm.data.target;
+
+    // 校验该件武器能否交给本角色的双腕约束。
+    private bool CanEquip(WeaponGrips prefab) => prefab && prefab.HasBothGrips() && HasHandTargets;
 
     // 在扣弹前固定当前模型最终求值后的枪口和躯干位置，以便事务换装时仍能完成本发。
     internal bool TryCaptureShot(out CharacterShotOrigin origin)
@@ -50,14 +52,6 @@ public sealed class CharacterWeaponMount : MonoBehaviour
         WeaponGrips next = Instantiate(prefab, transform, false);
         next.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
         Attach(next);
-        return true;
-    }
-
-    // 接收已经对齐到此挂点的原版装备实例，成功后由挂点管理其生命周期。
-    internal bool TryAttach(WeaponGrips instance)
-    {
-        if (!CanEquip(instance) || instance.transform.parent != transform) return false;
-        Attach(instance);
         return true;
     }
 

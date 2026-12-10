@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace RPG4.LoadoutTemplate
 {
-    // 角色拥有窗口会话；关闭后所有旧拖放请求立即失效。
+    // 本地窗口拥有会话身份；关闭后所有旧拖放请求立即失效。
     public sealed class LoadoutWindowSession
     {
         public string Id { get; } = Guid.NewGuid().ToString("N");

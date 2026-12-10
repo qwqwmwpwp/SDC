@@ -1191,6 +1191,8 @@ MonoBehaviour:
   rigPose:
     weaponMount: {fileID: 7300620007}
     grounding: {fileID: 7300610001}
+    fullFootDistance: 15
+    simpleFootDistance: 20
     pelvis:
       constraint: {fileID: 7300600018}
       position: {x: 0, y: 0, z: 0}
@@ -1780,7 +1782,8 @@ PrefabInstance:
       propertyPath: contents.Array.data[0].count
       value: 1
       objectReference: {fileID: 0}
-    m_RemovedComponents: []
+    m_RemovedComponents:
+    - {fileID: 500004, guid: f1322b3495de4a7ebc7a29960f5e8aac, type: 3}
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
     m_AddedComponents: []
@@ -1835,7 +1838,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4f37586b66b94df9a06248720396706a, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  equipment: {fileID: 7300650002}
+  role: {fileID: 7300650012}
+  roleAddress: {fileID: 3937484861260485447}
   interactionDistance: 3
 --- !u!1 &7301116901 stripped
 GameObject:
@@ -1856,5 +1860,3 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   role: {fileID: 7300650012}
   mount: {fileID: 7300620007}
-  startingRifle: {fileID: 11400000, guid: 67a32bf570b847b3ad59c3ad44ad353e, type: 2}
-  rifleGrips: {fileID: 1002, guid: 9363bca1198d43ab8638c84df0907bdd, type: 3}

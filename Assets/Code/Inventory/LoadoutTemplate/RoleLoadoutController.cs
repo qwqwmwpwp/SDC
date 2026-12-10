@@ -16,9 +16,9 @@ namespace RPG4.LoadoutTemplate
     }
 
     /// <summary>十个槽位共用的数据端点。</summary>
-    public sealed class LoadoutSlotEndpoint : ILoadoutEndpoint
+    public sealed class LoadoutSlotEndpoint : IRoleDisplayEndpoint
     {
-        private string id;
+        private readonly string id;
         private readonly Func<bool> available;
         private readonly Action<ItemDisplayData> committed;
         private readonly Action changed;
@@ -34,6 +34,13 @@ namespace RPG4.LoadoutTemplate
             this.available = available; this.committed = committed; this.changed = changed;
         }
         public object EventSource => eventSource;
+        (string id, int revision, int contents, bool ready) IRoleDisplayEndpoint.DisplayVersion =>
+            (id, revision, item?.Storage?.Revision ?? 0, IsAvailable);
+        internal string Id => id;
+        internal int Revision => revision;
+
+        // 单发事务原位更新物品后推进当前手持槽版本。
+        internal void AdvanceShotRevision() => revision++;
         public LoadoutSlotRule Rule { get; private set; }
         public ItemDisplayData Item => item;
         internal RoleLoadoutController RoleOwner => roleOwner;
@@ -41,8 +48,6 @@ namespace RPG4.LoadoutTemplate
         public ContainerSnapshot Snapshot => new ContainerSnapshot(id, item?.ContainerType ?? ContainerKind.None,
             item?.Icon, item == null ? Array.Empty<ItemDisplayData>() : new[] { item }, eventSource: EventSource,
             revision: revision, isSlot: true, rule: Rule, rejectContainers: false, isReady: IsAvailable);
-        internal void ApplyNetworkState(string instanceId, ItemDisplayData value, int version)
-        { id = instanceId; item = value; revision = version; committed?.Invoke(item); }
         internal bool CanAttachRole(RoleLoadoutController owner) => roleOwner == null || roleOwner == owner;
         internal void AttachRole(RoleLoadoutController owner, LoadoutSlotRule rule)
         {
@@ -70,23 +75,21 @@ namespace RPG4.LoadoutTemplate
     [DisallowMultipleComponent]
     public sealed partial class RoleLoadoutController : MonoBehaviour
     {
-        [Tooltip("独立背包使用此路由标识，角色预制体使用本地玩家对象的独立地址。")]
-        [SerializeField] private string ownerKey = "local-player";
+        internal event Action Unavailable;
+        internal event Action RulesChanged;
         [SerializeField] private RoleSlotConfiguration[] slots = Array.Empty<RoleSlotConfiguration>();
         private readonly Dictionary<LoadoutSlotId, LoadoutSlotEndpoint> endpoints = new Dictionary<LoadoutSlotId, LoadoutSlotEndpoint>();
         private bool initialized;
-        internal bool NetworkManaged => false;
         internal IReadOnlyList<RoleSlotConfiguration> Configuration => slots;
-        private void Awake() { if (NetworkManaged) return; if (!EnsureInitialized(out string error)) Debug.LogWarning(error, this); }
-        // 接受本角色的窗口意图，并在启用顺序变化后补发当前状态。
-        private void OnEnable()
+
+        // 初始化本地角色的槽位和储物容器。
+        private void Awake()
         {
-            if (!EnsureInitialized(out string error)) { Debug.LogWarning(error, this); return; }
-            BindWindowEvents();
+            if (!EnsureInitialized(out string error)) Debug.LogWarning(error, this);
         }
 
-        // 停用时结束会话并释放事件订阅。
-        private void OnDisable() => UnbindWindowEvents();
+        // 库存停用时通知正在使用它的本地交互结束。
+        private void OnDisable() => Unavailable?.Invoke();
 
         // 释放装备占用的容器和物品预留。
         private void OnDestroy()
@@ -99,7 +102,6 @@ namespace RPG4.LoadoutTemplate
             error = null;
             if (initialized) return true;
 
-            if (string.IsNullOrWhiteSpace(ownerKey)) return Fail("角色连接标识不能为空。", out error);
             if (slots == null || slots.Length != 10) return Fail("角色控制器需要配置十个槽位。", out error);
             var candidate = new Dictionary<LoadoutSlotId, LoadoutSlotEndpoint>();
             var controllerIds = new HashSet<BackpackContainerController>();
@@ -109,10 +111,10 @@ namespace RPG4.LoadoutTemplate
             string instanceId = "loadout@" + Guid.NewGuid().ToString("N");
             foreach (RoleSlotConfiguration slot in slots)
             {
-                if (slot == null || (int)slot.slotId < 0 || (int)slot.slotId > 9 || candidate.ContainsKey(slot.slotId) || slot.rule == null)
+                if (slot == null || !LoadoutSlots.IsKnown(slot.slotId) || candidate.ContainsKey(slot.slotId) || slot.rule == null)
                     return Fail("槽位编号重复、无效或未配置标签规则。", out error);
                 LoadoutSlotEndpoint endpoint;
-                if ((int)slot.slotId <= (int)LoadoutSlotId.SafeBox)
+                if (slot.slotId.HasStorage())
                 {
                     if (slot.containerController == null || !controllerIds.Add(slot.containerController))
                         return Fail("四个容器槽需要各自独立的容器控制器。", out error);
@@ -151,13 +153,17 @@ namespace RPG4.LoadoutTemplate
             {
                 LoadoutSlotEndpoint endpoint = candidate[slot.slotId];
                 endpoint.AttachRole(this, slot.rule);
-                if ((int)slot.slotId < 4) slot.containerController.AttachRuntimeOwner(this);
+                if (slot.slotId.HasStorage()) slot.containerController.AttachRuntimeOwner(this);
                 endpoints.Add(slot.slotId, endpoint);
             }
             initialized = true;
             return true;
         }
-        public ILoadoutEndpoint GetSlot(LoadoutSlotId id)
+        // 读取可参与库存事务的装备端点。
+        public ILoadoutEndpoint GetSlot(LoadoutSlotId id) => GetRoleSlot(id);
+
+        // 读取拥有显示版本的角色槽，初始化失败时返回空。
+        internal LoadoutSlotEndpoint GetRoleSlot(LoadoutSlotId id)
         {
             if (!EnsureInitialized(out _) || !endpoints.TryGetValue(id, out LoadoutSlotEndpoint endpoint)) return null;
             return endpoint;

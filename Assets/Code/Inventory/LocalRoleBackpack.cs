@@ -1,37 +1,55 @@
+using System;
 using RPG4.LoadoutTemplate;
 using UnityEngine;
 
-// 本地角色只访问库存会话，背包面板独立订阅角色事件。
-[DefaultExecutionOrder(-50), DisallowMultipleComponent]
+// 只为本机操作者创建背包窗口，并将拾取交互定位到其角色库存。
+[DefaultExecutionOrder(5), DisallowMultipleComponent] // 在角色帧末扣弹提交后刷新可见库存。
 public sealed class LocalRoleBackpack : MonoBehaviour
 {
-    [SerializeField] private CharacterEquipment equipment;
+    [SerializeField] private RoleLoadoutController role;
+    [SerializeField] private GameObject roleAddress;
+    [SerializeField] private string ownerKey = "local-player"; // 独立背包示例使用与面板相同的本机地址。
     [SerializeField, Min(.1f)] private float interactionDistance = 3f;
-    public RoleLoadoutController Role => equipment.Role;
-    public bool IsOpen => equipment && Role && Role.IsWindowOpen;
+    private LocalLoadoutWindow window;
+    public RoleLoadoutController Role => role;
+    public bool IsOpen => window?.IsWindowOpen == true;
+    public event Action WindowOpened;
 
-    // 开窗前撤回本帧已经申请的武器动作。
+    // 将本地窗口绑定到该操作者的库存和对应面板路由。
     private void OnEnable()
     {
-        if (equipment && Role) Role.WindowOpened += CancelWeaponInput;
+        if (!role || (!roleAddress && string.IsNullOrWhiteSpace(ownerKey)))
+        {
+            Debug.LogError("本地背包缺少角色库存或面板路由。", this);
+            return;
+        }
+        object route = roleAddress ? (object)roleAddress : string.Intern(ownerKey);
+        window = new LocalLoadoutWindow(role, route);
+        window.WindowOpened += OnWindowOpened;
+        window.Connect();
     }
 
-    // 将背包占用输入同步给本角色。
-    private void CancelWeaponInput() => GetComponent<Player>()?.CancelWeaponInput();
+    // 将同帧开窗通知交给本机输入管线。
+    private void OnWindowOpened() => WindowOpened?.Invoke();
 
-    // 由场景交互提交拾取源，距离和权限只在角色侧校验。
+    // 在角色帧结束时合并更新当前窗口的物品显示。
+    private void LateUpdate() => window?.Refresh();
+
+    // 向当前本机会话提交拾取来源与交互距离。
     public bool OpenLoot(LootSource source, Transform anchor, out string error)
     {
-        if (isActiveAndEnabled && equipment && Role) return Role.OpenLoot(source, transform, anchor, interactionDistance, out error);
-        error = "本地角色装备不可用。";
+        if (window != null) return window.OpenLoot(source, transform, anchor, interactionDistance, out error);
+        error = "本地背包不可用。";
         return false;
     }
 
-    // 停用角色时结束交互并释放订阅。
+    // 停用时终止本次交互并释放本地事件。
     private void OnDisable()
     {
-        if (!equipment || !Role) return;
-        Role.WindowOpened -= CancelWeaponInput;
-        if (IsOpen) Role.SetWindowOpen(false);
+        if (window == null) return;
+        var closing = window;
+        window = null;
+        closing.WindowOpened -= OnWindowOpened;
+        closing.Dispose();
     }
 }

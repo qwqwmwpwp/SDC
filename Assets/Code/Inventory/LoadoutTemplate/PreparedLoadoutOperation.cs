@@ -52,10 +52,11 @@ namespace RPG4.LoadoutTemplate
             return success;
         }
 
+        // 验证拖放规则与版本，准备受影响端点的候选内容。
         internal static bool TryPrepareDetailed(ILoadoutEndpoint source, ILoadoutEndpoint target,
             LoadoutDropIntent intent, out PreparedLoadoutOperation operation, out LoadoutFailure failure)
         {
-            using var preparationScope = LoadoutDiagnostics.Begin(LoadoutDiagnosticStage.Prepare);
+            using var sample = LoadoutProfiler.Prepare.Auto();
             operation = null;
             failure = default;
             if (!Exists(source) || !Exists(target))
@@ -111,9 +112,10 @@ namespace RPG4.LoadoutTemplate
             return true;
         }
 
+        // 复核依赖并写入已准备的端点与模型变更。
         internal bool TryCommit(out LoadoutFailure failure)
         {
-            using var commitScope = LoadoutDiagnostics.Begin(LoadoutDiagnosticStage.Commit);
+            using var sample = LoadoutProfiler.Commit.Auto();
             if (committed) return Fail(LoadoutResultCode.InvalidRequest, "库存操作已提交。", out failure);
             if (!ValidateDependencies(out failure)) return false;
             // 所有端点在这里完成内部状态。展示与外部订阅者在 PublishChanges 中发布。
@@ -191,7 +193,8 @@ namespace RPG4.LoadoutTemplate
             return result;
         }
 
-        private static void AddItemIds(IEnumerable<LoadoutRuleItem> items, HashSet<string> ids, List<string> result)
+        // 收集本体、装配和内部物品的唯一编号，用于端点变更记录。
+        internal static void AddItemIds(IEnumerable<LoadoutRuleItem> items, HashSet<string> ids, List<string> result)
         {
             foreach (LoadoutRuleItem item in items)
             {

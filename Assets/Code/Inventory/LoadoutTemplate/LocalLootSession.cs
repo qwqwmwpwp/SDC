@@ -26,7 +26,7 @@ namespace RPG4.LoadoutTemplate
         }
 
         public bool IsAccessible => !disposed && windowSession.IsActive && source.IsActive
-            && role != null && role.isActiveAndEnabled && !role.NetworkManaged
+            && role != null && role.isActiveAndEnabled
             && WithinDistance(actor, anchor, distance);
 
         // 检查角色、物资来源与当前交互距离。
@@ -34,7 +34,7 @@ namespace RPG4.LoadoutTemplate
             Transform anchor, float distance, out string error)
         {
             error = null;
-            if (source == null || !source.IsActive || role == null || role.NetworkManaged || !role.isActiveAndEnabled)
+            if (source == null || !source.IsActive || role == null || !role.isActiveAndEnabled)
             {
                 error = "本地战利品来源或角色无效。";
                 return false;

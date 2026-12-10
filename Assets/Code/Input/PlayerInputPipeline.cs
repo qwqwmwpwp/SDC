@@ -16,6 +16,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     private InputAction walk;
     private InputAction fire;
     private InputAction reload;
+    private Player character;
     private LocalRoleBackpack backpack;
     private CharacterEquipment equipment;
     private bool HasShoulderView => shoulderView && shoulderView.isActiveAndEnabled;
@@ -34,6 +35,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         walk = map?.FindAction("Walk");
         fire = map?.FindAction("Attack");
         reload = map?.FindAction("Reload");
+        character = GetComponentInParent<Player>();
         backpack = GetComponentInParent<LocalRoleBackpack>();
         equipment = GetComponentInParent<CharacterEquipment>();
         for (int i = 0; i < selections.Length; i++) selections[i] = map?.FindAction("Weapon" + (i + 1));
@@ -45,10 +47,26 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     }
 
     // 开始跟踪本实例的输入动作。
-    private void OnEnable() => map?.Enable();
+    private void OnEnable()
+    {
+        map?.Enable();
+        if (!backpack) return;
+        backpack.WindowOpened += CancelWeaponInput;
+        if (backpack.IsOpen) CancelWeaponInput();
+    }
+
+    // 同步撤销该操作者在本帧已经申请的武器动作。
+    private void CancelWeaponInput()
+    {
+        if (character) character.CancelWeaponInput();
+    }
 
     // 暂停本实例的输入动作。
-    private void OnDisable() => map?.Disable();
+    private void OnDisable()
+    {
+        if (backpack) backpack.WindowOpened -= CancelWeaponInput;
+        map?.Disable();
+    }
 
     // 释放运行时动作映射的绑定状态。
     private void OnDestroy() => map?.Dispose();
@@ -62,6 +80,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
             enabled = false;
             return;
         }
+        frame.HasLocalControl = true;
         if (equipment)
         {
             for (int i = 0; i < selections.Length; i++)
@@ -71,6 +90,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
             }
         }
         bool browsing = backpack && backpack.IsOpen;
+        frame.WeaponInputBlocked |= browsing;
         Vector3 forward = HasShoulderView
             ? shoulderView.ApplyLook(browsing ? Vector2.zero : look.ReadValue<Vector2>())
             : ReadCameraForward(characterForward);

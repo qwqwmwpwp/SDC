@@ -29,7 +29,7 @@ namespace RPG4.LoadoutTemplate
 
     /// <summary>稳定容器入口，容器本体槽与储物实例成组交换。</summary>
     [DisallowMultipleComponent]
-    public sealed class BackpackContainerController : MonoBehaviour, ILoadoutEndpoint
+    public sealed class BackpackContainerController : MonoBehaviour, IRoleDisplayEndpoint
     {
         [Header("容器初始参数")]
         [SerializeField] private string containerId = "backpack";
@@ -50,6 +50,7 @@ namespace RPG4.LoadoutTemplate
         private LoadoutSlotEndpoint bodyEndpoint;
         private LoadoutSlotRule fallbackRule;
         private string runtimeId;
+        private string emptyId = "/empty";
         private RoleLoadoutController runtimeOwner;
         internal RoleLoadoutController RuntimeOwner => runtimeOwner;
         internal void AttachRuntimeOwner(RoleLoadoutController owner) { runtimeOwner = owner; }
@@ -60,35 +61,23 @@ namespace RPG4.LoadoutTemplate
         public bool IsReady => this != null && container != null && isActiveAndEnabled && (bodyEndpoint == null || bodyEndpoint.IsAvailable);
         public object EventSource => eventSource;
         public ILoadoutEndpoint BodyEndpoint { get { EnsureInitialized(out _); return bodyEndpoint; } }
+        (string id, int revision, int contents, bool ready) IRoleDisplayEndpoint.DisplayVersion =>
+            (container?.Id ?? emptyId, revision, 0, IsReady);
         public ContainerSnapshot Snapshot => container == null
-            ? new ContainerSnapshot(runtimeId + "/empty", containerType, null, validCells: Array.Empty<Vector2Int>(),
+            ? new ContainerSnapshot(emptyId, containerType, null, validCells: Array.Empty<Vector2Int>(),
                 eventSource: EventSource, revision: revision, isReady: false)
             : new ContainerSnapshot(container.Id, container.Kind, container.Icon, container.Items, container.ValidCells,
                 EventSource, revision, rejectContainers: container.RejectContainers, isReady: IsReady);
         public event Action<BackpackContainerController> Changed;
 
-        internal bool NetworkManaged => false;
-        internal LoadoutItemDefinition Definition => containerItemDefinition;
-        internal IReadOnlyList<ContainerInitialContent> InitialContents => contents;
-        internal ContainerKind ConfiguredKind => containerType;
-        internal long ConfiguredCellCount => layoutMode == ContainerLayoutMode.Rectangle
-            ? (long)gridSize.x * gridSize.y : validCells?.LongLength ?? 0;
-        internal string ConfigurationSignature => JsonUtility.ToJson(new ShapeConfiguration { kind = (int)containerType, size = gridSize, mode = (int)layoutMode, cells = validCells });
-        [Serializable] private sealed class ShapeConfiguration { public int kind, mode; public Vector2Int size; public Vector2Int[] cells; }
-        internal ItemDisplayData CreateConfiguredBody(string id, BackpackContainerData storage)
+        // 初始化本地容器及其本体槽。
+        private void Awake()
         {
-            if (containerItemDefinition != null) return containerItemDefinition.Create(id, Vector2Int.zero, storage: storage);
-            var tag = new BackpackTag("GameItems.Equipment.Containers." + containerType);
-            return new ItemDisplayData(id, Vector2Int.zero, Vector2Int.one, containerIcon, name: containerType.ToString(),
-                containerType: containerType, itemType: tag, equipmentType: tag, storage: storage);
+            if (!EnsureInitialized(out string error)) Debug.LogWarning(error, this);
         }
-        internal bool TryGetConfiguredShape(out List<Vector2Int> shape, out string error) => TryBuildShape(out shape, out error);
-        internal void ApplyNetworkStorage(BackpackContainerData value, int version) { container = value; revision = version; }
-
-        private void Awake() { if (NetworkManaged) return; if (!EnsureInitialized(out string error)) Debug.LogWarning(error, this); }
+        // 启用时公布初始化完成的容器和本体槽。
         private void OnEnable()
         {
-            if (NetworkManaged) return;
             if (!EnsureInitialized(out string error)) { Debug.LogWarning(error, this); return; }
             PublishChanged(); bodyEndpoint.PublishChanged();
         }
@@ -101,6 +90,7 @@ namespace RPG4.LoadoutTemplate
             if (fallbackRule != null) Destroy(fallbackRule);
         }
 
+        // 按配置创建初始物品、有效格子和本体槽，重复调用沿用同一容器。
         public bool EnsureInitialized(out string error)
         {
             error = null;
@@ -110,7 +100,8 @@ namespace RPG4.LoadoutTemplate
             if (containerItemDefinition != null && containerItemDefinition.ContainerType != containerType)
                 return Fail("容器定义与初始容器类别不匹配。", out error);
             if (!TryBuildShape(out List<Vector2Int> shape, out error)) return false;
-            runtimeId = NetworkManaged || autoGenerateInstanceId ? containerId + "@" + Guid.NewGuid().ToString("N") : containerId;
+            runtimeId = autoGenerateInstanceId ? containerId + "@" + Guid.NewGuid().ToString("N") : containerId;
+            emptyId = runtimeId + "/empty";
             var initialItems = new List<ItemDisplayData>();
             foreach (ContainerInitialContent content in contents ?? Array.Empty<ContainerInitialContent>())
             {
@@ -119,7 +110,7 @@ namespace RPG4.LoadoutTemplate
                 initialItems.Add(content.definition.Create(runtimeId + "/content/" + initialItems.Count,
                     content.origin, content.count));
             }
-            if (seedTestItems && !NetworkManaged)
+            if (seedTestItems)
             {
                 foreach (ContainerTestItem seed in testItems ?? Array.Empty<ContainerTestItem>())
                 {

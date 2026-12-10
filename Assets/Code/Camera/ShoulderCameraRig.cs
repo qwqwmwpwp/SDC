@@ -1,4 +1,5 @@
 using Cinemachine;
+using SDC.Presentation;
 using UnityEngine;
 
 // 维护独立于角色转身的观察目标、镜头构图和输出相机的射击偏角。
@@ -29,8 +30,6 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     private Camera recoilOutput;
     private Quaternion baseOutputRotation;
     private int lastRefreshFrame = -1;
-    private CursorLockMode previousLock;
-    private bool previousVisibility;
     private bool ownsView;
     private CinemachineBrain.UpdateMethod previousUpdate;
     private CinemachineBrain.BrainUpdateMethod previousBlend;
@@ -60,18 +59,9 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         previousBlend = brain.m_BlendUpdateMethod;
         brain.m_UpdateMethod = CinemachineBrain.UpdateMethod.ManualUpdate;
         brain.m_BlendUpdateMethod = CinemachineBrain.BrainUpdateMethod.LateUpdate;
-        previousLock = Cursor.lockState;
-        previousVisibility = Cursor.visible;
         ownsView = true;
-        SetInventoryCursor(player.InventoryOpen);
-    }
-
-    // 肩视角持有鼠标期间在镜头观察和背包指针之间切换。
-    internal void SetInventoryCursor(bool open)
-    {
-        if (!ownsView) return;
-        Cursor.lockState = open ? CursorLockMode.None : CursorLockMode.Locked;
-        Cursor.visible = open;
+        ObservationView.Register(this, () => OutputCamera);
+        LocalCursor.SetViewActive(true);
     }
 
     // 累加本帧鼠标像素位移，并将同一水平前向交给角色输入管线。
@@ -146,6 +136,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     // 退出肩视角时恢复先前的镜头调度和光标状态。
     private void OnDisable()
     {
+        ObservationView.Unregister(this);
         if (recoilOutput)
             recoilOutput.transform.rotation = baseOutputRotation;
         recoilOutput = null;
@@ -159,8 +150,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
                 brain.m_UpdateMethod = previousUpdate;
                 brain.m_BlendUpdateMethod = previousBlend;
             }
-            Cursor.lockState = previousLock;
-            Cursor.visible = previousVisibility;
+            LocalCursor.SetViewActive(false);
             ownsView = false;
         }
     }

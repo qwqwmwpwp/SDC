@@ -15,18 +15,15 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private BackpackTag[] allowedTags = Array.Empty<BackpackTag>();
         [SerializeField] private BackpackTag[] deniedTags = Array.Empty<BackpackTag>();
 
-        internal string ConfigurationSignature => JsonUtility.ToJson(new RuleSignature
-        { source = (int)tagSource, match = (int)matchMode, allowed = allowedTags, denied = deniedTags });
-        [Serializable] private sealed class RuleSignature
-        { public int source, match; public BackpackTag[] allowed, denied; }
-
         internal LoadoutRuleConstraint CaptureRule() =>
             new LoadoutRuleConstraint(tagSource, matchMode, allowedTags, deniedTags);
 
+        // 以当前槽位配置直接检查条目的标签。
         public bool Accepts(ItemDisplayData item, out string reason)
         {
             reason = null;
-            return item == null || CaptureRule().Accepts(item.ItemType, item.EquipmentType, out reason);
+            return item == null || LoadoutRuleConstraint.Accepts(tagSource, matchMode,
+                allowedTags ?? Array.Empty<BackpackTag>(), deniedTags ?? Array.Empty<BackpackTag>(), item.ItemType, item.EquipmentType, out reason);
         }
 
         internal static LoadoutSlotRule CreateRuntime(BackpackTag allowedTag)

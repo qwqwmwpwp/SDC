@@ -45,7 +45,7 @@ namespace RPG4.Backpack.Equipment
         public override WeaponActionPlan Describe(double now, WeaponActionInput input)
         {
             if (action == WeaponActionKind.Reload || committing) return default;
-            if (input.ReloadPressed && (CanChamber() || inventory.TrySelectMagazine(Item, false, out _)))
+            if (input.ReloadPressed && (CanChamber() || inventory.HasCompatibleMagazine(Item)))
                 return new WeaponActionPlan(WeaponActionKind.Reload, WeaponActionParts.UpperBody, false);
             if (action == WeaponActionKind.Attack || !CanFire(now, input)) return default;
             return new WeaponActionPlan(WeaponActionKind.Attack, WeaponActionParts.UpperBody,
@@ -130,7 +130,7 @@ namespace RPG4.Backpack.Equipment
         // 锁定本次换入的弹匣身份，开始动作时尚不改变库存。
         private void BeginReload(double now)
         {
-            if (!inventory.TrySelectMagazine(Item, true, out selectedMagazine) && !CanChamber()) return;
+            if (!inventory.TrySelectReloadMagazine(Item, out selectedMagazine) && !CanChamber()) return;
             installedAtStart = Item.WeaponState.Magazine?.ItemId ?? ItemId.None;
             ActionRevision++;
             action = WeaponActionKind.Reload;

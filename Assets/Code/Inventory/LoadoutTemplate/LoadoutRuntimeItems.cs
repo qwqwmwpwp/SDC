@@ -1,15 +1,9 @@
-using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Reflection;
-using System.Text;
 using RPG4.Backpack.Items;
-using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>提供装备模板所需的运行物品身份、预占和模板签名。</summary>
+    /// <summary>管理运行物品的身份与预占，并为库存事务复制物品树。</summary>
     public static class LoadoutRuntimeItems
     {
         public static ItemIdGenerator SharedItemIds { get; } = new ItemIdGenerator();
@@ -36,69 +30,6 @@ namespace RPG4.LoadoutTemplate
             foreach (RuntimeItem node in ItemAssemblyTraversal.Enumerate(clone))
                 if (revisions.TryGetValue(node.ItemId, out RuntimeItem old)) node.RestoreRevisions(old.Revision, old.StructureRevision);
             return true;
-        }
-        internal static string ManifestSignature(ItemManifest manifest)
-        {
-            if (manifest == null) return string.Empty;
-            var text = new StringBuilder(manifest.ItemType.Name);
-            string failurePath = manifest.ItemType.Name;
-            try
-            {
-                for (int i = 0; i < manifest.Fragments.Count; i++)
-                    AppendValue(text, manifest.Fragments[i], $"{manifest.ItemType.Name}.Fragments[{i}]", ref failurePath);
-            }
-            catch (Exception exception)
-            {
-                throw new InvalidOperationException($"物品清单签名生成失败（{failurePath}），{exception.Message}", exception);
-            }
-            return text.ToString();
-        }
-        // 只读取序列化配置，避免 JsonUtility 的进程内 instanceID 进入跨端配置签名。
-        private static void AppendValue(StringBuilder text, object value, string path, ref string failurePath)
-        {
-            failurePath = path;
-            // Unity 的失效对象仍可能持有托管引用，统一为空值后再写类型和名称。
-            if (value == null || value is UnityEngine.Object unityObject && unityObject == null)
-            {
-                text.Append("null;");
-                return;
-            }
-            Type type = value.GetType(); text.Append(type.FullName).Append(':');
-            if (value is UnityEngine.Object asset)
-            {
-                string assetName = asset.name;
-                text.Append(assetName.Length).Append(':').Append(assetName).Append(';');
-                return;
-            }
-            if (type.IsPrimitive || type.IsEnum || value is string || value is decimal)
-            { string scalar = Convert.ToString(value, CultureInfo.InvariantCulture); text.Append(scalar.Length).Append(':').Append(scalar).Append(';'); return; }
-            if (value is IEnumerable list)
-            {
-                int index = 0;
-                foreach (object child in list)
-                {
-                    AppendValue(text, child, $"{path}[{index}]", ref failurePath);
-                    failurePath = path;
-                    index++;
-                }
-                text.Append("end;");
-                return;
-            }
-            for (Type current = type; current != null && current != typeof(object); current = current.BaseType)
-            {
-                FieldInfo[] fields = current.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                Array.Sort(fields, (a, b) => string.CompareOrdinal(a.Name, b.Name));
-                foreach (FieldInfo field in fields)
-                {
-                    if (field.IsNotSerialized || !field.IsPublic && !Attribute.IsDefined(field, typeof(SerializeField))
-                        && !Attribute.IsDefined(field, typeof(SerializeReference))) continue;
-                    failurePath = path + "." + field.Name;
-                    text.Append(field.Name).Append('=');
-                    AppendValue(text, field.GetValue(value), failurePath, ref failurePath);
-                    failurePath = path;
-                }
-            }
-            text.Append("end;");
         }
     }
 

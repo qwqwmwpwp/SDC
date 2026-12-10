@@ -7,7 +7,7 @@ using RPG4.LoadoutTemplate;
 internal sealed class CharacterFirearmInventory : IFirearmInventory
 {
     private readonly RoleLoadoutController role;
-    private readonly List<RuntimeItem> candidates = new List<RuntimeItem>();
+    private readonly List<(RuntimeItem item, int count, int order)> candidates = new();
     public ItemManifestCatalog Catalog => role.ManifestCatalog;
 
     // 绑定本角色实际持有物品的库存端。
@@ -16,23 +16,43 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
     // 从本角色的当前装备读取开火条件。
     public bool CanFire(ItemId weaponId) => role && role.isActiveAndEnabled && role.CanFire(weaponId);
 
-    // 按装弹量选择角色持有的兼容弹匣，只在开始换弹时才运行交换预检。
-    public bool TrySelectMagazine(RuntimeItem weapon, bool checkPlacement, out ItemId magazineId)
+    // 申请阶段找到首个非空兼容弹匣即返回，放置预检交给开始换弹的时点。
+    public bool HasCompatibleMagazine(RuntimeItem weapon)
+    {
+        if (!IsEquipped(weapon.ItemId)) return false;
+        foreach (RuntimeItem item in role.EnumerateOwnedRootItems())
+        {
+            if (item.MagazineState?.RoundCount > 0 && AcceptsMagazine(weapon, item)) return true;
+        }
+        return false;
+    }
+
+    // 开始换弹时按弹量优先、同量沿库存顺序逐个预检交换。
+    public bool TrySelectReloadMagazine(RuntimeItem weapon, out ItemId magazineId)
     {
         magazineId = ItemId.None;
         if (!IsEquipped(weapon.ItemId)) return false;
-        role.CopyOwnedRootItems(candidates);
-        int bestCount = 0;
-        foreach (RuntimeItem candidate in candidates)
+        candidates.Clear();
+        foreach (RuntimeItem item in role.EnumerateOwnedRootItems())
         {
-            int count = candidate.MagazineState?.RoundCount ?? 0;
-            if (count <= bestCount || !weapon.Assembly.CanAccept(ItemAssemblySlots.Magazine, candidate, Catalog)) continue;
-            if (checkPlacement && !role.CanExchangeWeaponMagazine(weapon.ItemId, candidate.ItemId, out _)) continue;
-            bestCount = count;
-            magazineId = candidate.ItemId;
+            int count = item.MagazineState?.RoundCount ?? 0;
+            if (count > 0) candidates.Add((item, count, candidates.Count));
         }
-        return magazineId.IsValid;
+        candidates.Sort((left, right) => left.count != right.count
+            ? right.count.CompareTo(left.count) : left.order.CompareTo(right.order));
+        foreach (var candidate in candidates)
+        {
+            if (!AcceptsMagazine(weapon, candidate.item) ||
+                !role.CanExchangeWeaponMagazine(weapon.ItemId, candidate.item.ItemId, out _)) continue;
+            magazineId = candidate.item.ItemId;
+            return true;
+        }
+        return false;
     }
+
+    // 申请与正式选匣共用当前枪械的兼容规则。
+    private bool AcceptsMagazine(RuntimeItem weapon, RuntimeItem item) =>
+        weapon.Assembly.CanAccept(ItemAssemblySlots.Magazine, item, Catalog);
 
     // 核实物品仍是角色手里的同一支枪。
     private bool IsEquipped(ItemId id) => role && role.isActiveAndEnabled

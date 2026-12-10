@@ -10,22 +10,30 @@ namespace RPG4.LoadoutTemplate
     public enum ContainerKind { None = 0, ChestRig = 1, Pocket = 2, Backpack = 3, SafeBox = 4 }
     public enum CellFeedback { Normal = 0, Hovered = 1, Allowed = 2, Blocked = 3 }
     public enum LoadoutDragKind { Item = 0, Container = 1 }
-    public enum LoadoutSlotId { ChestRig, Pocket, Backpack, SafeBox, Helmet, BodyArmor, SecondaryWeapon, MeleeWeapon, PrimaryWeapon1, PrimaryWeapon2 }
+    // 序列化编号同时用于预制体与已保存的十槽装备数据。
+    public enum LoadoutSlotId
+    {
+        ChestRig = 0, Pocket = 1, Backpack = 2, SafeBox = 3, Helmet = 4, BodyArmor = 5,
+        SecondaryWeapon = 6, MeleeWeapon = 7, PrimaryWeapon1 = 8, PrimaryWeapon2 = 9
+    }
 
     /// <summary>库存条目，保存物品实例、位置及独立储物实例的关联。</summary>
     public sealed class ItemDisplayData
     {
+        // 固定物品身份、显示定义及其可选手持外观。
         public ItemDisplayData(string id, Vector2Int origin, Vector2Int size, Sprite icon,
             int count = 1, string name = null, ContainerKind containerType = ContainerKind.None,
             BackpackTag itemType = default, BackpackTag equipmentType = default, BackpackContainerData storage = null,
-            string definitionId = null, bool rotated = false, RuntimeItem runtimeItem = null)
+            string definitionId = null, bool rotated = false, RuntimeItem runtimeItem = null, GameObject heldPrefab = null)
         {
             Id = runtimeItem == null ? id ?? string.Empty : "runtime/" + runtimeItem.ItemId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture); Origin = origin; OriginalSize = size; Rotated = rotated; Icon = icon; Count = count;
+            HeldPrefab = heldPrefab;
             Name = name ?? string.Empty; ContainerType = containerType; RuntimeItem = runtimeItem;
             ItemType = itemType; EquipmentType = equipmentType; Storage = storage; DefinitionId = definitionId ?? string.Empty;
         }
         public string Id { get; }
         public string DefinitionId { get; }
+        public GameObject HeldPrefab { get; }
         public Vector2Int Origin { get; }
         public Vector2Int OriginalSize { get; }
         public bool Rotated { get; }
@@ -40,13 +48,16 @@ namespace RPG4.LoadoutTemplate
         public BackpackTag EquipmentType { get; }
         public BackpackContainerData Storage { get; }
         public bool IsContainer => ContainerType != ContainerKind.None || Storage != null;
+        // 移动库存条目并保留显示定义选定的外观。
         public ItemDisplayData At(Vector2Int origin) => new ItemDisplayData(Id, origin, OriginalSize, Icon, Count,
-            Name, ContainerType, ItemType, EquipmentType, Storage, DefinitionId, Rotated, RuntimeItem);
+            Name, ContainerType, ItemType, EquipmentType, Storage, DefinitionId, Rotated, RuntimeItem, HeldPrefab);
+        // 将条目绑定到事务副本并重新读取占格。
         internal ItemDisplayData WithRuntime(RuntimeItem runtime) => new ItemDisplayData(Id, Origin,
             runtime == null ? OriginalSize : new Vector2Int(runtime.Size.X, runtime.Size.Y), Icon,
-            runtime?.StackCount ?? Count, Name, ContainerType, ItemType, EquipmentType, Storage, DefinitionId, Rotated, runtime);
+            runtime?.StackCount ?? Count, Name, ContainerType, ItemType, EquipmentType, Storage, DefinitionId, Rotated, runtime, HeldPrefab);
+        // 创建采用指定旋转方向的条目。
         public ItemDisplayData WithRotation(bool rotated) => new ItemDisplayData(Id, Origin, OriginalSize, Icon, Count,
-            Name, ContainerType, ItemType, EquipmentType, Storage, DefinitionId, rotated, RuntimeItem);
+            Name, ContainerType, ItemType, EquipmentType, Storage, DefinitionId, rotated, RuntimeItem, HeldPrefab);
     }
 
     /// <summary>只读端点快照。EventSource 仅用于定向事件路由。</summary>
@@ -74,6 +85,12 @@ namespace RPG4.LoadoutTemplate
         public bool RejectContainers { get; }
         public bool IsReady { get; }
         public bool WithdrawalOnly { get; }
+    }
+
+    // 提供角色窗口的轻量显示版本，包含端点所绑定的实例及内部储物变化。
+    internal interface IRoleDisplayEndpoint : ILoadoutEndpoint
+    {
+        (string id, int revision, int contents, bool ready) DisplayVersion { get; }
     }
 
     public interface ILoadoutEndpoint

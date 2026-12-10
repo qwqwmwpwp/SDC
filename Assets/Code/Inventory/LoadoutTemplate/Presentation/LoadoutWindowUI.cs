@@ -1,4 +1,5 @@
 using RPG4.Backpack.Core;
+using SDC.Presentation;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -17,8 +18,7 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private bool initiallyOpen;
         [SerializeField] private bool showCursor = true;
         private EventSubscription states;
-        private bool isOpen, cursorCaptured, savedCursorVisible;
-        private CursorLockMode savedCursorLock;
+        private bool isOpen, cursorCaptured;
         public bool IsOpen => isOpen;
         public bool IsLootOpen => isOpen && lootRoot && lootRoot.activeSelf;
 
@@ -83,15 +83,7 @@ namespace RPG4.LoadoutTemplate
             isOpen = open;
             if (lootRoot) lootRoot.SetActive(open && loot);
             windowRoot.SetActive(open);
-            if (open && showCursor && !cursorCaptured)
-            {
-                savedCursorVisible = Cursor.visible;
-                savedCursorLock = Cursor.lockState;
-                cursorCaptured = true;
-                Cursor.lockState = CursorLockMode.None;
-                Cursor.visible = true;
-            }
-            if (!open) RestoreCursor();
+            SetCursorCapture(open && showCursor);
         }
 
         // 窗口停用时通知角色释放输入占用。
@@ -102,16 +94,15 @@ namespace RPG4.LoadoutTemplate
             bindings?.Disconnect();
             lootBindings?.Clear();
             if (windowRoot && !transform.IsChildOf(windowRoot.transform)) Display(false, false);
-            else RestoreCursor();
+            else SetCursorCapture(false);
         }
 
-        // 窗口关闭时恢复开窗前的光标设置。
-        private void RestoreCursor()
+        // 只在取得或释放指针时更新本地光标的占用计数。
+        private void SetCursorCapture(bool capture)
         {
-            if (!cursorCaptured) return;
-            Cursor.lockState = savedCursorLock;
-            Cursor.visible = savedCursorVisible;
-            cursorCaptured = false;
+            if (cursorCaptured == capture) return;
+            cursorCaptured = capture;
+            LocalCursor.SetPointerActive(capture);
         }
     }
 }

@@ -6,11 +6,13 @@ public struct CharacterInputFrame
 {
     public Vector3 MoveDirection;
     public Vector3 ViewForward; // 观察方向在水平面上的单位向量，用于角色转身。
+    public bool HasLocalControl; // 本帧有本机操作者登记输入。
     public bool WantsWalk;
     public bool WantsAim;
     public bool FirePressed;
     public bool FireHeld;
     public bool ReloadPressed;
+    public bool WeaponInputBlocked; // 输入源占用武器控制，保留原始扳机以识别松开。
 }
 
 // 将一种外部输入转换为角色黑板接受的输入项。

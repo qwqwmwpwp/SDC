@@ -52,10 +52,10 @@ namespace RPG4.LoadoutTemplate
             if (Session == null || update.Slots == null) return;
             foreach (LoadoutRoleBinding binding in update.Slots)
             {
-                if ((int)binding.SlotId < 4)
+                if (binding.SlotId.HasStorage())
                 {
                     foreach (ContainerUI view in containers ?? Array.Empty<ContainerUI>())
-                        if (view != null && (int)view.ContainerType == 1 + (int)binding.SlotId)
+                        if (view != null && view.ContainerType == binding.SlotId.Layout().Container)
                             view.BindDisplay(Session, binding.Storage, binding.Item);
                 }
                 else foreach (LoadoutSlotBinding slot in slots ?? Array.Empty<LoadoutSlotBinding>())
@@ -96,7 +96,7 @@ namespace RPG4.LoadoutTemplate
             {
                 if (binding == null) continue;
                 int id = (int)binding.slotId;
-                if (id < 4 || id > 9 || (ids & (1 << id)) != 0
+                if (!LoadoutSlots.IsKnown((LoadoutSlotId)id) || ((LoadoutSlotId)id).HasStorage() || (ids & (1 << id)) != 0
                     || (binding.view != null && !views.Add(binding.view)))
                 { error = "六个装备槽的类别和视图引用必须各自唯一。"; return false; }
                 ids |= 1 << id;

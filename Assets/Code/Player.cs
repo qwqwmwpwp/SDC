@@ -42,8 +42,6 @@ public class Player : MonoBehaviour
     private bool waitForTriggerRelease;
     private CharacterPhysics characterPhysics;
     private CharacterAnimation characterAnimation;
-    private LocalRoleBackpack backpack;
-    internal bool InventoryOpen => backpack && backpack.IsOpen;
     internal bool IsAiming { get; private set; } // 保存本帧生效结果，供未被输入管线刷新的跟随镜头读取。
     public bool IsDead { get; private set; }
     public BehaviorSlots CurrentBehaviors => behaviorSystem?.Current ?? default;
@@ -53,7 +51,6 @@ public class Player : MonoBehaviour
     // 为每个角色创建独立行为实例，并绑定预制体的物理和动画组件。
     private void Awake()
     {
-        backpack = GetComponent<LocalRoleBackpack>();
         equipment = GetComponent<CharacterEquipment>();
         characterPhysics = new CharacterPhysics(GetComponent<Rigidbody>());
         attack = new AttackBehavior(equipment, command, aimMovementSpeeds);
@@ -122,7 +119,7 @@ public class Player : MonoBehaviour
     private void LateUpdate()
     {
         int frame = Time.frameCount;
-        if (IsDead || InventoryOpen || sightFrame != frame || !sightLine.HasValue || !attack.HasPendingShot ||
+        if (IsDead || sightFrame != frame || !sightLine.HasValue || !attack.HasPendingShot ||
             !WeaponMount || !WeaponMount.TryCaptureShot(out CharacterShotOrigin origin) ||
             equipment.CurrentWeapon?.ItemId != origin.WeaponId) return;
         Ray line = sightLine.Value;
@@ -145,7 +142,9 @@ public class Player : MonoBehaviour
                 pipeline.Collect(forward, ref frame);
         }
         if (IsDead || !isActiveAndEnabled) return;
-        bool blocked = InventoryOpen || Time.frameCount == cancelledFrame;
+        Vector3? observer = frame.HasLocalControl ? (Vector3?)null : ObservationView.ReadPosition();
+        rigPose.SelectFootSampling(transform.position, frame.HasLocalControl, observer);
+        bool blocked = frame.WeaponInputBlocked || Time.frameCount == cancelledFrame;
         bool weaponUnavailable = blocked || !equipment || equipment.CurrentWeapon == null;
         if (weaponUnavailable)
             waitForTriggerRelease = frame.FireHeld;
@@ -159,7 +158,7 @@ public class Player : MonoBehaviour
         command.Apply(frame);
     }
 
-    // 为换枪、卸装和背包同步撤回当前与待进入的许可，并屏蔽旧扳机。
+    // 同步响应装备变更或输入取消，撤回当前与待进入的许可，并屏蔽旧扳机。
     internal void CancelWeaponInput()
     {
         cancelledFrame = Time.frameCount;

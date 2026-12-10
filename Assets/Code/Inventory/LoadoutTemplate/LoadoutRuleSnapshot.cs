@@ -108,18 +108,26 @@ namespace RPG4.LoadoutTemplate
         public IReadOnlyList<BackpackTag> Allowed { get; }
         public IReadOnlyList<BackpackTag> Denied { get; }
         internal string Signature { get; }
-        internal bool Accepts(BackpackTag itemType, BackpackTag equipmentType, out string reason)
+        // 对显示快照和实际库存使用相同的标签匹配规则。
+        internal bool Accepts(BackpackTag itemType, BackpackTag equipmentType, out string reason) =>
+            Accepts(Source, Match, Allowed, Denied, itemType, equipmentType, out reason);
+
+        // 直接读取给定标签表，实时事务无需为只读校验构造快照。
+        internal static bool Accepts(LoadoutTagSource source, LoadoutTagMatch match, IReadOnlyList<BackpackTag> allowed,
+            IReadOnlyList<BackpackTag> denied, BackpackTag itemType, BackpackTag equipmentType, out string reason)
         {
             reason = null;
-            BackpackTag item = Source == LoadoutTagSource.ItemType ? itemType : equipmentType;
-            foreach (BackpackTag denied in Denied)
-                if (Matches(item, denied)) { reason = "物品标签命中禁止规则。"; return false; }
-            foreach (BackpackTag allowed in Allowed)
-                if (Matches(item, allowed)) return true;
+            BackpackTag item = source == LoadoutTagSource.ItemType ? itemType : equipmentType;
+            for (int i = 0; i < denied.Count; i++)
+                if (Matches(item, denied[i], match)) { reason = "物品标签命中禁止规则。"; return false; }
+            for (int i = 0; i < allowed.Count; i++)
+                if (Matches(item, allowed[i], match)) return true;
             reason = "物品标签不符合该槽位的接收规则。";
             return false;
         }
-        private bool Matches(BackpackTag item, BackpackTag rule) => Match == LoadoutTagMatch.Exact
+
+        // 按配置选择精确或层级匹配。
+        private static bool Matches(BackpackTag item, BackpackTag rule, LoadoutTagMatch match) => match == LoadoutTagMatch.Exact
             ? item.MatchesTagExact(rule) : item.MatchesTag(rule);
     }
 

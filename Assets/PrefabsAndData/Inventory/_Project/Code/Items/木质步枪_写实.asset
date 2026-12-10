@@ -12,6 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4c34e53e651b4930ac2714e72c40d43d, type: 3}
   m_Name: 木质步枪_写实
   m_EditorClassIdentifier:
+  heldPrefab: {fileID: 1000, guid: 7c989ee5251d448b9cb7405e198bd4bd, type: 3}
   itemType:
     name: GameItems.Equipment.Weapons.Rifle.RealWood
   fragments:

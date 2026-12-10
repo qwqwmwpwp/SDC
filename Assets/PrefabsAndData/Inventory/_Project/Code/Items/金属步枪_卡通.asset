@@ -12,6 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4c34e53e651b4930ac2714e72c40d43d, type: 3}
   m_Name: 金属步枪_卡通
   m_EditorClassIdentifier:
+  heldPrefab: {fileID: 1000, guid: aa0d0c70d60245ca9e90f00de9bdb4a4, type: 3}
   itemType:
     name: GameItems.Equipment.Weapons.Rifle.StyleMetal
   fragments:

@@ -17,15 +17,6 @@ public sealed class WeaponGrips : MonoBehaviour
     internal Transform AimAxis => aimAxis;
     internal WeaponView ShotView => shotView;
 
-    // 将导入武器的握点、后部瞄准轴和动态枪口视图接入角色挂点。
-    internal void BindEquipmentMarkers(Transform left, Transform right, Transform axis, WeaponView view)
-    {
-        leftGrip = left;
-        rightGrip = right;
-        aimAxis = axis;
-        shotView = view;
-    }
-
     // 两个握点必须是本武器内独立的手腕标定节点。
     internal bool HasBothGrips() =>
         leftGrip && rightGrip && leftGrip != rightGrip &&

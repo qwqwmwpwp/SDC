@@ -6,20 +6,21 @@ using UnityEngine.Animations.Rigging;
 // 在骨盆补偿之前捕获基础脚姿并把贴地目标接入后续的腿、脚约束。
 public sealed class FootGroundingConstraint : RigConstraint<FootGroundingJob, FootGroundingData, FootGroundingBinder>
 {
-    // 动画系统在全身接管或停用时撤回贴地影响，并让下一次启用重新采样。
-    internal void SetInfluence(float influence)
+    // 提交本帧采样精度，仅在采样启停时使历史补偿失效。
+    internal void SetInfluence(float influence, bool singlePoint)
     {
         bool active = isActiveAndEnabled && influence > 0f;
         if (active != data.sampling)
             data.generation++;
         data.sampling = active;
+        data.singlePoint = singlePoint;
         weight = active ? influence : 0f;
     }
 
     // 断开或停用采样时释放两条腿，避免目标代理停在上一次命中点。
     private void OnDisable()
     {
-        SetInfluence(0f);
+        SetInfluence(0f, false);
         data.left.EnableTargets(false);
         data.right.EnableTargets(false);
     }
@@ -77,6 +78,7 @@ public struct FootGroundingData : IAnimationJobData
     public GroundFootBinding left, right;
     public FootGroundProbe probe;
     [NonSerialized] public bool sampling;
+    [NonSerialized] public bool singlePoint; // 本帧每脚只查询鞋底主点。
     [NonSerialized] public int generation;
 
     // 确认两条腿与主点配置均可求解。

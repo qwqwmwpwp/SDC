@@ -10,8 +10,11 @@ namespace RPG4.Backpack.Equipment
         // 查询当前持有武器能否消耗有效的一发。
         bool CanFire(ItemId weaponId);
 
-        // 查找兼容弹匣，实际进入换弹时再预检完整交换和旧弹匣的放置。
-        bool TrySelectMagazine(RuntimeItem weapon, bool checkPlacement, out ItemId magazineId);
+        // 查询角色是否持有可申请换弹的非空兼容弹匣。
+        bool HasCompatibleMagazine(RuntimeItem weapon);
+
+        // 按装弹量选择第一只可完成交换的候选，并固定本次换弹身份。
+        bool TrySelectReloadMagazine(RuntimeItem weapon, out ItemId magazineId);
 
         // 原子交换指定枪支上的弹匣。
         bool TryExchangeMagazine(ItemId weaponId, ItemId magazineId, out string error);

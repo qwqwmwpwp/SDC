@@ -7,6 +7,9 @@ using UnityEngine.Animations.Rigging;
 public sealed class CharacterRigPose
 {
     [SerializeField] private FootGroundingConstraint grounding;
+    [SerializeField, Min(0f)] private float fullFootDistance = 15f; // 回到完整鞋底采样的距离（米）。
+    [SerializeField, Min(0f)] private float simpleFootDistance = 20f; // 进入单点采样的距离（米）。
+    private bool singlePoint;
     [SerializeField] private CharacterWeaponMount weaponMount;
     public CharacterWeaponMount WeaponMount => weaponMount;
     public bool NeedsAimPoint => weaponMount && weaponMount.NeedsAimPoint;
@@ -15,11 +18,27 @@ public sealed class CharacterRigPose
     public BoneOffset leftShoulder = new BoneOffset();
     public BoneOffset rightShoulder = new BoneOffset();
 
+    // 根据观察距离和上次档位选择鞋底采样精度，本地或无观察位置时采用完整采样。
+    internal void SelectFootSampling(Vector3 position, bool locallyControlled, Vector3? observer)
+    {
+        if (!grounding || locallyControlled || !observer.HasValue)
+        {
+            singlePoint = false;
+            return;
+        }
+        float near = Mathf.Max(0f, fullFootDistance);
+        float limit = singlePoint ? near : Mathf.Max(near, simpleFootDistance);
+        singlePoint = (observer.Value - position).sqrMagnitude > limit * limit;
+    }
+
     // 提交各部位输入；骨骼实际由模型 RigBuilder 按四层顺序求解。
     internal void Apply(float weight, float aimWeight)
     {
         if (grounding)
-            grounding.SetInfluence(weight);
+        {
+            if (weight <= 0f) singlePoint = false;
+            grounding.SetInfluence(weight, singlePoint);
+        }
         pelvis.Apply(weight);
         torso.Apply(weight);
         leftShoulder.Apply(weight);
