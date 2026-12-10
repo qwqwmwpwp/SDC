@@ -15,8 +15,6 @@ public class BehaviorSystem
     public BehaviorSystem(BehaviorBase defaultLowerBody, params BehaviorBase[] candidates)
     {
         this.defaultLowerBody = defaultLowerBody ?? throw new ArgumentNullException(nameof(defaultLowerBody));
-        if (defaultLowerBody.Parts != BehaviorParts.LowerBody)
-            throw new ArgumentException("默认行为必须只占用下半身。", nameof(defaultLowerBody));
         if (candidates == null)
             throw new ArgumentNullException(nameof(candidates));
         foreach (BehaviorBase candidate in candidates)
@@ -34,8 +32,7 @@ public class BehaviorSystem
             return;
 
         isActive = true;
-        if (defaultLowerBody.CanEnter())
-            next.Assign(defaultLowerBody);
+        FillLower(ref next);
     }
 
     // 交接并更新当前行为，再根据本帧结束时的条件审批下帧组合。
@@ -44,10 +41,12 @@ public class BehaviorSystem
         if (!isActive)
             return;
 
-        EndIfLeaving(current.Upper);
-        EndIfLeaving(current.SeparateLower);
-        EnterIfNew(next.Upper);
-        EnterIfNew(next.SeparateLower);
+        DiscardInvalid(next.UpperRequest);
+        DiscardInvalid(next.SeparateLowerRequest);
+        EndIfLeaving(current.UpperRequest);
+        EndIfLeaving(current.SeparateLowerRequest);
+        EnterIfNew(next.UpperRequest);
+        EnterIfNew(next.SeparateLowerRequest);
 
         current.Upper?.Update();
         current.SeparateLower?.Update();
@@ -55,24 +54,32 @@ public class BehaviorSystem
             next = PlanNextFrame();
     }
 
-    // 释放离开组合的行为并执行一次结束回调。
-    private void EndIfLeaving(BehaviorBase behavior)
+    // 在交接前撤回已失效的新申请，持续执行的申请由其行为管理。
+    private void DiscardInvalid(BehaviorRequest request)
     {
-        if (behavior == null || next.Contains(behavior))
+        if (request != null && !current.Retains(request) && !request.IsValid)
+            next.Release(request.Behavior);
+    }
+
+    // 释放离开组合的行为并执行一次结束回调。
+    private void EndIfLeaving(BehaviorRequest request)
+    {
+        if (request == null || next.Retains(request))
             return;
 
+        BehaviorBase behavior = request.Behavior;
         current.Release(behavior);
         behavior.End();
     }
 
     // 为新增行为占用全部所需部位，再执行一次进入回调。
-    private void EnterIfNew(BehaviorBase behavior)
+    private void EnterIfNew(BehaviorRequest request)
     {
-        if (behavior == null || current.Contains(behavior))
+        if (!isActive || request == null || current.Retains(request))
             return;
 
-        current.Assign(behavior);
-        behavior.Enter();
+        current.Assign(request);
+        request.Behavior.Enter(request);
     }
 
     // 从当前组合释放自然结束者，按序审批候选，再补齐空闲的下半身。
@@ -87,33 +94,52 @@ public class BehaviorSystem
         BehaviorParts reserved = 0;
         foreach (BehaviorBase candidate in candidates)
         {
-            if ((reserved & candidate.Parts) != 0 || current.Contains(candidate))
-                continue;
-            if (TrySchedule(candidate, ref planned))
-                reserved |= candidate.Parts;
+            BehaviorRequest request = current.Contains(candidate) ? candidate.RequestReplacement() : candidate.Request();
+            if (request != null && (reserved & request.Parts) == 0 && TrySchedule(request, ref planned))
+                reserved |= request.Parts;
         }
 
-        if (planned.Lower == null && defaultLowerBody.CanEnter())
-            planned.Assign(defaultLowerBody);
+        FillLower(ref planned);
         return planned;
     }
 
-    // 候选满足进入条件且所有仍占位的冲突者同意后，一次性修改下帧计划。
-    private static bool TrySchedule(BehaviorBase candidate, ref BehaviorSlots planned)
+    // 按原调度规则只用下半身默认行为填补空槽。
+    private void FillLower(ref BehaviorSlots planned)
     {
-        if (!candidate.CanEnter())
-            return false;
+        if (planned.Lower != null)
+            return;
+        BehaviorRequest request = defaultLowerBody.Request();
+        if (request == null)
+            return;
+        if (request.Parts != BehaviorParts.LowerBody)
+            throw new InvalidOperationException("默认行为必须只占用下半身。");
+        planned.Assign(request);
+    }
 
-        BehaviorSlots conflicts = planned.OccupantsOf(candidate.Parts);
-        var request = new BehaviorExitRequest(candidate);
+    // 候选满足进入条件且所有仍占位的冲突者同意后，一次性修改下帧计划。
+    private static bool TrySchedule(BehaviorRequest application, ref BehaviorSlots planned)
+    {
+        BehaviorSlots conflicts = planned.OccupantsOf(application.Parts);
+        var request = new BehaviorExitRequest(application.Behavior);
         if (conflicts.Upper?.CanExit(request) == false ||
             conflicts.SeparateLower?.CanExit(request) == false)
             return false;
 
         planned.Release(conflicts.Upper);
         planned.Release(conflicts.SeparateLower);
-        planned.Assign(candidate);
+        planned.Release(application.Behavior);
+        planned.Assign(application);
         return true;
+    }
+
+    // 立即撤销指定行为已批准的申请，并结束它当前占用的所有槽位。
+    public void Cancel(BehaviorBase behavior)
+    {
+        next.Release(behavior);
+        if (!current.Contains(behavior))
+            return;
+        current.Release(behavior);
+        behavior.End();
     }
 
     // 丢弃待执行组合，清空槽位并各结束一次已经进入的行为。

@@ -3,87 +3,45 @@ using System.Collections.Generic;
 
 namespace RPG4.LoadoutTemplate
 {
-    public enum LoadoutConnectionState { Disconnected, Connecting, Connected }
-
-    /// <summary>UI 创建的窗口会话。每次打开使用新实例，关闭后使迟到请求失效。</summary>
+    // 角色拥有窗口会话；关闭后所有旧拖放请求立即失效。
     public sealed class LoadoutWindowSession
     {
-        public LoadoutWindowSession(string ownerKey)
-        { OwnerKey = ownerKey ?? string.Empty; Id = Guid.NewGuid().ToString("N"); IsActive = true; }
-        public string Id { get; }
-        public string OwnerKey { get; }
-        public bool IsActive { get; private set; }
-        public void Close() => IsActive = false;
+        public string Id { get; } = Guid.NewGuid().ToString("N");
+        public bool IsActive { get; private set; } = true;
+        // 结束会话并废止它的操作编号。
+        internal void Close() => IsActive = false;
     }
 
-    public readonly struct LoadoutRoleConnectRequest
-    {
-        public LoadoutRoleConnectRequest(LoadoutWindowSession session, object replySource, int requestId)
-        { Session = session; ReplySource = replySource; RequestId = requestId; }
-        public LoadoutWindowSession Session { get; }
-        public object ReplySource { get; }
-        public int RequestId { get; }
-    }
-
-    /// <summary>只包含显示投影和事件地址，UI 不需要取得控制器组件。</summary>
+    // 一个角色槽位中发生变化的显示数据，空字段表示该部分未更新。
     public readonly struct LoadoutRoleBinding
     {
-        public LoadoutRoleBinding(LoadoutSlotId slotId, object itemSource, object storageSource,
-            ContainerSnapshot itemSnapshot, ContainerSnapshot storageSnapshot)
+        public readonly LoadoutSlotId SlotId;
+        public readonly ContainerDisplaySnapshot Item, Storage;
+        // 将数据端的临时快照转成只读显示投影。
+        internal LoadoutRoleBinding(LoadoutSlotId slot, ContainerSnapshot item, ContainerSnapshot storage)
         {
-            SlotId = slotId; ItemSource = itemSource; StorageSource = storageSource;
-            ItemSnapshot = ContainerDisplaySnapshot.Capture(itemSnapshot);
-            StorageSnapshot = ContainerDisplaySnapshot.Capture(storageSnapshot);
+            SlotId = slot;
+            Item = ContainerDisplaySnapshot.Capture(item);
+            Storage = ContainerDisplaySnapshot.Capture(storage);
         }
-        public LoadoutSlotId SlotId { get; }
-        public object ItemSource { get; }
-        public object StorageSource { get; }
-        public ContainerDisplaySnapshot ItemSnapshot { get; }
-        public ContainerDisplaySnapshot StorageSnapshot { get; }
     }
 
-    public readonly struct LoadoutRoleConnectReply
+    // 会话为空表示关闭；打开时推送首份完整数据，之后仅推送变化部分。
+    public sealed class LoadoutWindowState
     {
-        public LoadoutRoleConnectReply(LoadoutRoleConnectRequest request, object providerSource,
-            IEnumerable<LoadoutRoleBinding> bindings, string error = null)
-        {
-            Session = request.Session; RequestId = request.RequestId; ProviderSource = providerSource;
-            Bindings = Array.AsReadOnly(bindings == null ? Array.Empty<LoadoutRoleBinding>()
-                : new List<LoadoutRoleBinding>(bindings).ToArray());
-            Error = error ?? string.Empty;
-        }
-        public LoadoutWindowSession Session { get; }
-        public int RequestId { get; }
-        public object ProviderSource { get; }
-        public IReadOnlyList<LoadoutRoleBinding> Bindings { get; }
-        public string Error { get; }
-        public bool Success => string.IsNullOrEmpty(Error) && ProviderSource != null && Bindings.Count == 10;
-    }
+        public readonly LoadoutWindowSession Session;
+        public readonly IReadOnlyList<LoadoutRoleBinding> Slots;
+        public readonly bool HasLoot;
+        public readonly IReadOnlyList<LootSectionSnapshot> Loot;
 
-    public readonly struct LoadoutDragConnectRequest
-    {
-        public LoadoutDragConnectRequest(LoadoutWindowSession session, object replySource, int requestId,
-            LoadoutInteractionInput input)
-        { Session = session; ReplySource = replySource; RequestId = requestId; Input = input; }
-        public LoadoutWindowSession Session { get; }
-        public object ReplySource { get; }
-        public int RequestId { get; }
-        public LoadoutInteractionInput Input { get; }
-    }
-
-    public readonly struct LoadoutDragConnectReply
-    {
-        public LoadoutDragConnectReply(LoadoutDragConnectRequest request, long interactionId,
-            bool success, string error = null, object providerSource = null)
+        // 固定本批显示更新，供窗口在消息回调中应用。
+        internal LoadoutWindowState(LoadoutWindowSession session, List<LoadoutRoleBinding> slots,
+            bool hasLoot, List<LootSectionSnapshot> loot)
         {
-            Session = request.Session; RequestId = request.RequestId; InteractionId = interactionId;
-            Success = success; Error = error ?? string.Empty; ProviderSource = providerSource;
+            Session = session;
+            Slots = slots?.AsReadOnly();
+            HasLoot = hasLoot;
+            Loot = loot?.AsReadOnly();
         }
-        public LoadoutWindowSession Session { get; }
-        public int RequestId { get; }
-        public long InteractionId { get; }
-        public object ProviderSource { get; }
-        public bool Success { get; }
-        public string Error { get; }
     }
 }

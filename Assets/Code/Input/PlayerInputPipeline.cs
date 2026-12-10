@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 using RPG4.LoadoutTemplate;
+using RPG4.Backpack.Equipment;
 
 // 采样玩家动作资源，登记相机相对移动、瞄准及按键意愿。
 public sealed class PlayerInputPipeline : CharacterInputPipeline
@@ -13,6 +14,8 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     private InputAction look;
     private InputAction aim;
     private InputAction walk;
+    private InputAction fire;
+    private InputAction reload;
     private LocalRoleBackpack backpack;
     private CharacterEquipment equipment;
     private bool HasShoulderView => shoulderView && shoulderView.isActiveAndEnabled;
@@ -29,6 +32,8 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         look = map?.FindAction("Look");
         aim = map?.FindAction("Aim");
         walk = map?.FindAction("Walk");
+        fire = map?.FindAction("Attack");
+        reload = map?.FindAction("Reload");
         backpack = GetComponentInParent<LocalRoleBackpack>();
         equipment = GetComponentInParent<CharacterEquipment>();
         for (int i = 0; i < selections.Length; i++) selections[i] = map?.FindAction("Weapon" + (i + 1));
@@ -75,17 +80,24 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         frame.ViewForward = forward;
         frame.WantsAim = aim.IsPressed();
         frame.WantsWalk = walk.IsPressed();
+        frame.FirePressed = fire?.WasPressedThisFrame() == true;
+        frame.FireHeld = fire?.IsPressed() == true;
+        frame.ReloadPressed = reload?.WasPressedThisFrame() == true;
     }
 
     // 每帧先更新肩视角，再按姿态需求从同帧画面解析准星；无肩视角时沿用主摄像机。
-    public override void AfterBehaviorUpdate(Transform character, bool isAiming, bool needsAimPoint, ref Vector3? point)
+    public override void AfterBehaviorUpdate(Transform character, bool isAiming, bool needsAimPoint,
+        bool needsSightLine, ref Vector3? point, ref Ray? sightLine)
     {
         if (HasShoulderView)
             shoulderView.RefreshView(isAiming);
-        if (!needsAimPoint)
+        if (!needsAimPoint && !needsSightLine)
             return;
         Camera camera = HasShoulderView ? shoulderView.OutputCamera : Camera.main;
-        point = camera ? reticle.Resolve(camera, character) : (Vector3?)null;
+        if (needsSightLine)
+            sightLine = camera ? camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)) : (Ray?)null;
+        if (needsAimPoint)
+            point = camera ? reticle.Resolve(camera, character) : (Vector3?)null;
     }
 
     // 未配置肩视角的场景沿用主摄像机的水平朝向。
@@ -96,5 +108,12 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         if (view && forward.sqrMagnitude < 0.0001f)
             forward = Vector3.ProjectOnPlane(view.transform.up, Vector3.up);
         return forward.normalized;
+    }
+
+    // 将实际扣弹并结算的一发后坐提交给当前肩视角。
+    public override void ApplyShotRecoil(WeaponShot shot)
+    {
+        if (HasShoulderView)
+            shoulderView.AddShotRecoil(shot.RecoilPitch, shot.RecoilYaw);
     }
 }

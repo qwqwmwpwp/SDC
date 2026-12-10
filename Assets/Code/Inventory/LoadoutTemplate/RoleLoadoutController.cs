@@ -22,7 +22,7 @@ namespace RPG4.LoadoutTemplate
         private readonly Func<bool> available;
         private readonly Action<ItemDisplayData> committed;
         private readonly Action changed;
-        private readonly LoadoutEndpointAddress eventSource;
+        private readonly object eventSource = new object();
         private ItemDisplayData item;
         private int revision;
         private RoleLoadoutController roleOwner;
@@ -32,7 +32,6 @@ namespace RPG4.LoadoutTemplate
         {
             this.id = id; Rule = rule; this.item = item?.At(Vector2Int.zero);
             this.available = available; this.committed = committed; this.changed = changed;
-            eventSource = new LoadoutEndpointAddress(this);
         }
         public object EventSource => eventSource;
         public LoadoutSlotRule Rule { get; private set; }
@@ -63,82 +62,37 @@ namespace RPG4.LoadoutTemplate
             prepared = items.Count == 0 ? null : items[0].At(Vector2Int.zero); return true;
         }
         public void Commit(object prepared) { item = (ItemDisplayData)prepared; revision++; committed?.Invoke(item); }
-        public void PublishChanged() { EventBus.Global.Publish(LoadoutChannels.Changed, EventSource); changed?.Invoke(); roleOwner?.PublishRuntimeChanged(); }
+        // 槽位提交后统一通知储物容器与角色。
+        public void PublishChanged() { changed?.Invoke(); roleOwner?.PublishRuntimeChanged(); }
     }
 
     /// <summary>持有十个槽位及四个稳定容器入口的角色控制器。</summary>
     [DisallowMultipleComponent]
     public sealed partial class RoleLoadoutController : MonoBehaviour
     {
-        [Tooltip("与背包 UI 和交换器配置相同角色标识，通过事件发现对应实例。")]
+        [Tooltip("独立背包使用此路由标识，角色预制体使用本地玩家对象的独立地址。")]
         [SerializeField] private string ownerKey = "local-player";
         [SerializeField] private RoleSlotConfiguration[] slots = Array.Empty<RoleSlotConfiguration>();
         private readonly Dictionary<LoadoutSlotId, LoadoutSlotEndpoint> endpoints = new Dictionary<LoadoutSlotId, LoadoutSlotEndpoint>();
-        private readonly List<LoadoutEndpointEvents> events = new List<LoadoutEndpointEvents>();
-        private readonly object providerSource = new object();
-        private EventSubscription connectionRequests;
         private bool initialized;
         internal bool NetworkManaged => false;
-        // 为角色与窗口分配同一个发现标识，兼容运行时实例化时不同的启用顺序。
-        public void BindLocalOwner(string key)
-        {
-            if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("角色标识不能为空。", nameof(key));
-            if (key == ownerKey) return;
-            bool published = initialized && isActiveAndEnabled;
-            if (published) EventBus.Global.Publish(LoadoutChannels.RoleDisconnected, providerSource);
-            ownerKey = key;
-            if (published) EventBus.Global.Publish(LoadoutChannels.RoleAvailable, providerSource, ownerKey);
-        }
         internal IReadOnlyList<RoleSlotConfiguration> Configuration => slots;
         private void Awake() { if (NetworkManaged) return; if (!EnsureInitialized(out string error)) Debug.LogWarning(error, this); }
+        // 接受本角色的窗口意图，并在启用顺序变化后补发当前状态。
         private void OnEnable()
         {
-            if (NetworkManaged) return;
-            connectionRequests.Dispose();
-            connectionRequests = EventBus.Global.Subscribe<LoadoutRoleConnectRequest>(
-                LoadoutChannels.RoleConnectRequested, EventBus.AnySource, this, OnConnectionRequested);
             if (!EnsureInitialized(out string error)) { Debug.LogWarning(error, this); return; }
-            BindEvents();
-            foreach (LoadoutSlotEndpoint endpoint in endpoints.Values) endpoint.PublishChanged();
-            EventBus.Global.Publish(LoadoutChannels.RoleAvailable, providerSource, ownerKey);
+            BindWindowEvents();
         }
-        private void OnDisable()
-        {
-            connectionRequests.Dispose();
-            EventBus.Global.Publish(LoadoutChannels.RoleDisconnected, providerSource);
-            foreach (LoadoutSlotEndpoint endpoint in endpoints.Values) endpoint.PublishChanged();
-            // 保留查询订阅，使尚未刷新的 UI 能读取不可用快照。
-        }
+
+        // 停用时结束会话并释放事件订阅。
+        private void OnDisable() => UnbindWindowEvents();
+
+        // 释放装备占用的容器和物品预留。
         private void OnDestroy()
         {
             ClearRuntimeReservations();
-            connectionRequests.Dispose();
-            EventBus.Global.Publish(LoadoutChannels.RoleDisconnected, providerSource);
             foreach (LoadoutSlotEndpoint endpoint in endpoints.Values) endpoint.DetachRole(this);
-            ClearEvents();
-        }
-        private void OnConnectionRequested(LoadoutRoleConnectRequest request)
-        {
-            if (request.Session == null || !request.Session.IsActive || request.ReplySource == null
-                || !string.Equals(request.Session.OwnerKey, ownerKey, StringComparison.Ordinal)) return;
-            string error = null;
-            List<LoadoutRoleBinding> bindings = null;
-            if (!isActiveAndEnabled) error = "角色装备控制器当前不可用。";
-            else if (EnsureInitialized(out error))
-            {
-                bindings = new List<LoadoutRoleBinding>(10);
-                foreach (RoleSlotConfiguration slot in slots)
-                {
-                    LoadoutSlotEndpoint endpoint = endpoints[slot.slotId];
-                    BackpackContainerController storage = (int)slot.slotId <= (int)LoadoutSlotId.SafeBox
-                        ? slot.containerController : null;
-                    bindings.Add(new LoadoutRoleBinding(slot.slotId, endpoint.EventSource,
-                        storage != null ? storage.EventSource : null, endpoint.Snapshot,
-                        storage != null ? storage.Snapshot : null));
-                }
-            }
-            EventBus.Global.Publish(LoadoutChannels.RoleConnected, request.ReplySource,
-                new LoadoutRoleConnectReply(request, providerSource, bindings, error));
         }
         public bool EnsureInitialized(out string error)
         {
@@ -201,7 +155,6 @@ namespace RPG4.LoadoutTemplate
                 endpoints.Add(slot.slotId, endpoint);
             }
             initialized = true;
-            if (isActiveAndEnabled) BindEvents();
             return true;
         }
         public ILoadoutEndpoint GetSlot(LoadoutSlotId id)
@@ -209,17 +162,6 @@ namespace RPG4.LoadoutTemplate
             if (!EnsureInitialized(out _) || !endpoints.TryGetValue(id, out LoadoutSlotEndpoint endpoint)) return null;
             return endpoint;
         }
-        private void BindEvents()
-        {
-            if (NetworkManaged) return;
-            ClearEvents();
-            foreach (var entry in endpoints)
-                if ((int)entry.Key > (int)LoadoutSlotId.SafeBox) events.Add(new LoadoutEndpointEvents(entry.Value));
-        }
-        private void ClearEvents() { foreach (LoadoutEndpointEvents subscription in events) subscription.Dispose(); events.Clear(); }
         private static bool Fail(string message, out string error) { error = message; return false; }
     }
 }
-
-
-

@@ -49,18 +49,16 @@ namespace RPG4.LoadoutTemplate
         private BackpackContainerData container;
         private LoadoutSlotEndpoint bodyEndpoint;
         private LoadoutSlotRule fallbackRule;
-        private LoadoutEndpointEvents gridEvents;
-        private LoadoutEndpointEvents bodyEvents;
         private string runtimeId;
         private RoleLoadoutController runtimeOwner;
         internal RoleLoadoutController RuntimeOwner => runtimeOwner;
         internal void AttachRuntimeOwner(RoleLoadoutController owner) { runtimeOwner = owner; }
         private int revision;
-        private LoadoutEndpointAddress eventSource;
+        private readonly object eventSource = new object();
 
         public BackpackContainerData Container => container;
         public bool IsReady => this != null && container != null && isActiveAndEnabled && (bodyEndpoint == null || bodyEndpoint.IsAvailable);
-        public object EventSource => eventSource ?? (eventSource = new LoadoutEndpointAddress(this));
+        public object EventSource => eventSource;
         public ILoadoutEndpoint BodyEndpoint { get { EnsureInitialized(out _); return bodyEndpoint; } }
         public ContainerSnapshot Snapshot => container == null
             ? new ContainerSnapshot(runtimeId + "/empty", containerType, null, validCells: Array.Empty<Vector2Int>(),
@@ -92,16 +90,14 @@ namespace RPG4.LoadoutTemplate
         {
             if (NetworkManaged) return;
             if (!EnsureInitialized(out string error)) { Debug.LogWarning(error, this); return; }
-            BindEvents(); PublishChanged(); bodyEndpoint.PublishChanged();
+            PublishChanged(); bodyEndpoint.PublishChanged();
         }
         private void OnDisable()
         {
             PublishChanged(); bodyEndpoint?.PublishChanged();
-            // 保留查询订阅，停用后仍可返回 IsReady=false 快照。
         }
         private void OnDestroy()
         {
-            gridEvents?.Dispose(); bodyEvents?.Dispose();
             if (fallbackRule != null) Destroy(fallbackRule);
         }
 
@@ -161,14 +157,7 @@ namespace RPG4.LoadoutTemplate
                 }
                 return false;
             }
-            if (isActiveAndEnabled) BindEvents();
             return true;
-        }
-        private void BindEvents()
-        {
-            if (NetworkManaged) return;
-            gridEvents?.Dispose(); bodyEvents?.Dispose();
-            gridEvents = new LoadoutEndpointEvents(this); bodyEvents = new LoadoutEndpointEvents(bodyEndpoint);
         }
         private void SetContainerItem(ItemDisplayData value) { container = value?.Storage; revision++; }
         private bool TryBuildShape(out List<Vector2Int> shape, out string error)
@@ -201,17 +190,12 @@ namespace RPG4.LoadoutTemplate
             prepared = contents; return true;
         }
         public void Commit(object prepared) { container.Commit((BackpackContainerData.PreparedContents)prepared); revision++; }
+        // 提交后通知容器观察者和所属角色。
         public void PublishChanged()
         {
-            EventBus.Global.Publish(LoadoutChannels.Changed, EventSource);
             Changed?.Invoke(this);
             runtimeOwner?.PublishRuntimeChanged();
         }
         private static bool Fail(string message, out string error) { error = message; return false; }
     }
 }
-
-
-
-
-

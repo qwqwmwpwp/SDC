@@ -1,7 +1,7 @@
 using Cinemachine;
 using UnityEngine;
 
-// 维护独立于角色转身的观察目标，并按已生效的瞄准行为调整镜头构图。
+// 维护独立于角色转身的观察目标、镜头构图和输出相机的射击偏角。
 [DefaultExecutionOrder(-4)] // 在角色输入管线之后补刷未求值的镜头。
 public sealed class ShoulderCameraRig : MonoBehaviour
 {
@@ -19,11 +19,15 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     [SerializeField] private float aimSideOffset = 0.5f;
     [SerializeField, Min(0.01f)] private float aimInTime = 0.16f;
     [SerializeField, Min(0.01f)] private float aimOutTime = 0.2f;
+    [SerializeField, Min(0.01f)] private float recoilReturnTime = 0.07f; // 镜头后坐偏角衰减的时间常数（秒）。
 
     private Cinemachine3rdPersonFollow follow;
     private float yaw;
     private float pitch;
     private float aimWeight;
+    private Vector2 recoil; // X 为抬升角度，Y 为向右偏移角度。
+    private Camera recoilOutput;
+    private Quaternion baseOutputRotation;
     private int lastRefreshFrame = -1;
     private CursorLockMode previousLock;
     private bool previousVisibility;
@@ -78,6 +82,16 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         return Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
     }
 
+    // 本发已经结算后立即施加镜头后坐，下一帧在同一输出上继续恢复。
+    internal void AddShotRecoil(float pitchDegrees, float yawDegrees)
+    {
+        if (!isActiveAndEnabled || !recoilOutput)
+            return;
+
+        recoil += new Vector2(pitchDegrees, yawDegrees);
+        ApplyOutputRecoil();
+    }
+
     // 角色没有调度此镜头时仍保持跟随，并在绑定的角色被销毁时退出。
     private void Update()
     {
@@ -90,7 +104,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         RefreshView(player.IsAiming);
     }
 
-    // 按本帧生效的行为更新构图与避障，供玩家输入管线读取同一帧画面。
+    // 更新镜头跟随和剩余后坐，供输入管线从本帧实际画面读取准星。
     internal void RefreshView(bool aiming)
     {
         if (lastRefreshFrame == Time.frameCount)
@@ -103,6 +117,20 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         ApplyPose();
         if (brain.isActiveAndEnabled)
             brain.ManualUpdate();
+
+        recoilOutput = OutputCamera;
+        if (recoilOutput)
+        {
+            baseOutputRotation = recoilOutput.transform.rotation;
+            recoil *= Mathf.Exp(-Time.deltaTime / recoilReturnTime);
+            ApplyOutputRecoil();
+        }
+    }
+
+    // 在已经求解避障和构图的输出相机上叠加偏角，保留原始观察角度和跟随位置。
+    private void ApplyOutputRecoil()
+    {
+        recoilOutput.transform.rotation = baseOutputRotation * Quaternion.Euler(-recoil.x, recoil.y, 0f);
     }
 
     // 以同一过渡权重更新距离和肩偏移，观察方向始终采用玩家的世界角度。
@@ -118,6 +146,10 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     // 退出肩视角时恢复先前的镜头调度和光标状态。
     private void OnDisable()
     {
+        if (recoilOutput)
+            recoilOutput.transform.rotation = baseOutputRotation;
+        recoilOutput = null;
+        recoil = Vector2.zero;
         if (aimReticle)
             aimReticle.enabled = false;
         if (ownsView)

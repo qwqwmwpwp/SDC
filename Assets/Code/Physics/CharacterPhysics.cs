@@ -7,16 +7,18 @@ public readonly struct MotionSnapshot
     public readonly float SideSpeed;
     public readonly float ForwardSpeed;
     public readonly float TurnRate;
+    public readonly float TravelTurnRate; // 世界水平速度方向的转速，度/秒。
     public readonly bool CanStand, BlockedAtRest;
     public readonly float SurfaceSpeed; // 刚体求解后的沿支撑面速度，米/秒。
 
     // 以米每秒和度每秒记录动画所需的有符号运动量。
     public MotionSnapshot(float sideSpeed, float forwardSpeed, float turnRate, bool canStand = false,
-        float surfaceSpeed = 0f, bool blockedAtRest = false)
+        float surfaceSpeed = 0f, bool blockedAtRest = false, float travelTurnRate = 0f)
     {
         SideSpeed = sideSpeed;
         ForwardSpeed = forwardSpeed;
         TurnRate = turnRate;
+        TravelTurnRate = travelTurnRate;
         CanStand = canStand;
         SurfaceSpeed = surfaceSpeed;
         BlockedAtRest = blockedAtRest;
@@ -31,6 +33,10 @@ public sealed class CharacterPhysics
     private Vector3 movementVelocity; // 主动移动的速度记录，松手站稳时同步为制动后的实际切向速度。
     private Vector3 gravityVelocity; // 尚未被支撑抵消的重力增量，用于着地交接。
     private Vector3 standingNormal; // 最近物理步确认可以站稳的支撑法线。
+    private int recentTurnSide;
+    private float turnMemorySeconds;
+    private Vector3 preStepVelocity;
+    private float pendingStepSeconds, travelTurnRate;
     public MotionTarget Target { private get; set; }
     public Vector3 Forward => body.rotation * Vector3.forward;
 
@@ -59,14 +65,19 @@ public sealed class CharacterPhysics
     public void ResetMotion()
     {
         contacts.Clear();
+        recentTurnSide = 0;
+        turnMemorySeconds = 0f;
         movementVelocity = Vector3.zero;
         gravityVelocity = Vector3.zero;
         standingNormal = Vector3.zero;
+        pendingStepSeconds = travelTurnRate = 0f;
     }
 
     // 按移动目标与承重状态选择制动速度，将本步移动和支撑的速度变化一次提交给刚体。
     public void Step(float seconds, float acceleration, float resistance, float groundSupport, float turnRate)
     {
+        preStepVelocity = body.velocity;
+        pendingStepSeconds = seconds;
         Vector3 gravityStep = body.useGravity ? Physics.gravity * seconds : Vector3.zero;
         Vector3 support = ReadSupport(body.velocity + gravityStep);
         Vector3 supportChange = ResolveGravity(gravityStep, support, groundSupport * seconds,
@@ -153,19 +164,49 @@ public sealed class CharacterPhysics
         return -held - landingRecovery;
     }
 
-    // 按转速上限绕世界竖轴转向行为指定的朝向。
+    // 按最新目标限速转身，仅在正后方附近用近期转向消除左右歧义。
     private void Turn(float seconds, float turnRate)
     {
-        float angle = Target.Facing.sqrMagnitude > 0f
-            ? Vector3.SignedAngle(Forward, Target.Facing, Vector3.up) : 0f;
-        float yaw = Mathf.Clamp(angle / seconds, -turnRate, turnRate) * Mathf.Deg2Rad;
-        body.angularVelocity = Vector3.up * yaw;
+        turnMemorySeconds = Mathf.Max(0f, turnMemorySeconds - seconds);
+        float angle = Target.Facing.sqrMagnitude > 0f ? Vector3.SignedAngle(Forward, Target.Facing, Vector3.up) : 0f;
+        if (Mathf.Abs(angle) >= 177f)
+        {
+            int side = turnMemorySeconds > 0f ? recentTurnSide : 1;
+            if (Mathf.Sign(angle) != side)
+                angle += side * 360f;
+        }
+        float yaw = Mathf.Clamp(angle / seconds, -turnRate, turnRate);
+        if (Mathf.Abs(yaw) > 20f)
+        {
+            recentTurnSide = yaw < 0f ? -1 : 1;
+            turnMemorySeconds = 0.5f;
+        }
+        body.angularVelocity = Vector3.up * (yaw * Mathf.Deg2Rad);
     }
 
-    // 从物理旋转和求解后的速度计算本地前进、侧移和实际转向。
+    // 从最近一次物理步前后的水平速度读取路线转速，静止起步及原路反向均无弧线。
+    private float ReadTravelTurnRate(Vector3 velocity)
+    {
+        if (pendingStepSeconds <= 0f) return travelTurnRate;
+        Vector3 before = preStepVelocity;
+        before.y = velocity.y = 0f;
+        const float minimumSpeedSquared = 0.1f * 0.1f;
+        float dot = Vector3.Dot(before, velocity);
+        travelTurnRate = 0f;
+        if (before.sqrMagnitude >= minimumSpeedSquared && velocity.sqrMagnitude >= minimumSpeedSquared && dot > 0f)
+        {
+            float cross = Vector3.Cross(before, velocity).y;
+            travelTurnRate = Mathf.Atan2(cross, dot) * Mathf.Rad2Deg / pendingStepSeconds;
+        }
+        pendingStepSeconds = 0f;
+        return travelTurnRate;
+    }
+
+    // 从求解后的速度读取局部位移、身体转向和同一物理步的路线转向。
     public MotionSnapshot ReadMotion()
     {
-        Vector3 local = Quaternion.Inverse(body.rotation) * body.velocity;
+        Vector3 velocity = body.velocity;
+        Vector3 local = Quaternion.Inverse(body.rotation) * velocity;
         bool canStand = standingNormal != Vector3.zero && contacts.Count > 0;
         float speed = canStand ? Vector3.ProjectOnPlane(body.velocity, standingNormal).magnitude : 0f;
         bool blocked = false;
@@ -180,6 +221,7 @@ public sealed class CharacterPhysics
                 break;
             }
         }
-        return new MotionSnapshot(local.x, local.z, body.angularVelocity.y * Mathf.Rad2Deg, canStand, speed, blocked);
+        return new MotionSnapshot(local.x, local.z, body.angularVelocity.y * Mathf.Rad2Deg, canStand,
+            speed, blocked, ReadTravelTurnRate(velocity));
     }
 }

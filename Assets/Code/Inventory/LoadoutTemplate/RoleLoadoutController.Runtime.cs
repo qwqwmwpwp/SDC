@@ -7,6 +7,7 @@ using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
+    // 维护本角色可选武器槽位与运行物品的库存事务。
     public sealed partial class RoleLoadoutController
     {
         [SerializeField] private ItemManifestCatalog manifestCatalog;
@@ -43,14 +44,14 @@ namespace RPG4.LoadoutTemplate
         }
         private static readonly LoadoutSlotId[] WeaponFallbackOrder = { LoadoutSlotId.PrimaryWeapon1,
             LoadoutSlotId.PrimaryWeapon2, LoadoutSlotId.SecondaryWeapon, LoadoutSlotId.MeleeWeapon };
-        // 仅将带有武器状态的单件槽内容作为手持候选。
+        // 只按装备定义声明的手持行为选择武器，空槽沿用既有回退顺序。
         private ItemDisplayData ReadWeapon(LoadoutSlotId slot)
         {
-            ContainerSnapshot snapshot = ReadSlot(slot);
-            if (snapshot?.Items.Count != 1) return null;
-            ItemDisplayData candidate = snapshot.Items[0];
-            return candidate.RuntimeItem?.WeaponState != null ? candidate : null;
+            ItemDisplayData candidate = (GetSlot(slot) as LoadoutSlotEndpoint)?.Item;
+            EquipmentFragment equipment = candidate?.RuntimeItem?.GetFragment<EquipmentFragment>();
+            return equipment != null && equipment.HeldWeaponKind != HeldWeaponKind.None ? candidate : null;
         }
+
         /// <summary>按槽位和储物顺序收集角色可独立操作的根物品。</summary>
         public void CopyOwnedRootItems(List<RuntimeItem> destination)
         {
@@ -114,12 +115,16 @@ namespace RPG4.LoadoutTemplate
             if (actionId == 0 || consumableReservations.ContainsKey(id) || !TryGetOwnedRuntimeItem(id, out item)
                 || item.ParentItem != null || !item.IsConsumable || item.GetFragment<ConsumableUseDefinitionFragment>() == null)
             { item = null; return Fail("消耗品不存在、不可使用或已被动作占用。", out error); }
-            consumableReservations.Add(id, actionId); LoadoutRuntimeItems.Reserve(id); return true;
+            consumableReservations.Add(id, actionId); LoadoutRuntimeItems.Reserve(id);
+            MarkRulesDirty();
+            return true;
         }
         public bool ReleaseConsumableReservation(ItemId id, ulong actionId)
         {
             if (!IsAuthority || CommitCoordinator.IsExecuting || !consumableReservations.TryGetValue(id, out ulong active) || active != actionId) return false;
-            consumableReservations.Remove(id); LoadoutRuntimeItems.Release(id); return true;
+            consumableReservations.Remove(id); LoadoutRuntimeItems.Release(id);
+            MarkRulesDirty();
+            return true;
         }
         public bool TryConsumeReserved(ItemId id, ulong actionId, IReservedConsumeEffect effect, out string error)
         {
@@ -134,28 +139,55 @@ namespace RPG4.LoadoutTemplate
                 return null;
             }, out error, effect: effect, consumed: id);
         }
-        public bool TryConsumeShot(ItemId weaponId, out BackpackTag ammoItemType, out AmmoDefinitionFragment ammo, out ulong sequence, out string error)
+        // 只读查询当前持有物品是否可用，沿用提交时的弹药与参数规则。
+        public bool CanFire(ItemId id)
         {
-            BackpackTag shotType = default; AmmoDefinitionFragment shotAmmo = null; ulong shotSequence = 0;
+            RuntimeItem item = CurrentWeaponEntry()?.RuntimeItem;
+            return item != null && item.ItemId == id && !LoadoutRuntimeItems.IsReserved(item)
+                && FirearmAmmoRules.TryGetShotParameters(item, manifestCatalog, out _);
+        }
+
+        // 只在选中武器的库存事务中消耗一发，并返回实际扣除的弹种与参数。
+        public bool TryConsumeShot(ItemId weaponId, out ConsumedRound round, out string error)
+        {
+            ConsumedRound pending = default;
             bool success = ExecuteRuntime(work =>
             {
+                if (CurrentWeaponEntry()?.RuntimeItem?.ItemId != weaponId) return "武器已卸下。";
                 RuntimeItem weapon = work.Find(weaponId);
-                if (weapon?.WeaponState == null || LoadoutRuntimeItems.IsReserved(weapon)) return "武器不可用。";
-                return weapon.WeaponState.TryConsumeShot(manifestCatalog, out shotType, out shotAmmo, out shotSequence, out string failure) ? null : failure;
+                if (LoadoutRuntimeItems.IsReserved(weapon) ||
+                    !FirearmAmmoRules.TryGetShotParameters(weapon, manifestCatalog, out WeaponCombatParameters parameters))
+                    return "武器被占用、损坏或没有可用弹药。";
+
+                WeaponItemState state = weapon.WeaponState;
+                pending = new ConsumedRound(state, parameters);
+                MagazineItemState magazine = state.Magazine?.MagazineState;
+                BackpackTag next = magazine != null && magazine.RoundCount > 0 ? magazine.RemoveFirst() : default;
+                state.ApplyRuntime(state.Durability - state.Definition.DurabilityPerShot, next, pending.Sequence);
+                return null;
             }, out error);
-            ammoItemType = success ? shotType : default; ammo = success ? shotAmmo : null; sequence = success ? shotSequence : 0; return success;
+            round = success ? pending : default;
+            return success;
         }
+
+        // 将当前武器弹匣中的首发送入空膛，事务失败时丢弃全部变更。
         public bool TryChamberRound(ItemId weaponId, out string error) => ExecuteRuntime(work =>
         {
+            if (CurrentWeaponEntry()?.RuntimeItem?.ItemId != weaponId) return "武器已卸下。";
             RuntimeItem weapon = work.Find(weaponId);
-            if (weapon?.WeaponState == null || LoadoutRuntimeItems.IsReserved(weapon)) return "武器不可用。";
-            return weapon.WeaponState.TryChamberRound(manifestCatalog, out string failure) ? null : failure;
+            WeaponItemState state = weapon?.WeaponState;
+            if (state == null || LoadoutRuntimeItems.IsReserved(weapon) || !FirearmAmmoRules.CanChamber(state, manifestCatalog))
+                return "武器不可用、已上膛或弹匣没有兼容弹药。";
+            BackpackTag next = state.Magazine.MagazineState.RemoveFirst();
+            state.ApplyRuntime(state.Durability, next, state.ShotSequence);
+            return null;
         }, out error);
 
         public bool TryLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) => LoadMagazine(magazineId, ammoId, count, false, out error);
         public bool CanLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) => LoadMagazine(magazineId, ammoId, count, true, out error);
         private bool LoadMagazine(ItemId magazineId, ItemId ammoId, int count, bool preview, out string error) =>
             LoadMagazine(magazineId, ammoId, count, preview, out _, out error);
+        // 在同一事务中向弹匣追加兼容弹药并扣除松散弹药堆叠。
         private bool LoadMagazine(ItemId magazineId, ItemId ammoId, int count, bool preview,
             out LoadoutCommitRecord commit, out string error) => ExecuteRuntime(work =>
         {
@@ -163,7 +195,7 @@ namespace RPG4.LoadoutTemplate
             if (magazine?.MagazineState == null || ammo == null || magazineId == ammoId || !work.IsRoot(ammoId)
                 || ammo.WeaponState != null || ammo.MagazineState != null || ammo.GetFragment<AttachmentDefinitionFragment>() != null
                 || count < 1 || count > ammo.StackCount || count > magazine.MagazineState.Capacity - magazine.MagazineState.RoundCount
-                || !magazine.MagazineState.CanAcceptAmmo(ammo.ItemType, manifestCatalog)
+                || !FirearmAmmoRules.AcceptsAmmo(magazine.MagazineState.Definition.AmmoType, ammo.ItemType, manifestCatalog)
                 || LoadoutRuntimeItems.IsReserved(magazine) || LoadoutRuntimeItems.IsReserved(ammo)) return "弹匣或弹药不兼容、数量不足或物品被占用。";
             magazine.MagazineState.AddRounds(ammo.ItemType, count);
             if (count == ammo.StackCount) work.RemoveRoot(ammoId);

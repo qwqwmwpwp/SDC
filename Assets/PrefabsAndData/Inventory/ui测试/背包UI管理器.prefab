@@ -68,7 +68,7 @@ MonoBehaviour:
     view: {fileID: 5551060279635816996}
   - slotId: 9
     view: {fileID: 8601831503650261175}
-  connectionTimeout: 8
+  roleAddress: {fileID: 0}
 --- !u!114 &600004
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -85,6 +85,7 @@ MonoBehaviour:
   windowRoot: {fileID: 5216156455237671404}
   lootRoot: {fileID: 1255903071507641145}
   lootBindings: {fileID: 600006}
+  pointerInput: {fileID: 1455365149, guid: 8fb9e28e22ae4c188c349627ed79a4d8, type: 3}
   initiallyOpen: 0
   showCursor: 1
 --- !u!114 &600005
@@ -99,9 +100,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: dfe0ade85b41426eafa97440105df3cd, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  ownerKey: local-player
   dragLayer: {fileID: 5711686402602398267}
-  requestTimeout: 8
 --- !u!114 &600006
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -118,7 +117,6 @@ MonoBehaviour:
   playerBindings: {fileID: 600003}
   containerList: {fileID: 600008}
   views: []
-  localInteractionDistance: 3
 --- !u!114 &600008
 MonoBehaviour:
   m_ObjectHideFlags: 0

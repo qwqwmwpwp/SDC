@@ -22,6 +22,25 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     internal bool CanEquip(WeaponGrips prefab) => prefab && prefab.HasBothGrips() && HasTarget(leftArm) &&
         HasTarget(rightArm) && leftArm.data.target != rightArm.data.target;
 
+    // 在扣弹前固定当前模型最终求值后的枪口和躯干位置，以便事务换装时仍能完成本发。
+    internal bool TryCaptureShot(out CharacterShotOrigin origin)
+    {
+        origin = default;
+        if (!isActiveAndEnabled || !equipped || !equipped.ShotView || !equipped.AimAxis)
+            return false;
+
+        var view = equipped.ShotView;
+        Transform muzzle = view.Muzzle;
+        if (!view.isActiveAndEnabled || !view.BoundItemId.IsValid || !muzzle)
+            return false;
+
+        Transform chest = aim ? aim.data.chest : null;
+        Vector3 shoulder = chest ? chest.position : equipped.AimAxis.position;
+        origin = new CharacterShotOrigin(view.BoundItemId, new Pose(muzzle.position, muzzle.rotation), shoulder,
+            view.CaptureShotEffects());
+        return true;
+    }
+
     // 校验两侧绑定后才替换当前实例，失败时保留原武器和握姿。
     public bool TryEquip(WeaponGrips prefab)
     {

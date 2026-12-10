@@ -4,7 +4,7 @@ using UnityEngine.InputSystem;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>常驻的窗口输入入口。窗口地址由 UI 创建，打开时通过事件请求角色连接。</summary>
+    /// <summary>发送窗口意图并显示角色推送的状态，管理本地光标。</summary>
     [DefaultExecutionOrder(-12), DisallowMultipleComponent]
     public sealed class LoadoutWindowUI : MonoBehaviour
     {
@@ -13,101 +13,75 @@ namespace RPG4.LoadoutTemplate
         [Tooltip("接线战利品 UI 根节点。打开战利品来源时显示，普通打开背包时隐藏。")]
         [SerializeField] private GameObject lootRoot;
         [SerializeField] private LootWindowUI lootBindings;
-        internal LootWindowUI LootBindings => lootBindings;
+        [SerializeField] private UnityEngine.EventSystems.EventSystem pointerInput;
         [SerializeField] private bool initiallyOpen;
         [SerializeField] private bool showCursor = true;
-        private EventSubscription windowSubscription, stateSubscription;
-        private object windowSource;
-        private bool isOpen, cursorCaptured;
-        private bool networkManaged, inputAllowed = true;
-        internal void SetNetworkInput(bool allowed)
-        {
-            if (networkManaged && inputAllowed == allowed) return;
-            networkManaged = true; inputAllowed = allowed;
-            if (!allowed) ApplyOpen(false);
-        }
-        private bool savedCursorVisible;
+        private EventSubscription states;
+        private bool isOpen, cursorCaptured, savedCursorVisible;
         private CursorLockMode savedCursorLock;
-
         public bool IsOpen => isOpen;
-        // 为同一角色的窗口、拖动控制器和数据端配置独立会话标识。
-        public void BindLocalOwner(string key)
-        {
-            bindings.SetNetworkOwner(key);
-            GetComponent<LoadoutDragController>().SetNetworkOwner(key);
-        }
-        public bool IsLootOpen => isOpen && lootRoot != null && lootRoot.activeSelf;
+        public bool IsLootOpen => isOpen && lootRoot && lootRoot.activeSelf;
 
-        internal bool ValidateNetworkConfiguration(LoadoutTemplateUI expected, out string error)
-        {
-            error = null;
-            if (expected == null || bindings != expected || windowRoot == null || transform.IsChildOf(windowRoot.transform)
-                || !windowRoot.transform.IsChildOf(expected.transform))
-            { error = "网络背包窗口须接线同一 UI 管理器和独立显隐根。"; return false; }
-            return true;
-        }
-
+        // 先订阅角色状态再请求同步，窗口重新启用时可收到完整快照。
         private void OnEnable()
         {
-            if (windowRoot == null || bindings == null)
-            { Debug.LogWarning("请配置背包窗口根和 UI 绑定管理器。", this); return; }
-            if (transform.IsChildOf(windowRoot.transform))
-            { Debug.LogWarning("背包窗口监听器需要放在显隐根之外的常驻对象上。", this); return; }
-            windowSource = bindings.WindowSource;
-            windowSubscription = EventBus.Global.Subscribe<bool>(LoadoutChannels.WindowRequested,
-                windowSource, this, ApplyOpen);
-            stateSubscription = EventBus.Global.Subscribe(LoadoutChannels.WindowStateRequested,
-                windowSource, this, PublishState);
-            ApplyOpen(initiallyOpen);
+            if (!bindings || !windowRoot || transform.IsChildOf(windowRoot.transform))
+            { Debug.LogWarning("背包窗口缺少有效的面板绑定或独立显隐根。", this); return; }
+            if (!bindings.ValidateConfiguration(out string error)) { Debug.LogWarning(error, this); return; }
+            Display(false, false);
+            states = EventBus.Global.Subscribe<LoadoutWindowState>(LoadoutChannels.WindowChanged, bindings.Route, this, OnState);
+            EventBus.Global.Publish(LoadoutChannels.WindowStateRequested, bindings.Route);
         }
 
+        // 初始打开请求在控制器和视图均已启用后发出。
+        private void Start() { if (initiallyOpen) OpenBackpack(); }
+
+        // 将本地按键转换为窗口意图。
         private void Update()
         {
-            if (inputAllowed && windowSource != null && Keyboard.current != null && Keyboard.current.tabKey.wasPressedThisFrame)
+            if (states.IsAlive && Keyboard.current != null && Keyboard.current.tabKey.wasPressedThisFrame)
                 RequestOpen(!isOpen);
         }
 
+        // 公开普通背包的打开入口。
         public void OpenBackpack() => RequestOpen(true);
 
-        /// <summary>显示背包和战利品面板，供本地或联机战利品会话绑定内容。</summary>
-        internal void ShowLootWindow()
-        {
-            if (isActiveAndEnabled && windowSource != null && lootRoot != null) ApplyWindowState(true, true);
-        }
-
-        public void CloseLoot()
-        {
-            if (lootRoot != null) lootRoot.SetActive(false);
-        }
-
+        // 请求角色结束当前背包或拾取会话。
         public void Close() => RequestOpen(false);
 
+        // 通过角色地址传递开关意图。
         private void RequestOpen(bool open)
         {
-            if (isActiveAndEnabled && windowSource != null)
-                EventBus.Global.Publish(LoadoutChannels.WindowRequested, windowSource, open);
+            if (states.IsAlive) EventBus.Global.Publish(LoadoutChannels.WindowRequested, bindings.Route, open);
         }
 
-        private void OnDisable()
+        // 只接受角色发布的状态，先激活根节点再填充对应面板。
+        private void OnState(LoadoutWindowState update)
         {
-            windowSubscription.Dispose();
-            stateSubscription.Dispose();
-            if (windowSource != null) ApplyOpen(false);
-            RestoreCursor();
-            windowSource = null;
+            if (update.Session != null && !update.Session.IsActive) return;
+            if (update.HasLoot && update.Loot != null &&
+                (lootBindings == null || !lootBindings.ValidateSections(update.Loot, out _)))
+            {
+                Debug.LogWarning("战利品分区与窗口配置不匹配。", this);
+                Close();
+                return;
+            }
+            if (!ReferenceEquals(bindings.Session, update.Session)) lootBindings?.Clear();
+            Display(update.Session != null, update.HasLoot);
+            bindings.Apply(update);
+            if (update.Loot != null) lootBindings.Bind(update.Loot, update.Session);
         }
 
-        private void ApplyOpen(bool open) => ApplyWindowState(open, false);
-
-        private void ApplyWindowState(bool open, bool showLoot)
+        // 窗口承担指针输入、面板显隐及光标恢复。
+        private void Display(bool open, bool loot)
         {
-            if (windowRoot == null || (networkManaged && (bindings == null || transform.IsChildOf(windowRoot.transform)
-                || !windowRoot.transform.IsChildOf(bindings.transform))))
-            { isOpen = false; RestoreCursor(); return; }
-            open = open && inputAllowed;
+            if (open && !isOpen && pointerInput && !UnityEngine.EventSystems.EventSystem.current)
+            {
+                var events = Instantiate(pointerInput);
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(events.gameObject, gameObject.scene);
+            }
             isOpen = open;
-            // 先设置子面板，避免普通打开背包时战利品 UI 短暂触发启用回调。
-            if (lootRoot != null) lootRoot.SetActive(open && showLoot);
+            if (lootRoot) lootRoot.SetActive(open && loot);
             windowRoot.SetActive(open);
             if (open && showCursor && !cursorCaptured)
             {
@@ -118,14 +92,20 @@ namespace RPG4.LoadoutTemplate
                 Cursor.visible = true;
             }
             if (!open) RestoreCursor();
-            PublishState();
         }
 
-        private void PublishState()
+        // 窗口停用时通知角色释放输入占用。
+        private void OnDisable()
         {
-            if (windowSource != null) EventBus.Global.Publish(LoadoutChannels.WindowChanged, windowSource, isOpen);
+            if (isOpen) Close();
+            states.Dispose();
+            bindings?.Disconnect();
+            lootBindings?.Clear();
+            if (windowRoot && !transform.IsChildOf(windowRoot.transform)) Display(false, false);
+            else RestoreCursor();
         }
 
+        // 窗口关闭时恢复开窗前的光标设置。
         private void RestoreCursor()
         {
             if (!cursorCaptured) return;

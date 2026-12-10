@@ -16,9 +16,10 @@ namespace RPG4.LoadoutTemplate
         private static readonly HashSet<ItemId> reserved = new HashSet<ItemId>();
         internal static void Reserve(ItemId id) => reserved.Add(id);
         internal static void Release(ItemId id) => reserved.Remove(id);
+        // 有预占时才遍历装配子树，检查根物品和所有配件。
         internal static bool IsReserved(RuntimeItem item)
         {
-            if (item == null) return false;
+            if (item == null || reserved.Count == 0) return false;
             foreach (RuntimeItem node in ItemAssemblyTraversal.Enumerate(item))
                 if (reserved.Contains(node.ItemId)) return true;
             return false;

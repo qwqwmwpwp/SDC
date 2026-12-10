@@ -241,7 +241,7 @@ MonoBehaviour:
   muzzleFlash: {fileID: 5196967854038552480}
   shellEjectionEffect: {fileID: 0}
   shotAudioSource: {fileID: 8465781629410709850}
-  shotAudioClip: {fileID: 0}
+  shotAudioClip: {fileID: 8300000, guid: cae23212422647da9e1ed913619612ce, type: 3}
   assemblyModelView: {fileID: 8561088930534516754}
 --- !u!82 &8465781629410709850
 AudioSource:

@@ -1,32 +1,28 @@
-using UnityEngine;
-
-// 根据当前输入提供自由移动或瞄准侧移的运动目标。
-public sealed class MoveBehavior : BehaviorBase
+// 在下半身空闲时持续提供地面运动目标，零输入自然回到静止。
+public sealed class MoveBehavior : FixedPartsBehavior
 {
     private readonly CharacterCommand command;
-    private readonly float walkSpeed;
-    private readonly float runSpeed;
+    private readonly System.Func<bool, float> readSpeed;
     public override ActionIntent Animation => new ActionIntent(CharacterAction.Ground);
     public override bool AllowsFacingOverride => true;
     public override MotionTarget Motion => new MotionTarget(
-        command.MoveDirection * (command.WantsWalk ? walkSpeed : runSpeed), command.MoveDirection);
+        command.MoveDirection * readSpeed(command.WantsWalk), command.MoveDirection);
 
-    // 保存移动输入和走跑速度，申请下半身。
-    public MoveBehavior(CharacterCommand command, float walkSpeed, float runSpeed) : base(BehaviorParts.LowerBody)
+    // 绑定当前输入和有效走跑速度的读取入口。
+    public MoveBehavior(CharacterCommand command, System.Func<bool, float> readSpeed) : base(BehaviorParts.LowerBody)
     {
         this.command = command;
-        this.walkSpeed = walkSpeed;
-        this.runSpeed = runSpeed;
+        this.readSpeed = readSpeed;
     }
 
-    // 有移动方向时请求接管下半身。
-    public override bool CanEnter() => command.MoveDirection.sqrMagnitude > 0f;
+    // 随时可以补齐空闲的下半身。
+    public override bool CanEnter() => true;
 
-    // 松开移动或有其他动作申请接管时让位。
-    public override bool CanExit(BehaviorExitRequest request) => request.IsInterruption || !CanEnter();
+    // 仅在其他行为需要下半身时让位。
+    public override bool CanExit(BehaviorExitRequest request) => request.IsInterruption;
 
-    // 移动从当前输入连续开始。
-    public override void Enter() { }
+    // 接管时直接使用最新输入。
+    public override void Enter(BehaviorRequest approved) { }
 
     // 运动目标由本帧输入直接求得。
     public override void Update() { }

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
-using RPG4.Backpack.Core;
 
 namespace RPG4.LoadoutTemplate
 {
@@ -44,18 +43,8 @@ namespace RPG4.LoadoutTemplate
         private bool hasSnapshot;
         private bool connectionMode;
         private bool endpointReady;
-        private bool snapshotRefreshPending;
-        private object endpointSource;
-        private object subscribedSource;
-        private EventSubscription endpointChangedSubscription;
-        private EventSubscription snapshotSubscription;
-        private EventSubscription visualSubscription;
-        private int snapshotRequest;
-        private int receivedSnapshotRequest = -1;
         private ContainerDisplaySnapshot snapshot;
         private LoadoutWindowSession session;
-        private RectTransform dragLayer;
-        private object slotEndpoint;
         private string containerId;
 
         public ContainerKind ContainerType => containerType;
@@ -63,7 +52,6 @@ namespace RPG4.LoadoutTemplate
         public int BindingVersion { get; private set; }
         public Sprite ContainerIcon { get; private set; }
         public object Session => session;
-        public RectTransform DragLayer => dragLayer;
         public ContainerDisplaySnapshot Snapshot => snapshot;
         public int ViewId => GetInstanceID();
         public bool HasPlacementPreview => gridView.HasPlacementPreview;
@@ -80,76 +68,48 @@ namespace RPG4.LoadoutTemplate
             foreach (CellUI cell in cells ?? Array.Empty<CellUI>())
                 if (cell != null && cell.transform.parent == gridRoot) cell.gameObject.SetActive(false);
             containerSlot?.Bind(this);
-            containerSlot?.BindEndpoint(null, null);
+            containerSlot?.Disconnect();
             containerSlot?.Apply(null);
         }
 
-        /// <summary>恢复当前会话的显示订阅并安排快照刷新。</summary>
-        private void OnEnable()
-        {
-            SubscribeVisual();
-            SubscribeEndpoint();
-            if (connectionMode && session != null && session.IsActive) snapshotRefreshPending = true;
-        }
-
-        /// <summary>在帧末断开已结束的会话或同步待刷新的快照。</summary>
-        private void LateUpdate()
-        {
-            if (!connectionMode) return;
-            if (session == null || !session.IsActive) { Disconnect(); return; }
-            if (snapshotRefreshPending) SynchronizeEndpoint(out _);
-        }
-
-        /// <summary>取消交互和订阅，更新绑定版本并清除反馈。</summary>
+        // 隐藏容器时取消交互，保留窗口最近一次推送的数据。
         private void OnDisable()
         {
             CancelInteractions();
-            UnsubscribeEndpoint();
-            visualSubscription.Dispose();
-            endpointReady = false;
-            BindingVersion++;
             ClearFeedback();
-            Changed?.Invoke(this);
         }
 
-        /// <summary>连接结果由 UI 管理器注入，数据端点只用作事件地址。</summary>
-        public void BindConnection(LoadoutWindowSession value, object storageSource, object itemSource,
-            ContainerDisplaySnapshot initialSnapshot)
+        // 接收窗口统一分派的储物区和本体更新，可分别发生变化。
+        internal void BindDisplay(LoadoutWindowSession value, ContainerDisplaySnapshot grid,
+            ContainerDisplaySnapshot body, bool loot = false)
         {
-            Disconnect();
-            if (value == null || !value.IsActive || storageSource == null) return;
-            connectionMode = true;
+            if (value == null || !value.IsActive) { Disconnect(); return; }
+            if (!ReferenceEquals(value, session)) Disconnect();
             session = value;
-            endpointSource = storageSource;
-            slotEndpoint = itemSource;
-            containerSlot?.SetBodyVisible(itemSource != null);
-            SubscribeVisual();
-            SubscribeEndpoint();
+            connectionMode = true;
             containerSlot?.Bind(this);
-            containerSlot?.BindEndpoint(slotEndpoint, session, dragLayer);
-            if (initialSnapshot != null && ReferenceEquals(initialSnapshot.EventSource, endpointSource))
+            if (grid != null && !grid.HasSameState(snapshot))
             {
-                if (!ApplySnapshotCore(initialSnapshot, true, out string error))
+                GetComponentInParent<LoadoutDragController>()?.Invalidate(snapshot?.EventSource);
+                if (!ApplySnapshotCore(grid, true, out string error))
                 {
                     InvalidateView();
                     Debug.LogWarning(error, this);
                 }
             }
-            else snapshotRefreshPending = true;
+            if (body != null || loot)
+            {
+                containerSlot?.SetBodyVisible(body != null);
+                containerSlot?.BindDisplay(value, body);
+            }
         }
 
-        /// <summary>撤销当前连接和槽位绑定，使显示状态失效。</summary>
+        // 解除与当前会话的显示绑定。
         public void Disconnect()
         {
-            CancelInteractions();
-            UnsubscribeEndpoint();
-            visualSubscription.Dispose();
-            endpointSource = null;
-            slotEndpoint = null;
             session = null;
             connectionMode = false;
-            snapshotRefreshPending = false;
-            containerSlot?.BindEndpoint(null, null);
+            containerSlot?.Disconnect();
             containerSlot?.SetBodyVisible(true);
             InvalidateView();
         }
@@ -159,95 +119,6 @@ namespace RPG4.LoadoutTemplate
         {
             gridView.CancelInteractions();
             containerSlot?.CancelInteraction();
-        }
-
-        /// <summary>在当前有效会话上重新订阅拖动显示命令。</summary>
-        private void SubscribeVisual()
-        {
-            visualSubscription.Dispose();
-            if (session != null && session.IsActive && isActiveAndEnabled)
-                visualSubscription = EventBus.Global.Subscribe<LoadoutVisualCommand>(
-                    LoadoutChannels.Visual, session, this, OnVisual);
-        }
-
-        /// <summary>按接收到的会话命令更新放置预览。</summary>
-        private void OnVisual(LoadoutVisualCommand command)
-        {
-            if (!ReferenceEquals(command.Session, session)) return;
-            if (command.Kind == LoadoutVisualKind.Finish) { ClearFeedback(); return; }
-            if (command.Kind == LoadoutVisualKind.Preview)
-            {
-                if (command.TargetViewId == ViewId) ShowPlacement(command.Preview);
-                else gridView.ClearFeedback();
-            }
-        }
-
-        /// <summary>订阅当前数据端点的变化通知和快照回复。</summary>
-        private void SubscribeEndpoint()
-        {
-            if (!isActiveAndEnabled || ReferenceEquals(subscribedSource, endpointSource)) return;
-            UnsubscribeEndpoint();
-            if (endpointSource == null || session == null || !session.IsActive) return;
-            subscribedSource = endpointSource;
-            endpointChangedSubscription = EventBus.Global.Subscribe(
-                LoadoutChannels.Changed, subscribedSource, this, OnEndpointChanged);
-            snapshotSubscription = EventBus.Global.Subscribe<LoadoutSnapshotReply>(
-                LoadoutChannels.SnapshotReceived, this, this, OnSnapshot);
-        }
-
-        /// <summary>释放端点订阅并作废尚未处理的请求编号。</summary>
-        private void UnsubscribeEndpoint()
-        {
-            endpointChangedSubscription.Dispose();
-            snapshotSubscription.Dispose();
-            subscribedSource = null;
-            snapshotRequest++;
-        }
-
-        /// <summary>使旧视图失效并安排下一次快照同步。</summary>
-        private void OnEndpointChanged()
-        {
-            InvalidateView();
-            snapshotRefreshPending = true;
-        }
-
-        /// <summary>请求当前端点快照并核对同步回复编号。</summary>
-        private bool SynchronizeEndpoint(out string error)
-        {
-            error = null;
-            snapshotRefreshPending = false;
-            if (!isActiveAndEnabled || endpointSource == null || session == null || !session.IsActive)
-            {
-                InvalidateView();
-                return Fail("容器显示连接已失效。", out error);
-            }
-            SubscribeEndpoint();
-            int request = ++snapshotRequest;
-            EventBus.Global.Publish(LoadoutChannels.SnapshotRequested, endpointSource,
-                new LoadoutSnapshotRequest(this, request));
-            if (receivedSnapshotRequest != request)
-            {
-                InvalidateView();
-                return Fail("容器数据端点未响应快照请求。", out error);
-            }
-            return true;
-        }
-
-        /// <summary>核对会话、请求编号和数据来源，再应用快照回复。</summary>
-        private void OnSnapshot(LoadoutSnapshotReply reply)
-        {
-            if (!isActiveAndEnabled || session == null || !session.IsActive || reply.RequestId != snapshotRequest) return;
-            receivedSnapshotRequest = reply.RequestId;
-            if (reply.Snapshot == null || !ReferenceEquals(reply.Snapshot.EventSource, endpointSource))
-            {
-                InvalidateView();
-                return;
-            }
-            if (!ApplySnapshotCore(reply.Snapshot, true, out string error))
-            {
-                InvalidateView();
-                Debug.LogWarning(error, this);
-            }
         }
 
         /// <summary>先废止绑定并取消交互，再隐藏视图和清空显示投影。</summary>
@@ -273,7 +144,7 @@ namespace RPG4.LoadoutTemplate
             if (connectionMode)
             {
                 if (initialized && endpointReady) return true;
-                return SynchronizeEndpoint(out error);
+                return Fail("容器尚未收到显示数据。", out error);
             }
             if (initialized) return true;
             return Configure(new ContainerUIConfiguration
@@ -322,7 +193,6 @@ namespace RPG4.LoadoutTemplate
             initialized = true;
             BindingVersion++;
             containerSlot?.Bind(this);
-            containerSlot?.BindEndpoint(slotEndpoint, session, dragLayer);
             containerSlot?.Apply(ContainerIcon);
             if (title != null) title.text = TitleFor(containerType);
             gridView.Render(this, layout, projection, cellPrefab, itemPrefab);
@@ -366,7 +236,7 @@ namespace RPG4.LoadoutTemplate
             gridView = nextGrid;
             projection = next;
             containerId = snapshot.Id;
-            containerType = snapshot.Kind;
+            if (!allowRebind) containerType = snapshot.Kind;
             ContainerIcon = snapshot.Icon;
             this.snapshot = snapshot;
             initialized = true;
@@ -375,22 +245,21 @@ namespace RPG4.LoadoutTemplate
             // 在视图重建之前换版，旧拖拽在子物体失活时也能识别为过时状态。
             BindingVersion++;
             containerSlot?.Bind(this);
-            containerSlot?.BindEndpoint(slotEndpoint, session, dragLayer);
             gridView.Render(this, layout, projection, cellPrefab, itemPrefab);
             if (title != null) title.text = TitleFor(containerType);
-            containerSlot?.Apply(ContainerIcon);
+            if (!allowRebind) containerSlot?.Apply(ContainerIcon);
             containerSlot?.SetDimmed(false);
             ClearFeedback();
             Changed?.Invoke(this);
             return true;
         }
 
-        /// <summary>验证网络容器展示所需的布局和预制体。</summary>
-        internal bool ValidateNetworkConfiguration(out string error)
+        /// <summary>验证容器展示所需的布局和预制体。</summary>
+        internal bool ValidateDisplayConfiguration(out string error)
         {
             if (!CreateLayout(cellSize, spacing).Validate(out error)) return false;
             if (cellPrefab == null || itemPrefab == null)
-                return Fail("联机背包缺少格子或物品视图预制体。", out error);
+                return Fail("背包缺少格子或物品视图预制体。", out error);
             return true;
         }
 

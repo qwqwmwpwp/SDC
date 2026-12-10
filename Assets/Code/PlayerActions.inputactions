@@ -7,6 +7,24 @@
             "id": "cc7928d2-acc9-437f-a838-000000000000",
             "actions": [
                 {
+                    "name": "Attack",
+                    "type": "Button",
+                    "id": "0421a412-540b-42bb-bb59-cc67ae458ea7",
+                    "expectedControlType": "Button",
+                    "processors": "",
+                    "interactions": "",
+                    "initialStateCheck": false
+                },
+                {
+                    "name": "Reload",
+                    "type": "Button",
+                    "id": "af8f9380-9ecd-4255-8a08-90fd3c54dace",
+                    "expectedControlType": "Button",
+                    "processors": "",
+                    "interactions": "",
+                    "initialStateCheck": false
+                },
+                {
                     "name": "Move",
                     "type": "Value",
                     "id": "cc7928d2-acc9-437f-a838-000000000001",
@@ -80,6 +98,28 @@
                 }
             ],
             "bindings": [
+                {
+                    "name": "",
+                    "id": "9877876c-9440-48cd-96c1-e29ab311c50d",
+                    "path": "<Mouse>/leftButton",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "Attack",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "c1859618-d900-463e-9138-d522c84c8512",
+                    "path": "<Keyboard>/r",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "Reload",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
                 {
                     "name": "Keyboard",
                     "id": "cc7928d2-acc9-437f-a838-00000000000a",

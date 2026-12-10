@@ -1,25 +1,29 @@
+using RPG4.Combat;
 using UnityEngine;
 
-// 保存武器预制体上的双腕握点和可选的左手指握姿。
+// 保存武器预制体上的双腕握点、瞄准轴、枪口视图和可选的左手指握姿。
 [DisallowMultipleComponent]
 public sealed class WeaponGrips : MonoBehaviour
 {
     [SerializeField] private Transform leftGrip;
     [SerializeField] private Transform rightGrip;
     [SerializeField] private Transform aimAxis; // 局部 +Z 指向模型前端，原点位于靠近枪托的轴线上。
+    [SerializeField] private WeaponView shotView;
     [SerializeField] private FingerRotation[] leftFingerPose = System.Array.Empty<FingerRotation>();
     private Transform[] leftFingerBones;
 
     internal Transform LeftGrip => leftGrip;
     internal Transform RightGrip => rightGrip;
     internal Transform AimAxis => aimAxis;
+    internal WeaponView ShotView => shotView;
 
-    // 将原版装备模型的握点与瞄准轴接入本角色的双手约束。
-    internal void BindEquipmentMarkers(Transform left, Transform right, Transform axis)
+    // 将导入武器的握点、后部瞄准轴和动态枪口视图接入角色挂点。
+    internal void BindEquipmentMarkers(Transform left, Transform right, Transform axis, WeaponView view)
     {
         leftGrip = left;
         rightGrip = right;
         aimAxis = axis;
+        shotView = view;
     }
 
     // 两个握点必须是本武器内独立的手腕标定节点。

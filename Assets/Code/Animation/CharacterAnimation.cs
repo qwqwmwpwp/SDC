@@ -8,15 +8,16 @@ internal sealed class CharacterAnimation
     private readonly GroundGaitSelector ground;
     private readonly BaseLayerPlayback basePlayback;
     private readonly ForwardRunStop stop;
+    private readonly ForwardRunTurn turn;
     private readonly CharacterRigPose pose;
     private readonly int[] hashes = new int[CharacterMotionLayers.MotionCount];
-    private ActionIntent lastUpper;
+    private bool wasAiming;
     private float upperWeight, rigWeight = 1f;
     private bool checkedLayout, ready;
 
     // 缓存状态完整路径与起步相位，模型位移仍交给刚体。
     internal CharacterAnimation(Animator animator, CharacterAnimationSet settings, float[] durations, float startPhase,
-        float rightContactPhase, RunStopTiming[] stopTimings, CharacterRigPose pose)
+        float rightContactPhase, RunStopTiming[] stopTimings, RunTurnTiming[] turnTimings, CharacterRigPose pose)
     {
         this.animator = animator;
         this.pose = pose;
@@ -28,6 +29,7 @@ internal sealed class CharacterAnimation
             hashes[i] = CharacterMotionLayers.StateHash((CharacterMotion)i);
         basePlayback = new BaseLayerPlayback(animator, hashes, durations, startPhase, rightContactPhase);
         stop = new ForwardRunStop(stopTimings);
+        turn = new ForwardRunTurn(turnTimings, settings);
         animator.applyRootMotion = false;
     }
 
@@ -63,24 +65,41 @@ internal sealed class CharacterAnimation
     }
 
     // 在本帧动画求值前提交基础状态切换、瞄准与整体姿态权重。
-    internal void Apply(CharacterIntent intent, MotionSnapshot motion, float dt, float fadeTime, float turnTime, float resistance)
+    internal void Apply(CharacterIntent intent, MotionSnapshot motion, Vector3 forward, float dt, float fadeTime, float turnTime, float resistance)
     {
         if (!BindController())
+        {
+            turn.Reset();
             return;
+        }
         bool aiming = intent.IsAiming;
         float targetSpeed = intent.Motion.Velocity.magnitude;
-        var gait = ground.Select(motion, targetSpeed, aiming, dt, turnTime);
-        bool moving = targetSpeed > 0f;
-        var target = stop.Select(basePlayback, gait, motion, moving, intent.UsesFullBody, resistance, dt);
-        basePlayback.Update(target, fadeTime, stop.NormalizedTime, moving);
-        if (aiming && (lastUpper.Action != intent.Upper.Action || lastUpper.Sequence != intent.Upper.Sequence))
+        bool wasTurning = turn.IsPlaying;
+        var special = turn.Select(intent, motion, forward, basePlayback, dt);
+        if (wasTurning != turn.IsPlaying)
+            ground.ResetAfterTurn(special == CharacterMotion.RunForward);
+        var target = special ?? SelectGroundMotion(intent, motion, targetSpeed, dt, turnTime, resistance);
+        basePlayback.Update(target, fadeTime, stop.NormalizedTime, turn.NormalizedTime, targetSpeed > 0f);
+        if (aiming && !wasAiming)
+        {
+            AnimationPlaybackCommand.Observe(animator, Upper, CharacterMotion.Aim, CharacterMotion.Aim, false, 0f, 0f, 0f);
             animator.Play(hashes[(int)CharacterMotion.Aim], Upper, 0f);
-        lastUpper = intent.Upper;
+        }
+        wasAiming = aiming;
         float step = fadeTime > 0f ? dt / fadeTime : 1f;
-        upperWeight = intent.UsesFullBody ? 0f : Mathf.MoveTowards(upperWeight, aiming ? 1f : 0f, step);
-        rigWeight = intent.UsesFullBody ? 0f : Mathf.MoveTowards(rigWeight, 1f, step);
+        bool releasesWeapon = intent.UsesFullBody && intent.Base.Action != CharacterAction.Attack;
+        upperWeight = releasesWeapon ? 0f : Mathf.MoveTowards(upperWeight, aiming ? 1f : 0f, step);
+        rigWeight = releasesWeapon ? 0f : Mathf.MoveTowards(rigWeight, 1f, step);
         animator.SetLayerWeight(Upper, upperWeight);
         pose?.Apply(rigWeight, upperWeight);
+    }
+
+    // 在普通地面移动时选择循环步态，并处理松键停步。
+    private CharacterMotion SelectGroundMotion(CharacterIntent intent, MotionSnapshot motion, float targetSpeed,
+        float dt, float turnTime, float resistance)
+    {
+        var gait = ground.Select(motion, targetSpeed, dt, turnTime);
+        return stop.Select(basePlayback, gait, motion, targetSpeed > 0f, intent.UsesFullBody, resistance, dt);
     }
 
     // 仅撤回上身覆盖并让基础层回到待机。
@@ -93,6 +112,7 @@ internal sealed class CharacterAnimation
     // 停用时释放姿态约束和瞄准覆盖。
     internal void Reset()
     {
+        turn.Reset();
         pose?.Apply(0f, 0f);
         if (ready && animator && animator.isActiveAndEnabled && animator.isInitialized)
             ResetLayers();

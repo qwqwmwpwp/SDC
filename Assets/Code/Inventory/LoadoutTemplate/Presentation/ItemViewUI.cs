@@ -162,7 +162,7 @@ namespace RPG4.LoadoutTemplate
                     () => Owner != null && Owner.IsReady ? Owner.Snapshot : null,
                     () => Data, SetDragState,
                     () => { if (Owner != null && Data != null) Owner.RestoreItemVisual(Data.Id); });
-            interaction.Bind(Owner?.Session, Owner?.DragLayer);
+            interaction.Bind(Owner?.Session);
         }
 
         private void NotifyUnavailable() => interaction?.Cancel();

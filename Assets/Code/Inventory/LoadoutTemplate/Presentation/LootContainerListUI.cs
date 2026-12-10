@@ -24,7 +24,7 @@ namespace RPG4.LoadoutTemplate
             if (containerPrefab == null || containerPrefab == firstView || containerPrefab.gameObject.scene.IsValid()
                 || containerPrefab.transform.parent != null)
             { error = "战利品容器列表须接线根节点挂载 ContainerUI 的容器预制体资产。"; return false; }
-            if (!firstView.ValidateNetworkConfiguration(out error) || !containerPrefab.ValidateNetworkConfiguration(out error)) return false;
+            if (!firstView.ValidateDisplayConfiguration(out error) || !containerPrefab.ValidateDisplayConfiguration(out error)) return false;
             return true;
         }
 
@@ -54,7 +54,7 @@ namespace RPG4.LoadoutTemplate
                 // 只调整数据视图顺序，尺寸和位置仍交给 Content 的既有自动布局。
                 view.transform.SetSiblingIndex(visibleCount - 1);
                 view.gameObject.SetActive(true);
-                view.BindConnection(session, section.Grid.EventSource, section.Body?.EventSource, section.Grid);
+                view.BindDisplay(session, section.Grid, section.Body, true);
             }
             for (int i = visibleCount; i < pool.Count; i++) Hide(pool[i]);
         }

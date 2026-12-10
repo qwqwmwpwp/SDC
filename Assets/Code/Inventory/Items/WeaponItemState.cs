@@ -1,11 +1,10 @@
-using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using RPG4.Backpack.Core;
 
 namespace RPG4.Backpack.Items
 {
-    /// <summary>维护弹匣内的弹序并校验装入和恢复的弹药。</summary>
+    /// <summary>保存弹匣的有序弹种和数据版本。</summary>
     public sealed class MagazineItemState
     {
         private readonly RuntimeItem owner;
@@ -24,29 +23,12 @@ namespace RPG4.Backpack.Items
                 for (int i = 0; i < Definition.InitialRoundCount; i++) rounds.Add(Definition.InitialAmmoType);
         }
 
-        public bool CanAcceptAmmo(BackpackTag itemType, ItemManifestCatalog catalog)
-        {
-            return TryResolveAmmo(itemType, catalog, out AmmoDefinitionFragment ammo)
-                && ammo.AmmoType.MatchesTagExact(Definition.AmmoType);
-        }
-
-        internal static bool TryResolveAmmo(BackpackTag itemType, ItemManifestCatalog catalog, out AmmoDefinitionFragment ammo)
-        {
-            ammo = null;
-            if (catalog == null || !catalog.TryGet(itemType, out ItemManifest manifest)) return false;
-            ammo = manifest.GetFragment<AmmoDefinitionFragment>();
-            if (ammo == null) return false;
-            try { ammo.ValidateConfiguration(nameof(AmmoDefinitionFragment)); }
-            catch (InvalidOperationException) { ammo = null; return false; }
-            return true;
-        }
-
-        internal BackpackTag RemoveFirst(bool notify = true)
+        // 从工作副本取出首发并推进弹匣及父物品版本。
+        internal BackpackTag RemoveFirst()
         {
             BackpackTag ammo = rounds[0];
             rounds.RemoveAt(0);
             owner.AdvanceStateRevision(true);
-            if (notify) owner.PublishStateChanged();
             return ammo;
         }
 
@@ -54,22 +36,6 @@ namespace RPG4.Backpack.Items
         {
             for (int i = 0; i < count; i++) rounds.Add(ammo);
             owner.AdvanceStateRevision(false);
-        }
-
-        internal bool TryRestore(IReadOnlyList<BackpackTag> values, ItemManifestCatalog catalog, out string error)
-        {
-            if (!ValidateRuntime(values, catalog, out error)) return false;
-            ApplyRuntime(values);
-            return true;
-        }
-
-        internal bool ValidateRuntime(IReadOnlyList<BackpackTag> values, ItemManifestCatalog catalog, out string error)
-        {
-            error = null;
-            if (values == null || values.Count > Capacity) { error = "弹匣弹数超过容量。"; return false; }
-            for (int i = 0; i < values.Count; i++)
-                if (!CanAcceptAmmo(values[i], catalog)) { error = "弹匣包含未知或不兼容弹种。"; return false; }
-            return true;
         }
 
         internal void ApplyRuntime(IReadOnlyList<BackpackTag> values)
@@ -80,6 +46,7 @@ namespace RPG4.Backpack.Items
         }
     }
 
+    // 持有枪械随物品保存的耐久、膛内弹、装配和射击序号。
     public sealed class WeaponItemState
     {
         private readonly RuntimeItem owner;
@@ -105,94 +72,12 @@ namespace RPG4.Backpack.Items
             Durability = Definition.MaxDurability;
         }
 
-        public bool IsCompatibleMagazine(RuntimeItem magazine, ItemManifestCatalog catalog)
-        {
-            MagazineItemState state = magazine?.MagazineState;
-            if (state == null || !state.Definition.MagazineType.MatchesTagExact(Definition.MagazineType)
-                || !state.Definition.AmmoType.MatchesTagExact(Definition.AmmoType)) return false;
-            foreach (BackpackTag round in state.Rounds) if (!state.CanAcceptAmmo(round, catalog)) return false;
-            return true;
-        }
-
-        public bool IsCompatibleAttachment(WeaponAttachmentSlot slot, RuntimeItem attachment)
-        {
-            AttachmentDefinitionFragment definition = attachment?.GetFragment<AttachmentDefinitionFragment>();
-            return definition != null && Definition.AllowsSlot(slot) && definition.Slot == slot
-                && (definition.WeaponType.IsEmpty || owner.ItemType.MatchesTagExact(definition.WeaponType));
-        }
-
-        private bool TryGetNextAmmo(ItemManifestCatalog catalog, out BackpackTag itemType, out AmmoDefinitionFragment ammo)
-        {
-            itemType = ChamberAmmo;
-            return MagazineItemState.TryResolveAmmo(itemType, catalog, out ammo) && ammo.AmmoType.MatchesTagExact(Definition.AmmoType);
-        }
-
-        public bool CanConsumeShot(ItemManifestCatalog catalog)
-        {
-            return Durability > 0f && Durability >= Definition.DurabilityPerShot && ShotSequence < ulong.MaxValue
-                && TryGetNextAmmo(catalog, out _, out _);
-        }
-
-        public bool TryConsumeShot(ItemManifestCatalog catalog, out BackpackTag ammoItemType,
-            out AmmoDefinitionFragment ammo, out ulong sequence, out string error)
-        {
-            ammoItemType = default; ammo = null; sequence = ShotSequence;
-            if (!CanConsumeShot(catalog) || !TryGetNextAmmo(catalog, out ammoItemType, out ammo))
-            { error = "武器损坏、无兼容弹药或射击序号耗尽。"; return false; }
-
-            MagazineItemState magazine = Magazine?.MagazineState;
-            ChamberAmmo = default;
-            if (magazine != null && magazine.RoundCount > 0) ChamberAmmo = magazine.RemoveFirst(false);
-            Durability = Math.Max(0f, Durability - Definition.DurabilityPerShot);
-            sequence = ++ShotSequence;
-            owner.NotifyStateChanged(true);
-            error = null;
-            return true;
-        }
-
-        public bool TryChamberRound(ItemManifestCatalog catalog, out string error)
-        {
-            if (!ChamberAmmo.IsEmpty || Magazine == null || Magazine.MagazineState.RoundCount == 0
-                || !MagazineItemState.TryResolveAmmo(Magazine.MagazineState.Rounds[0], catalog, out AmmoDefinitionFragment ammo)
-                || !ammo.AmmoType.MatchesTagExact(Definition.AmmoType))
-            { error = "已上膛或弹匣没有兼容弹药。"; return false; }
-            ChamberAmmo = Magazine.MagazineState.RemoveFirst(false);
-            owner.NotifyStateChanged(true);
-            error = null;
-            return true;
-        }
-
-        internal void SetMagazine(RuntimeItem item) => owner.Assembly.SetChild(ItemAssemblySlots.Magazine, item);
-
-        internal void SetAttachment(WeaponAttachmentSlot slot, RuntimeItem item)
-        {
-            if (slot != WeaponAttachmentSlot.Muzzle) throw new ArgumentOutOfRangeException(nameof(slot));
-            owner.Assembly.SetChild(ItemAssemblySlots.Muzzle, item);
-        }
-
-        internal bool TryRestore(float durability, BackpackTag chamberAmmo, ulong sequence,
-            ItemManifestCatalog catalog, out string error)
-        {
-            if (!ValidateRuntime(durability, chamberAmmo, catalog, out error)) return false;
-            ApplyRuntime(durability, chamberAmmo, sequence);
-            return true;
-        }
-
-        internal bool ValidateRuntime(float durability, BackpackTag chamberAmmo,
-            ItemManifestCatalog catalog, out string error)
-        {
-            error = null;
-            if (float.IsNaN(durability) || float.IsInfinity(durability) || durability < 0f || durability > Definition.MaxDurability)
-            { error = "武器耐久非法。"; return false; }
-            if (!chamberAmmo.IsEmpty && (!MagazineItemState.TryResolveAmmo(chamberAmmo, catalog, out AmmoDefinitionFragment ammo)
-                || !ammo.AmmoType.MatchesTagExact(Definition.AmmoType)))
-            { error = "膛内弹种未知或不兼容。"; return false; }
-            return true;
-        }
-
+        // 写入已校验的枪械数据并推进版本。
         internal void ApplyRuntime(float durability, BackpackTag chamberAmmo, ulong sequence)
         {
-            Durability = durability; ChamberAmmo = chamberAmmo; ShotSequence = sequence;
+            Durability = durability;
+            ChamberAmmo = chamberAmmo;
+            ShotSequence = sequence;
             owner.AdvanceStateRevision(true);
         }
     }

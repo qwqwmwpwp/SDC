@@ -10,6 +10,7 @@ internal sealed class BaseLayerPlayback
     private readonly float startPhase, rightContactPhase;
     private readonly FootSupportChannels feet;
     private static readonly int StopTimeId = Animator.StringToHash(CharacterMotionLayers.StopTime);
+    private static readonly int TurnTimeId = Animator.StringToHash(CharacterMotionLayers.TurnTime);
     private float? restartPhase;
     private CharacterMotion requested;
     private float fadeStartPhase;
@@ -30,20 +31,24 @@ internal sealed class BaseLayerPlayback
     // 恢复基础层默认状态并清除上一轮播放的过渡记录。
     internal void ResetToIdle()
     {
+        AnimationPlaybackCommand.Observe(animator, Layer, CharacterMotion.Idle, requested, false, 0f, 0f, 0f);
         requested = CharacterMotion.Idle;
         fadeStartPhase = startPhase;
         interruptedSource = false;
         restartPhase = null;
         animator.SetFloat(StopTimeId, 0f);
+        animator.SetFloat(TurnTimeId, 0f);
         animator.Play(hashes[(int)requested], Layer, 0f);
     }
 
-    // 逐帧提交停步时间，只在状态切换时衔接基础层的姿势与相位。
-    internal void Update(CharacterMotion target, float fadeTime, float stopTime, bool moving)
+    // 逐帧提交专用动作时间，只在状态切换时衔接基础层的姿势与相位。
+    internal void Update(CharacterMotion target, float fadeTime, float stopTime, float turnTime, bool moving)
     {
         if (CharacterMotionLayers.IsStop(target))
             animator.SetFloat(StopTimeId, stopTime);
-        if (!moving)
+        if (CharacterMotionLayers.IsTurn(target))
+            animator.SetFloat(TurnTimeId, turnTime);
+        if (!moving && (!CharacterMotionLayers.IsTurn(requested) || !CharacterMotionLayers.IsGait(target)))
             restartPhase = null;
         if (target == requested)
             return;
@@ -52,6 +57,7 @@ internal sealed class BaseLayerPlayback
         if (CharacterMotionLayers.IsStop(requested) && moving)
             restartPhase = SupportPhase();
         interruptedSource = fading && fadeTime > 0f;
+        var previous = requested;
         requested = target;
         bool isGait = CharacterMotionLayers.IsGait(target);
         if (isGait && restartPhase.HasValue)
@@ -61,10 +67,17 @@ internal sealed class BaseLayerPlayback
         }
         float entry = isGait ? fadeStartPhase : 0f;
         float length = isGait ? gaitDurations[CharacterMotionLayers.GaitIndex(target)] : 0f;
+        AnimationPlaybackCommand.Observe(animator, Layer, target, previous, fadeTime > 0f, Mathf.Max(0f, fadeTime), entry, entry * length);
         if (fadeTime <= 0f)
             animator.Play(hashes[(int)target], Layer, entry);
         else
             animator.CrossFadeInFixedTime(hashes[(int)target], fadeTime, Layer, entry * length);
+    }
+
+    // 掉头落地接入同脚接触相位，中途退出时使用上一帧实际承重姿势。
+    internal void LeaveTurn(bool? exitLeft)
+    {
+        restartPhase = exitLeft.HasValue ? (exitLeft.Value ? startPhase : rightContactPhase) : SupportPhase();
     }
 
     // 从实际混合相位判断入口承重脚，兼容参考接地点跨周期边界。

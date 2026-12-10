@@ -14,7 +14,7 @@ namespace RPG4.LoadoutTemplate
         public void Bind(ContainerUI owner)
         {
             Owner = owner;
-            if (owner == null) { BindEndpoint(null, null); return; }
+            if (owner == null) { Disconnect(); return; }
         }
     }
 }

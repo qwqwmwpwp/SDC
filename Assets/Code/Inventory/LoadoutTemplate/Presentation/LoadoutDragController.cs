@@ -1,219 +1,140 @@
-using System;
 using RPG4.Backpack.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>只维护本次交互状态。输入、表现反馈与控制器操作全部通过事件管线传递。</summary>
+    // 一个窗口只持有一次拖动，移动和预览都在本地显示数据上完成。
     [DisallowMultipleComponent]
     public sealed class LoadoutDragController : MonoBehaviour
     {
-        [SerializeField] private string ownerKey = "local-player";
         [SerializeField] private RectTransform dragLayer;
-        [SerializeField, Min(0.1f)] private float requestTimeout = 8f;
-        private readonly object providerSource = new object();
-        private LoadoutWindowSession session;
-        private EventSubscription connectSubscription;
-        private EventSubscription inputSubscription, targetSubscription, resultSubscription, closeSubscription;
-        private EventSubscription sourceChangedSubscription, targetChangedSubscription;
+        private LoadoutDragVisual active;
         private ContainerDisplaySnapshot source, target;
         private ItemDisplaySnapshot item, targetItem;
+        private LoadoutSlotUI highlightedSlot;
+        private ContainerUI highlightedGrid;
         private Vector2Int targetOrigin;
-        private Vector2 position;
-        private Camera pointerCamera;
-        private int viewId, targetViewId, requestSequence, pendingRequestId;
-        private long interactionSequence, interactionId;
-        private bool dragging, waiting, canDrop;
-        private float deadline;
-
-        public bool IsDragging => dragging;
-        public bool IsWaiting => waiting;
-        internal bool HasConfiguredLayer => dragLayer != null;
+        private LoadoutWindowSession session;
+        private EventSubscription resultSubscription;
+        private int sequence, pending;
+        private bool canDrop;
+        public bool IsDragging => active != null && pending == 0;
+        public bool IsWaiting => pending != 0;
         public string LockedItemId => item?.Id;
         public Vector2Int SourceOrigin => item?.Origin ?? Vector2Int.zero;
         public Vector2Int TargetOrigin => targetOrigin;
         public string Feedback { get; private set; } = string.Empty;
+        internal RectTransform Layer => dragLayer;
 
-        internal void SetNetworkOwner(string value)
+        // 仅用已显示的来源快照取得本次拖动的控制权。
+        internal bool Begin(LoadoutDragVisual view, LoadoutWindowSession window, ContainerDisplaySnapshot from, ItemDisplaySnapshot selected)
         {
-            CancelDrag();
-            ownerKey = value;
+            if (!isActiveAndEnabled || active != null || window == null || !window.IsActive || from == null || !from.IsReady || selected == null)
+                return false;
+            active = view;
+            session = window;
+            source = from;
+            item = selected;
+            Feedback = string.Empty;
+            return true;
         }
 
-        private void OnEnable()
+        // 使用实际命中控件的本地数据预览放置，只更新一个高亮目标。
+        internal void Preview(LoadoutSlotUI slot, ContainerUI grid, Vector2Int origin)
         {
-            connectSubscription = EventBus.Global.Subscribe<LoadoutDragConnectRequest>(
-                LoadoutChannels.DragConnectRequested, EventBus.AnySource, this, OnConnectRequested);
+            if (!IsDragging) return;
+            ClearHighlight();
+            highlightedSlot = slot;
+            highlightedGrid = grid;
+            target = slot != null ? slot.Snapshot : grid?.Snapshot;
+            targetOrigin = origin;
+            targetItem = null;
+            canDrop = false;
+            if (target == null || !target.IsReady) { Feedback = "没有有效落点。"; return; }
+            targetItem = FindTargetItem(target, origin);
+            canDrop = LoadoutOperations.TryEvaluateDetailed(source.Rules, target.Rules, CreateIntent(0), out LoadoutFailure failure);
+            Feedback = canDrop ? (targetItem == null ? "允许放置。" : "允许交换。") : failure.Reason;
+            var preview = new PlacementPreview(canDrop, Feedback, origin, item.Size);
+            highlightedSlot?.Preview(preview);
+            highlightedGrid?.ShowPlacement(preview);
         }
 
-        private void AttachSession(LoadoutWindowSession value)
+        // 清除上一个槽位或容器的落点反馈。
+        private void ClearHighlight()
         {
-            DetachSession();
-            session = value;
-            EventBus bus = EventBus.Global;
-            inputSubscription = bus.Subscribe<LoadoutInteractionInput>(LoadoutChannels.Input, session, this, OnInput);
-            targetSubscription = bus.Subscribe<LoadoutTargetReport>(LoadoutChannels.Target, session, this, OnTarget);
-            resultSubscription = bus.Subscribe<LoadoutOperationResult>(LoadoutChannels.OperationCompleted, session, this, OnResult);
-            closeSubscription = bus.Subscribe(LoadoutChannels.SessionClosed, session, this, CancelDrag);
+            highlightedSlot?.Preview(null);
+            highlightedGrid?.ClearFeedback();
+            highlightedSlot = null;
+            highlightedGrid = null;
         }
 
-        private void OnDisable()
-        {
-            CancelDrag();
-            connectSubscription.Dispose();
-            DetachSession();
-        }
-
-        private void DetachSession()
-        {
-            inputSubscription.Dispose(); targetSubscription.Dispose();
-            resultSubscription.Dispose(); closeSubscription.Dispose();
-            session = null;
-        }
-
-        private void OnApplicationFocus(bool focused)
-        {
-            if (!focused) CancelDrag();
-        }
-
-        /// <summary>检查拖动会话、处理取消和旋转输入，并结束超时的放置请求。</summary>
+        // 预览阶段响应旋转、取消和窗口失效。
         private void Update()
         {
-            if (!dragging && !waiting) return;
-            if (session == null || !session.IsActive)
-            {
-                Finish(false, "背包窗口会话已关闭。");
-                return;
-            }
-            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
-            {
-                Finish(false, "操作已取消。");
-                return;
-            }
-            if (dragging && Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame)
+            if (active == null) return;
+            if (session == null || !session.IsActive || Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            { CancelDrag(); return; }
+            if (IsDragging && Keyboard.current?.rKey.wasPressedThisFrame == true)
             {
                 item = item.WithRotation(!item.Rotated);
-                canDrop = false;
-                PublishVisual(LoadoutVisualKind.Move);
+                active.Rotate(item);
             }
-            if (waiting && Time.unscaledTime >= deadline) Finish(false, "放置请求等待超时。");
         }
 
-        private void OnInput(LoadoutInteractionInput input)
+        // 鼠标松开后先占用操作编号，再发送唯一一次库存意图。
+        internal void Submit(LoadoutDragVisual view)
         {
-            if (!ReferenceEquals(input.Session, session)) return;
-            if (input.ViewId != viewId || input.InteractionId != interactionId || item == null) return;
-            if (input.Kind == LoadoutInputKind.Cancel)
-            {
-                Finish(false, "物品显示已失效。");
-                return;
-            }
-            if (waiting || !dragging) return;
-            position = input.Position;
-            pointerCamera = input.Camera;
+            if (!ReferenceEquals(view, active) || !IsDragging) return;
+            if (!canDrop || !session.IsActive) { Finish(Feedback); return; }
+            pending = ++sequence;
+            resultSubscription = EventBus.Global.Subscribe<LoadoutOperationResult>(
+                LoadoutChannels.OperationCompleted, session, this, OnResult);
+            var request = new LoadoutOperationRequest(session, pending, source.EventSource,
+                target.EventSource, CreateIntent(pending));
+            EventBus.Global.Publish(LoadoutChannels.OperationRequested, session, request);
+            if (pending == request.RequestId) Finish("背包会话未响应。");
+        }
+
+        // 处理当前操作的同步回执。
+        private void OnResult(LoadoutOperationResult result)
+        {
+            if (pending != 0 && pending == result.RequestId && ReferenceEquals(session, result.Session))
+                Finish(result.Success ? "操作完成。" : result.Reason);
+        }
+
+        // 权威数据改变拖动的来源或当前目标时，撤回旧版本预览。
+        internal void Invalidate(object address)
+        {
+            if (IsDragging && address != null && (ReferenceEquals(source.EventSource, address)
+                || ReferenceEquals(target?.EventSource, address))) CancelDrag();
+        }
+
+        // 外部刷新或用户取消时撤销当前拖动。
+        public void CancelDrag() => Finish("操作已取消。");
+
+        // 先释放交互，再还原布局，防止还原引发重复提交。
+        private void Finish(string reason)
+        {
+            if (active == null) return;
+            LoadoutDragVisual view = active;
+            active = null;
+            pending = 0;
+            resultSubscription.Dispose();
+            ClearHighlight();
+            Feedback = reason;
+            item = targetItem = null;
+            source = target = null;
+            session = null;
             canDrop = false;
-            // 同步反馈让视图先完成移动和落点探测，再决定是否提交。
-            PublishVisual(LoadoutVisualKind.Move);
-            if (input.Kind == LoadoutInputKind.End && dragging) Submit();
+            targetOrigin = default;
+            view.Restore();
         }
 
-        /// <summary>验证来源快照并将当前物品锁定到新的拖动交互。</summary>
-        private void OnConnectRequested(LoadoutDragConnectRequest request)
-        {
-            if (request.Session == null || !string.Equals(request.Session.OwnerKey, ownerKey, StringComparison.Ordinal)
-                || request.ReplySource == null) return;
-            LoadoutInteractionInput input = request.Input;
-            if (!isActiveAndEnabled || !request.Session.IsActive || !ReferenceEquals(input.Session, request.Session)
-                || input.Kind != LoadoutInputKind.Begin || input.ViewId == 0)
-            { ReplyConnection(request, false, "交互会话已失效。"); return; }
-            if (dragging || waiting)
-            { ReplyConnection(request, false, "交换器正在处理另一件物品。"); return; }
-            if (input.Source == null || input.Item == null || !input.Source.IsReady
-                || input.Source.EventSource == null)
-            { ReplyConnection(request, false, "来源物品尚未就绪。"); return; }
-            ContainerDisplaySnapshot currentSource = ReadSnapshot(input.Source.EventSource);
-            ItemDisplaySnapshot current = currentSource == null ? null : FindItem(currentSource, input.Item.Id);
-            if (currentSource == null || !currentSource.IsReady || current == null
-                || !ReferenceEquals(currentSource.EventSource, input.Source.EventSource)
-                || currentSource.Id != input.Source.Id || currentSource.Revision != input.Source.Revision
-                || current.Origin != input.Item.Origin || current.Size != input.Item.Size)
-            { ReplyConnection(request, false, "来源物品或位置已变化，请重新操作。"); return; }
-            AttachSession(request.Session);
-            source = currentSource;
-            item = current;
-            viewId = input.ViewId;
-            interactionId = ++interactionSequence;
-            position = input.Position;
-            pointerCamera = input.Camera;
-            dragging = true;
-            canDrop = false;
-            Feedback = string.Empty;
-            sourceChangedSubscription = EventBus.Global.Subscribe(LoadoutChannels.Changed,
-                source.EventSource, this, OnEndpointChanged);
-            long acceptedId = interactionId;
-            ReplyConnection(request, true);
-            // 连接结果可能同步触发视图取消，确认锁仍属于本次请求后再移动图形。
-            if (dragging && interactionId == acceptedId && ReferenceEquals(session, request.Session)
-                && session.IsActive) PublishVisual(LoadoutVisualKind.Begin);
-        }
-
-        private void ReplyConnection(LoadoutDragConnectRequest request, bool success, string error = null) =>
-            EventBus.Global.Publish(LoadoutChannels.DragConnected, request.ReplySource,
-                new LoadoutDragConnectReply(request, success ? interactionId : 0, success, error,
-                    providerSource: providerSource));
-
-        private ContainerDisplaySnapshot ReadSnapshot(object endpoint)
-        {
-            ContainerDisplaySnapshot result = null;
-            var replySource = new object();
-            EventSubscription reply = EventBus.Global.Subscribe<LoadoutSnapshotReply>(
-                LoadoutChannels.SnapshotReceived, replySource, this, value =>
-                {
-                    if (value.RequestId == 1) result = value.Snapshot;
-                });
-            try
-            {
-                EventBus.Global.Publish(LoadoutChannels.SnapshotRequested, endpoint,
-                    new LoadoutSnapshotRequest(replySource, 1));
-            }
-            finally { reply.Dispose(); }
-            return result;
-        }
-
-        /// <summary>根据上报的落点和拖动物品的占格评估放置结果。</summary>
-        private void OnTarget(LoadoutTargetReport report)
-        {
-            if (!dragging || waiting || report.ViewId != viewId || report.InteractionId != interactionId
-                || !ReferenceEquals(report.Session, session)) return;
-            SetTarget(report.Target);
-            targetViewId = report.TargetViewId;
-            targetOrigin = report.Origin;
-            targetItem = null;
-            string reason = "没有有效落点。";
-            canDrop = target != null && target.IsReady;
-            if (canDrop)
-            {
-                targetItem = FindTargetItem(target, report.Origin);
-                canDrop = LoadoutOperations.TryEvaluateDetailed(source?.Rules, target.Rules, CreateIntent(0), out LoadoutFailure failure);
-                reason = failure.Reason;
-            }
-            Feedback = canDrop ? targetItem == null ? "允许放置。" : "允许交换。" : reason;
-            PublishVisual(LoadoutVisualKind.Preview,
-                new PlacementPreview(canDrop, Feedback, targetOrigin, item.Size));
-        }
-
-        private void SetTarget(ContainerDisplaySnapshot next)
-        {
-            if (!ReferenceEquals(target?.EventSource, next?.EventSource))
-            {
-                targetChangedSubscription.Dispose();
-                if (next?.EventSource != null && !ReferenceEquals(source.EventSource, next.EventSource))
-                    targetChangedSubscription = EventBus.Global.Subscribe(LoadoutChannels.Changed,
-                        next.EventSource, this, OnEndpointChanged);
-            }
-            target = next;
-        }
+        // 失焦时释放拖动。
+        private void OnApplicationFocus(bool focused) { if (!focused) CancelDrag(); }
+        // 停用窗口控件时恢复布局。
+        private void OnDisable() => CancelDrag();
 
         /// <summary>排除拖动物品自身，在目标槽位或完整占格范围内查找交换对象。</summary>
         private ItemDisplaySnapshot FindTargetItem(ContainerDisplaySnapshot snapshot, Vector2Int origin)
@@ -232,87 +153,6 @@ namespace RPG4.LoadoutTemplate
         private LoadoutDropIntent CreateIntent(int requestId) => new LoadoutDropIntent(requestId,
             LoadoutDragKind.Item, source.Id, target.Id, item.Id, targetItem?.Id,
             item.Origin, targetOrigin, targetItem?.Origin ?? Vector2Int.zero, source.Revision, target.Revision, item.Rotated);
-
-        private void Submit()
-        {
-            if (!canDrop || source == null || target == null)
-            {
-                Finish(false, Feedback);
-                return;
-            }
-            // EventBus 同步派发，必须先进入等待状态再发布操作命令。
-            dragging = false;
-            waiting = true;
-            pendingRequestId = ++requestSequence;
-            float duration = float.IsNaN(requestTimeout) || float.IsInfinity(requestTimeout)
-                ? 8f : Mathf.Max(.1f, requestTimeout);
-            deadline = Time.unscaledTime + duration;
-            var request = new LoadoutOperationRequest(session, interactionId, pendingRequestId,
-                source.EventSource, target.EventSource, CreateIntent(pendingRequestId));
-            Feedback = "等待放置结果。";
-            EventBus.Global.Publish(LoadoutChannels.OperationRequested, source.EventSource, request);
-        }
-
-        private void OnResult(LoadoutOperationResult result)
-        {
-            if (!waiting || !ReferenceEquals(result.Session, session) || result.InteractionId != interactionId
-                || result.RequestId != pendingRequestId) return;
-            Finish(result.Success, DescribeResult(result));
-        }
-
-        private static string DescribeResult(LoadoutOperationResult result)
-        {
-            switch (result.Code)
-            {
-                case LoadoutResultCode.Success: return "操作完成。";
-                case LoadoutResultCode.SessionExpired: return "交互会话已结束，请重新打开背包或战利品窗口。";
-                case LoadoutResultCode.ConfigurationMismatch: return "物品配置已改变，正在重新同步。";
-                case LoadoutResultCode.RevisionConflict: return "物品状态已更新，请重新操作。";
-                case LoadoutResultCode.ItemUnavailable: return "物品已移动或被其他玩家取走。";
-                case LoadoutResultCode.ItemReserved: return "物品正被动作使用，请稍后操作。";
-                case LoadoutResultCode.RequestExpired: return "操作回执已过期，正在重新同步。";
-                case LoadoutResultCode.SnapshotInvalid: return "库存状态正在重新同步。";
-                case LoadoutResultCode.Timeout: return "操作确认超时，正在重新同步。";
-                default: return string.IsNullOrEmpty(result.Reason) ? "当前操作未完成。" : result.Reason;
-            }
-        }
-
-        private void OnEndpointChanged() => Finish(false, "容器数据已变化，请重新操作。");
-        public void CancelDrag() => Finish(false, "操作已取消。");
-
-        private void Finish(bool success, string reason)
-        {
-            if (item == null) return;
-            // 先使当前请求失效，防止视图复位时的 OnDisable 输入重入当前交互。
-            var command = new LoadoutVisualCommand(session, viewId, interactionId,
-                LoadoutVisualKind.Finish, success: success, reason: reason);
-            object completedSession = session;
-            sourceChangedSubscription.Dispose(); targetChangedSubscription.Dispose();
-            source = target = null;
-            item = targetItem = null;
-            viewId = targetViewId = pendingRequestId = 0;
-            interactionId = 0;
-            dragging = waiting = canDrop = false;
-            targetOrigin = Vector2Int.zero;
-            Feedback = success ? "操作完成。" : reason ?? string.Empty;
-            DetachSession();
-            EventBus.Global.Publish(LoadoutChannels.Visual, completedSession, command);
-        }
-
-        /// <summary>向当前会话发布拖动物品和落点预览的显示命令。</summary>
-        private void PublishVisual(LoadoutVisualKind kind, PlacementPreview preview = default)
-        {
-            var command = new LoadoutVisualCommand(session, viewId, interactionId, kind,
-                position, pointerCamera, dragLayer, targetViewId, preview, item: item);
-            EventBus.Global.Publish(LoadoutChannels.Visual, session, command);
-        }
-
-        private static ItemDisplaySnapshot FindItem(ContainerDisplaySnapshot snapshot, string id)
-        {
-            foreach (ItemDisplaySnapshot candidate in snapshot.Items)
-                if (string.Equals(candidate.Id, id, StringComparison.Ordinal)) return candidate;
-            return null;
-        }
 
         private static bool Overlaps(Vector2Int a, Vector2Int aSize, Vector2Int b, Vector2Int bSize) =>
             (long)a.x < (long)b.x + bSize.x && (long)b.x < (long)a.x + aSize.x

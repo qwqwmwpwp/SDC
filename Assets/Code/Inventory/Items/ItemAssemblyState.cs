@@ -38,6 +38,7 @@ namespace RPG4.Backpack.Items
             return null;
         }
         public IEnumerable<ItemSlotDefinition> EnumerateSlots() => slots;
+        // 结合槽允许表和武器定义校验候选装配件。
         public bool CanAccept(string slotId, RuntimeItem child, ItemManifestCatalog catalog)
         {
             ItemSlotDefinition slot = GetSlot(slotId);
@@ -45,9 +46,14 @@ namespace RPG4.Backpack.Items
             if (!legacy && !slot.Allows(child.ItemType)) return false;
             // 武器弹匣仍必须满足弹种与弹匣型号规则；普通物品槽只使用模板允许表。
             if (owner.WeaponState != null && slotId == ItemAssemblySlots.Magazine)
-                return owner.WeaponState.IsCompatibleMagazine(child, catalog);
+                return FirearmAmmoRules.AcceptsMagazine(owner.WeaponState.Definition, child.MagazineState, catalog);
             if (owner.WeaponState != null && slotId == ItemAssemblySlots.Muzzle)
-                return owner.WeaponState.IsCompatibleAttachment(WeaponAttachmentSlot.Muzzle, child);
+            {
+                AttachmentDefinitionFragment attachment = child.GetFragment<AttachmentDefinitionFragment>();
+                return attachment != null && owner.WeaponState.Definition.AllowsSlot(WeaponAttachmentSlot.Muzzle)
+                    && attachment.Slot == WeaponAttachmentSlot.Muzzle
+                    && (attachment.WeaponType.IsEmpty || owner.ItemType.MatchesTagExact(attachment.WeaponType));
+            }
             return !legacy;
         }
         internal void SetChild(string slotId, RuntimeItem item)

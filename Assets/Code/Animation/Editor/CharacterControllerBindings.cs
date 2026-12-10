@@ -65,7 +65,8 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         var controller = animator ? animator.runtimeAnimatorController as AnimatorController : null;
         var expected = new float[CharacterMotionLayers.GaitCount];
         var stops = new RunStopTiming[2];
-        string problem = ResolveController(controller, expected, stops, out var markers);
+        var turns = new RunTurnTiming[CharacterMotionLayers.TurnCount];
+        string problem = ResolveController(controller, expected, stops, turns, out var markers);
         if (animator && !animator.GetComponent<FootSupportChannels>())
             problem = "模型 Animator 缺少双脚支撑通道。";
         if (!serialized.FindProperty("gaitSettings").objectReferenceValue)
@@ -75,12 +76,23 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             Debug.LogError($"{player.name}：{problem}", player);
             expected = Array.Empty<float>();
             stops = Array.Empty<RunStopTiming>();
+            turns = Array.Empty<RunTurnTiming>();
             markers = default;
         }
 
         SetFloat(serialized.FindProperty("gaitStartPhase"), markers.leftContact);
         SetFloat(serialized.FindProperty("gaitRightContactPhase"), markers.rightContact);
         WriteStops(serialized.FindProperty("runStops"), stops);
+        var turnSlots = serialized.FindProperty("runTurns");
+        if (turnSlots.arraySize != turns.Length) turnSlots.arraySize = turns.Length;
+        for (int i = 0; i < turns.Length; i++)
+        {
+            var slot = turnSlots.GetArrayElementAtIndex(i);
+            var times = slot.FindPropertyRelative("angleTimes");
+            var exit = slot.FindPropertyRelative("exitLeft");
+            if (times.vector3Value != turns[i].angleTimes) times.vector3Value = turns[i].angleTimes;
+            if (exit.boolValue != turns[i].exitLeft) exit.boolValue = turns[i].exitLeft;
+        }
         var bindings = serialized.FindProperty("gaitDurations");
         if (bindings.arraySize != expected.Length)
             bindings.arraySize = expected.Length;
@@ -131,7 +143,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
 
     // 按控制器实际层与状态读取循环和停步，维护各自的时间约定。
     private static string ResolveController(AnimatorController controller, float[] durations, RunStopTiming[] stops,
-        out GaitMarkers markers)
+        RunTurnTiming[] turns, out GaitMarkers markers)
     {
         markers = default;
         string referencePath = null;
@@ -139,9 +151,10 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             return "模型缺少可解析的 Animator Controller。";
         var layers = controller.layers;
         var parameters = controller.parameters;
-        if (layers.Length != 2 || parameters.Length != 1 || parameters[0].name != CharacterMotionLayers.StopTime ||
-            parameters[0].type != AnimatorControllerParameterType.Float)
-            return "需要基础层、上身层与唯一的浮点停步时间参数。";
+        if (layers.Length != 2 || parameters.Length != 2 ||
+            !parameters.Any(p => p.name == CharacterMotionLayers.StopTime && p.type == AnimatorControllerParameterType.Float) ||
+            !parameters.Any(p => p.name == CharacterMotionLayers.TurnTime && p.type == AnimatorControllerParameterType.Float))
+            return "需要基础层、上身层与停步、掉头两个浮点时间参数。";
         for (int i = 0; i < layers.Length; i++)
         {
             var layer = layers[i];
@@ -161,7 +174,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
                 if (CharacterMotionLayers.Layer(motion) != i)
                     continue;
                 var state = children.FirstOrDefault(child => child.state && child.state.name == motion.ToString()).state;
-                string problem = ResolveState(state, motion, durations, stops, ref referencePath);
+                string problem = ResolveState(state, motion, durations, stops, turns, ref referencePath);
                 if (problem != null)
                     return $"动画状态 {name}.{motion}：{problem}";
             }
@@ -175,13 +188,15 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
 
     // 检查各层曲线所有权，并从实际播放片段提取时长和公共参考步态。
     private static string ResolveState(AnimatorState state, CharacterMotion motion, float[] durations,
-        RunStopTiming[] stops, ref string referencePath)
+        RunStopTiming[] stops, RunTurnTiming[] turns, ref string referencePath)
     {
         if (!state || state.transitions.Length != 0)
             return "应有同名状态且不配置切换连线。";
         var clip = state.motion as AnimationClip;
         bool stop = CharacterMotionLayers.IsStop(motion);
-        if (!clip || state.speed != 1f || state.timeParameterActive != stop ||
+        bool turn = CharacterMotionLayers.IsTurn(motion);
+        if (!clip || state.speed != 1f || state.timeParameterActive != (stop || turn) ||
+            (turn && state.timeParameter != CharacterMotionLayers.TurnTime) ||
             (stop && state.timeParameter != CharacterMotionLayers.StopTime) || state.speedParameterActive ||
             state.cycleOffset != 0f || state.cycleOffsetParameterActive || state.mirror || state.mirrorParameterActive)
             return "需绑定正常速度、无镜像、无循环偏移的动画片段。";
@@ -200,6 +215,20 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             return IsConstant(left, 1f) && IsConstant(right, 1f) ? null : "待机双脚支撑应为 1。";
 
         string path = AssetDatabase.GetAssetPath(clip);
+        if (turn)
+        {
+            if (!(AssetImporter.GetAtPath(path) is ConstantSupportClipImporter) || clip.isLooping ||
+                AssetDatabase.LoadMainAssetAtPath(path) != clip)
+                return "掉头需要非循环的 .supportclip 主片段。";
+            int index = (int)motion - (int)CharacterMotion.RunTurnLeftLeftFoot;
+            var timing = ConstantSupportClipImporter.ReadTurnTiming(path);
+            bool entryLeft = index % 2 == 1;
+            if (!timing.IsValid() || (entryLeft ? left : right).Evaluate(0f) <= (entryLeft ? right : left).Evaluate(0f) ||
+                (timing.exitLeft ? left : right).Evaluate(clip.length) <= (timing.exitLeft ? right : left).Evaluate(clip.length))
+                return "掉头根骨转角标定或入口、出口支撑脚无效。";
+            turns[index] = timing;
+            return null;
+        }
         if (stop)
         {
             if (!(AssetImporter.GetAtPath(path) is ConstantSupportClipImporter) || clip.isLooping ||

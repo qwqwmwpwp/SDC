@@ -53,10 +53,13 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     }
 
     // 只交付本帧已决定的世界目标，保持记忆与瞄向各更新一次。
-    public override void AfterBehaviorUpdate(Transform character, bool isAiming, bool needsAimPoint, ref Vector3? point)
+    public override void AfterBehaviorUpdate(Transform character, bool isAiming, bool needsAimPoint,
+        bool needsSightLine, ref Vector3? point, ref Ray? sightLine)
     {
         if (needsAimPoint)
             point = aimPoint;
+        if (needsSightLine)
+            sightLine = aimPoint.HasValue ? new Ray(character.position + Vector3.up * EyeHeight, aimDirection) : (Ray?)null;
     }
 
     // 仅在视距、视锥与实体遮挡检查全部通过后发布新的目击位置。

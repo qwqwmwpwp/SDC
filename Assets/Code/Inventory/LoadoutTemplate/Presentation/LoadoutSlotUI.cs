@@ -1,4 +1,3 @@
-using RPG4.Backpack.Core;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -20,21 +19,15 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private Color blockedColor = new Color(1f, .25f, .25f, .45f);
         private RectTransform rect;
         private Color normalColor;
-        private bool cachedColor, dragging, savedBlocksRaycasts, savedInteractable, refreshPending, hasPreview;
+        private bool cachedColor, dragging, savedBlocksRaycasts, savedInteractable, hasPreview;
         private bool presentationVisible = true, visibleBlocksRaycasts, visibleInteractable;
         private float visibleAlpha;
-        private object endpoint;
-        private RectTransform dragLayer;
-        private EventSubscription changedSubscription, snapshotSubscription, visualSubscription;
         private LoadoutDragVisual interaction;
-        private int requestId;
-        private int receivedRequestId = -1;
 
         public RectTransform RectTransform => rect != null ? rect : (rect = (RectTransform)transform);
         public object Session { get; private set; }
         public ContainerDisplaySnapshot Snapshot { get; private set; }
         public ItemDisplaySnapshot Data => Snapshot != null && Snapshot.Items.Count > 0 ? Snapshot.Items[0] : null;
-        public object Endpoint => endpoint;
 
         protected virtual void Awake()
         {
@@ -46,42 +39,17 @@ namespace RPG4.LoadoutTemplate
             SetFeedback(CellFeedback.Normal);
         }
 
-        protected virtual void OnEnable()
-        {
-            Subscribe();
-            refreshPending = true;
-        }
-
-        protected virtual void LateUpdate()
-        {
-            interaction?.CheckAvailability();
-            if (Session is LoadoutWindowSession window && !window.IsActive) { Disconnect(); return; }
-            if (!refreshPending || endpoint == null) return;
-            refreshPending = false;
-            int request = ++requestId;
-            EventBus.Global.Publish(LoadoutChannels.SnapshotRequested, endpoint,
-                new LoadoutSnapshotRequest(this, request));
-            if (receivedRequestId != request)
-            {
-                interaction?.Cancel();
-                Snapshot = null;
-                Apply(null);
-            }
-        }
-
+        // 视图隐藏时恢复被拖动物品的外观。
         protected virtual void OnDisable()
         {
             interaction?.Dispose();
-            Unsubscribe();
-            Snapshot = null;
             hasPreview = false;
             SetDragState(false);
             SetDimmed(false);
             SetFeedback(CellFeedback.Normal);
         }
 
-        protected virtual void OnDestroy() => interaction?.Dispose();
-
+        // 还原当前拖动状态。
         public void CancelInteraction()
         {
             interaction?.Cancel();
@@ -89,104 +57,33 @@ namespace RPG4.LoadoutTemplate
             SetFeedback(CellFeedback.Normal);
         }
 
-        public void Bind(object endpointSource, object session, RectTransform movementLayer = null)
-            => BindEndpoint(endpointSource, session, movementLayer);
+        // 清空槽位显示和输入。
+        public void Disconnect() => BindDisplay(null, null);
 
-        public void Disconnect()
+        // 从窗口推送的只读槽位快照更新图标。
+        internal void BindDisplay(LoadoutWindowSession session, ContainerDisplaySnapshot state)
         {
-            interaction?.Cancel();
-            Unsubscribe();
-            endpoint = null;
-            Session = null;
-            Snapshot = null;
-            refreshPending = false;
-            hasPreview = false;
-            Apply(null);
-            SetDragState(false);
-            SetFeedback(CellFeedback.Normal);
-            BindInteraction();
-        }
-
-        public void BindEndpoint(object endpointSource, object session, RectTransform movementLayer = null)
-        {
-            if (ReferenceEquals(endpoint, endpointSource) && ReferenceEquals(Session, session)
-                && dragLayer == movementLayer) return;
-            interaction?.Cancel();
-            Unsubscribe();
-            endpoint = endpointSource;
-            Session = session is LoadoutWindowSession window && window.IsActive ? session : null;
-            dragLayer = movementLayer;
-            Snapshot = null;
-            Apply(null);
-            Subscribe();
-            refreshPending = endpoint != null && Session != null;
-        }
-
-        private void Subscribe()
-        {
-            if (!isActiveAndEnabled) return;
-            Unsubscribe();
-            if (endpoint != null && Session != null)
-            {
-                changedSubscription = EventBus.Global.Subscribe(LoadoutChannels.Changed, endpoint, this, OnChanged);
-                snapshotSubscription = EventBus.Global.Subscribe<LoadoutSnapshotReply>(
-                    LoadoutChannels.SnapshotReceived, this, this, OnSnapshot);
-            }
-            if (Session != null)
-                visualSubscription = EventBus.Global.Subscribe<LoadoutVisualCommand>(
-                    LoadoutChannels.Visual, Session, this, OnVisual);
-            BindInteraction();
-        }
-
-        private void Unsubscribe()
-        {
-            changedSubscription.Dispose();
-            snapshotSubscription.Dispose();
-            visualSubscription.Dispose();
-            requestId++;
-        }
-
-        private void OnChanged()
-        {
-            interaction?.Cancel();
-            Snapshot = null;
-            Apply(null);
-            refreshPending = true;
-        }
-
-        private void OnSnapshot(LoadoutSnapshotReply reply)
-        {
-            if (reply.RequestId != requestId || !isActiveAndEnabled
-                || !(Session is LoadoutWindowSession window) || !window.IsActive) return;
-            receivedRequestId = reply.RequestId;
-            interaction?.Cancel();
-            Snapshot = reply.Snapshot != null && reply.Snapshot.IsReady ? reply.Snapshot : null;
+            if (ReferenceEquals(Session, session) && (state == null ? Snapshot == null : state.HasSameState(Snapshot))) return;
+            GetComponentInParent<LoadoutDragController>()?.Invalidate(Snapshot?.EventSource);
+            CancelInteraction();
+            Session = session;
+            Snapshot = state;
             Apply(Data?.Icon);
-            SetFeedback(CellFeedback.Normal);
+            BindInteraction();
         }
 
-        private void OnVisual(LoadoutVisualCommand command)
+        // 对当前落点显示允许或拒绝反馈。
+        internal void Preview(PlacementPreview? preview)
         {
-            if (!ReferenceEquals(command.Session, Session)) return;
-            if (command.Kind == LoadoutVisualKind.Finish)
-            {
-                hasPreview = false;
-                SetFeedback(CellFeedback.Normal);
-            }
-            else if (command.Kind == LoadoutVisualKind.Preview)
-            {
-                hasPreview = command.TargetViewId == GetInstanceID();
-                SetFeedback(hasPreview
-                    ? command.Preview.Allowed ? CellFeedback.Allowed : CellFeedback.Blocked
-                    : CellFeedback.Normal);
-            }
+            hasPreview = preview.HasValue;
+            SetFeedback(!hasPreview ? CellFeedback.Normal : preview.Value.Allowed ? CellFeedback.Allowed : CellFeedback.Blocked);
         }
 
         private void BindInteraction()
         {
             if (interaction == null)
                 interaction = new LoadoutDragVisual(this, RectTransform, () => Snapshot, () => Data, SetDragState);
-            interaction.Bind(Session, dragLayer);
+            interaction.Bind(Session);
         }
 
         public void Apply(Sprite value)

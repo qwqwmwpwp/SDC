@@ -85,11 +85,11 @@ namespace RPG4.LoadoutTemplate
         private readonly string id;
         private ItemDisplayData body;
         private readonly bool isBody;
-        private readonly LoadoutEndpointAddress address;
+        private readonly object address = new object();
         internal LootEndpoint(LootSource owner, BackpackContainerData data)
-        { Owner = owner; this.data = data; id = data.Id; address = new LoadoutEndpointAddress(this); }
+        { Owner = owner; this.data = data; id = data.Id; }
         internal LootEndpoint(LootSource owner, ItemDisplayData body)
-        { Owner = owner; this.body = body.At(Vector2Int.zero); isBody = true; id = owner.Id + "/body/" + (int)body.ContainerType; address = new LoadoutEndpointAddress(this); }
+        { Owner = owner; this.body = body.At(Vector2Int.zero); isBody = true; id = owner.Id + "/body/" + (int)body.ContainerType; }
         public object EventSource => address;
         public ContainerSnapshot Snapshot => new ContainerSnapshot(id, isBody ? body?.ContainerType ?? ContainerKind.None : data.Kind,
             isBody ? body?.Icon : data.Icon, isBody ? body == null ? Array.Empty<ItemDisplayData>() : new[] { body } : ParentBody != null && ParentBody.body == null ? Array.Empty<ItemDisplayData>() : data.Items,
@@ -109,7 +109,8 @@ namespace RPG4.LoadoutTemplate
         }
         public void Commit(object prepared)
         { if (isBody) body = null; else data.Commit((BackpackContainerData.PreparedContents)prepared); Owner.Bump(); }
-        public void PublishChanged() => EventBus.Global.Publish(LoadoutChannels.Changed, EventSource);
+        // 分区变更由 LootSource 在整个事务提交后统一发布。
+        public void PublishChanged() { }
     }
 
     public sealed partial class RoleLoadoutController

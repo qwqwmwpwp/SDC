@@ -16,6 +16,7 @@ internal sealed class ConstantSupportClipImporter : ScriptedImporter
         public float support;
         public Vector2[] leftContact, rightContact;
         public float[] remainingMeters;
+        public RunTurnTiming turnTiming;
     }
 
     // 克隆裁切后的原地片段，按资源声明写入支撑值。
@@ -51,6 +52,10 @@ internal sealed class ConstantSupportClipImporter : ScriptedImporter
         }
         return curve;
     }
+
+    // 读取源掉头片段按根骨转角标定的姿势时刻与出口承重脚。
+    internal static RunTurnTiming ReadTurnTiming(string path) =>
+        JsonUtility.FromJson<Definition>(File.ReadAllText(path)).turnTiming;
 
     // 从实际控制器绑定的停步主片段提取距离标定，随裁切时长一起派生。
     internal static RunStopTiming ReadStopTiming(string path, AnimationClip clip)

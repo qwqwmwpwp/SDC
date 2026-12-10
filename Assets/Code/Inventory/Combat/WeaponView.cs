@@ -1,10 +1,9 @@
-using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
 using UnityEngine;
 
 namespace RPG4.Combat
 {
-    /// <summary>项目一个运行时武器物品的场景表现；状态仍由 RuntimeItem 持有。</summary>
+    /// <summary>同步运行时物品的装配模型，并提供当前枪口和射击表现。</summary>
     [DisallowMultipleComponent]
     public sealed class WeaponView : MonoBehaviour
     {
@@ -25,18 +24,15 @@ namespace RPG4.Combat
 
         private RuntimeItem boundItem;
         private WeaponAttachmentView activeAttachmentView;
-        private ulong lastPlayedSequence;
-        private ulong lastAnticipatedRequest;
-        private uint lastAnticipatedOrdinal;
-        private bool hasAnticipatedShot;
-
+        public ItemId BoundItemId => boundItem?.ItemId ?? ItemId.None;
+        public Transform BaseMuzzle => muzzle;
         public Transform Muzzle => activeAttachmentView != null && activeAttachmentView.MuzzleOverride != null
             ? activeAttachmentView.MuzzleOverride : muzzle;
         public Transform SupportHandGrip => supportHandGrip;
         public Transform ShellEjectionPoint => shellEjectionPoint;
         public Transform MagazineSocket => magazineSocket;
 
-        /// <summary>绑定时跳过物品历史序号，避免旧的射击记录在重新装备时补播。</summary>
+        /// <summary>切换此模型监听的物品，同时初始化该物品的装配外观。</summary>
         public void Bind(RuntimeItem item)
         {
             if (item == null || item.WeaponState == null)
@@ -47,8 +43,6 @@ namespace RPG4.Combat
             assemblyModelView?.Clear();
             activeAttachmentView = null;
             boundItem = item;
-            lastPlayedSequence = item.WeaponState.ShotSequence;
-            hasAnticipatedShot = false;
             boundItem.Changed += OnItemChanged;
             ApplyItemState(item);
         }
@@ -67,7 +61,6 @@ namespace RPG4.Combat
             {
                 boundItem.Changed -= OnItemChanged;
                 boundItem = item;
-                // 同身份快照可能先于射击事件到达，不提前消费尚未播放的事件序号。
                 boundItem.Changed += OnItemChanged;
             }
 
@@ -81,6 +74,7 @@ namespace RPG4.Combat
             }
         }
 
+        // 更新装配模型后定位当前可用的枪口配件标记。
         private void ApplyItemStateModels(RuntimeItem item)
         {
             if (assemblyModelView == null) assemblyModelView = GetComponent<ItemAssemblyModelView>();
@@ -90,57 +84,21 @@ namespace RPG4.Combat
             activeAttachmentView = model != null ? model.GetComponentInChildren<WeaponAttachmentView>(true) : null;
         }
 
-        /// <summary>播放一次新射击的表现；重复或已同步的序号不会补播。</summary>
-        public void PlayShot(WeaponShot shot)
-            => PlayShot(shot.WeaponId, shot.Sequence);
-
-        /// <summary>桥接层按黑板事件提交；不需要持有可变武器或完整战斗对象。</summary>
-        public void PlayShot(ItemId weaponId, ulong sequence)
+        // 在物品事务派发通知前固定本发使用的特效、枪声和抛壳位置。
+        public WeaponShotEffects CaptureShotEffects()
         {
-            if (boundItem == null || weaponId != boundItem.ItemId || sequence <= lastPlayedSequence)
-                return;
-
-            lastPlayedSequence = sequence;
-            PlayShotEffects();
+            Transform shellPoint = shellEjectionPoint;
+            if (!shellPoint && shellEjectionEffect)
+                shellPoint = shellEjectionEffect.transform;
+            Pose shellPose = shellPoint ? new Pose(shellPoint.position, shellPoint.rotation) : default;
+            return new WeaponShotEffects(muzzleFlash, shellEjectionEffect, shellPose, shotAudioSource, shotAudioClip);
         }
 
-        /// <summary>本地输入的即时表现使用独立身份，不推进服务器射击序号游标。</summary>
-        public bool PlayAnticipatedShot(ItemId weaponId, ulong requestId, uint ordinal)
-        {
-            if (boundItem == null || weaponId != boundItem.ItemId || hasAnticipatedShot
-                && (requestId < lastAnticipatedRequest || requestId == lastAnticipatedRequest && ordinal <= lastAnticipatedOrdinal))
-                return false;
-            hasAnticipatedShot = true;
-            lastAnticipatedRequest = requestId;
-            lastAnticipatedOrdinal = ordinal;
-            return PlayShotEffects();
-        }
-
-        public void ResetAnticipatedShots() => hasAnticipatedShot = false;
-
-        private bool PlayShotEffects()
-        {
-            try
-            {
-                RestartParticle(muzzleFlash, Muzzle);
-                RestartParticle(shellEjectionEffect, shellEjectionPoint);
-                if (shotAudioSource != null && shotAudioClip != null)
-                    shotAudioSource.PlayOneShot(shotAudioClip);
-                return true;
-            }
-            catch (System.Exception exception)
-            {
-                Debug.LogException(exception, this);
-                return false;
-            }
-        }
-
+        // 停止旧武器的表现并解除其物品和装配监听。
         public void Unbind()
         {
             if (boundItem != null) boundItem.Changed -= OnItemChanged;
             boundItem = null;
-            lastPlayedSequence = 0;
-            hasAnticipatedShot = false;
             if (muzzleFlash != null) muzzleFlash.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             if (shellEjectionEffect != null) shellEjectionEffect.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             if (shotAudioSource != null) shotAudioSource.Stop();
@@ -148,19 +106,13 @@ namespace RPG4.Combat
             activeAttachmentView = null;
         }
 
-        private void OnItemChanged(RuntimeItem item) => ApplyItemState(item);
-
-        private static void RestartParticle(ParticleSystem effect, Transform point)
+        // 同步通知可能在卸装后仍调用旧订阅，此时忽略已经解除绑定的物品。
+        private void OnItemChanged(RuntimeItem item)
         {
-            if (effect == null) return;
-            if (point != null)
-                effect.transform.SetPositionAndRotation(point.position, point.rotation);
-            ParticleSystem.MainModule main = effect.main;
-            main.simulationSpace = ParticleSystemSimulationSpace.World;
-            effect.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            effect.Play(true);
+            if (ReferenceEquals(item, boundItem)) ApplyItemState(item);
         }
 
+        // 销毁模型时解除其物品监听。
         private void OnDestroy()
         {
             if (boundItem != null) boundItem.Changed -= OnItemChanged;

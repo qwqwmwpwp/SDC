@@ -46,6 +46,8 @@ MonoBehaviour:
           name: FragmentTags.Equip.EquipmentFragment
         equipmentType:
           name: GameItems.Equipment.Weapons.Rifle
+        heldWeaponKind: 1
+        raiseWhenFiring: 0
         equipPrefab: {fileID: 6363982380300774935, guid: 4ff6180b6e4a4829ade68749ba51797c, type: 3}
         socketAttachPoint: Hand_R_Socket
         modifiers: []

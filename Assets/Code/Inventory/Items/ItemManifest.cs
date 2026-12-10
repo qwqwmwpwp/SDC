@@ -189,6 +189,7 @@ namespace RPG4.Backpack.Items
             return true;
         }
 
+        // 按快照版本恢复枪械、弹匣以及装配树。
         private static bool TryRestoreItemState(RuntimeItem item, RuntimeItemSnapshot snapshot, ItemManifestCatalog catalog,
             int depth, HashSet<ulong> ids, ref int count, out string error)
         {
@@ -197,16 +198,33 @@ namespace RPG4.Backpack.Items
             { error = "不支持的物品快照版本。"; return false; }
             if (snapshot.Version == 1)
             {
-                // v1首次引入耐久字段时采用默认满耐久；不加载模板初始弹药。v2严格保留记录值。
-                return item.WeaponState == null || item.WeaponState.TryRestore(item.WeaponState.Definition.MaxDurability, default, 0UL, catalog, out error);
+                // v1 没有武器数值，恢复满耐久与空膛，并沿用恢复后的版本更新。
+                WeaponItemState weapon = item.WeaponState;
+                if (weapon != null) weapon.ApplyRuntime(weapon.Definition.MaxDurability, default, 0UL);
+                return true;
             }
             if ((item.WeaponState != null) != (snapshot.Weapon != null) || (item.MagazineState != null) != (snapshot.Magazine != null))
             { error = "快照状态类型与清单不一致。"; return false; }
-            if (item.MagazineState != null && !item.MagazineState.TryRestore(snapshot.Magazine.Rounds, catalog, out error)) return false;
+            if (item.MagazineState != null)
+            {
+                if (!FirearmAmmoRules.AcceptsRounds(item.MagazineState, snapshot.Magazine.Rounds, catalog))
+                {
+                    error = "弹匣快照超出容量或包含不兼容弹种。";
+                    return false;
+                }
+                item.MagazineState.ApplyRuntime(snapshot.Magazine.Rounds);
+            }
             if (item.WeaponState != null)
             {
                 WeaponStateSnapshot state = snapshot.Weapon;
-                if (!item.WeaponState.TryRestore(state.Durability, state.ChamberAmmo, state.ShotSequence, catalog, out error)) return false;
+                WeaponDefinitionFragment definition = item.WeaponState.Definition;
+                if (!(state.Durability >= 0f && state.Durability <= definition.MaxDurability)
+                    || !state.ChamberAmmo.IsEmpty && !FirearmAmmoRules.AcceptsAmmo(definition.AmmoType, state.ChamberAmmo, catalog))
+                {
+                    error = "枪械快照耐久非法或膛内弹种不兼容。";
+                    return false;
+                }
+                item.WeaponState.ApplyRuntime(state.Durability, state.ChamberAmmo, state.ShotSequence);
             }
             foreach (InstalledItemSnapshot installed in snapshot.InstalledChildren)
             {
@@ -271,6 +289,10 @@ namespace RPG4.Backpack.Items
                 if (fragment == null) throw new InvalidOperationException($"{path} 为空。");
                 fragment.ValidateConfiguration(path);
             }
+            EquipmentFragment equipment = GetFragment<EquipmentFragment>();
+            if (equipment != null && equipment.HeldWeaponKind != HeldWeaponKind.None &&
+                (equipment.HeldWeaponKind != HeldWeaponKind.Firearm || GetFragment<WeaponDefinitionFragment>() == null))
+                throw new InvalidOperationException("手持行为没有匹配的武器定义。");
             int stateDefinitions = 0, assemblyDefinitions = 0, sizeDefinitions = 0;
             foreach (ItemFragment fragment in fragments)
             {

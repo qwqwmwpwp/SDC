@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using RPG4.Backpack.Core;
 using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
@@ -19,32 +18,6 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private LoadoutTemplateUI playerBindings;
         [SerializeField] private LootContainerListUI containerList;
         [SerializeField] private LootViewBinding[] views = Array.Empty<LootViewBinding>();
-        [SerializeField, Min(.1f)] private float localInteractionDistance = 3f;
-        private LootSource localSource;
-        private LocalLootSession localSession;
-        private LoadoutWindowSession boundSession;
-        public event Action Closed;
-        public bool IsOpen => boundSession != null && boundSession.IsActive && window != null && window.IsLootOpen;
-
-        public bool Open(LootSource source, RoleLoadoutController role, Transform actor, Transform anchor, out string error)
-        {
-            error = null; Close();
-            if (!LocalLootSession.CanOpen(source, role, actor, anchor, localInteractionDistance, out error)) return false;
-            if (window == null || playerBindings == null) { error = "战利品窗口缺少背包窗口/绑定引用。"; return false; }
-            if (!ValidateConfiguration(out error)) return false;
-            window.ShowLootWindow();
-            LoadoutWindowSession session = playerBindings.Session;
-            if (session == null || !session.IsActive) { error = "玩家背包尚未连接。"; Close(); return false; }
-            if (!LocalLootSession.TryOpen(source, role, actor, anchor, localInteractionDistance, session,
-                out localSession, out error)) { Close(); return false; }
-            localSource = source;
-            source.Changed += OnLocalSourceChanged;
-            var snapshots = new List<LootSectionSnapshot>();
-            foreach (LootSection section in source.Sections)
-                snapshots.Add(new LootSectionSnapshot(section.Kind, section.Grid.Snapshot, section.Body?.Snapshot));
-            if (!ValidateSections(snapshots, out error)) { Close(); return false; }
-            Bind(snapshots, session); return true;
-        }
         public bool ValidateConfiguration(out string error)
         {
             error = null;
@@ -57,7 +30,7 @@ namespace RPG4.LoadoutTemplate
             {
                 if (binding == null || binding.view == null || !unique.Add(binding.kind) || !uniqueViews.Add(binding.view))
                 { error = "战利品 UI 分区视图为空、类别重复或多个分区共用了同一视图。"; return false; }
-                if (!binding.view.ValidateNetworkConfiguration(out error)) return false;
+                if (!binding.view.ValidateDisplayConfiguration(out error)) return false;
             }
             return true;
         }
@@ -76,17 +49,9 @@ namespace RPG4.LoadoutTemplate
             }
             return true;
         }
-        private void OnLocalSourceChanged()
-        {
-            if (localSource == null || boundSession == null || !boundSession.IsActive) return;
-            var snapshots = new List<LootSectionSnapshot>();
-            foreach (LootSection section in localSource.Sections)
-                snapshots.Add(new LootSectionSnapshot(section.Kind, section.Grid.Snapshot, section.Body?.Snapshot));
-            Bind(snapshots, boundSession);
-        }
+        // 按分区顺序将只读物资数据交给已配置的容器视图。
         internal void Bind(IReadOnlyList<LootSectionSnapshot> sections, LoadoutWindowSession session)
         {
-            boundSession = session;
             if (containerList != null) { containerList.Bind(sections, session); return; }
             foreach (LootViewBinding binding in views ?? Array.Empty<LootViewBinding>())
             {
@@ -94,27 +59,17 @@ namespace RPG4.LoadoutTemplate
                 LootSectionSnapshot found = null;
                 foreach (LootSectionSnapshot section in sections) if (section.Kind == binding.kind) { found = section; break; }
                 binding.view.gameObject.SetActive(found != null && found.Grid.IsReady);
-                if (found != null) binding.view.BindConnection(session, found.Grid.EventSource, found.Body?.EventSource, found.Grid);
+                if (found != null) binding.view.BindDisplay(session, found.Grid, found.Body, true);
                 else binding.view.Disconnect();
             }
         }
-        public void Close()
+        // 清空所有拾取面板的显示；权限和会话由角色端维护。
+        internal void Clear()
         {
-            bool wasOpen = boundSession != null;
-            boundSession = null;
-            localSession?.Dispose();
-            localSession = null;
             if (containerList != null) containerList.Clear();
-            else foreach (LootViewBinding binding in views ?? Array.Empty<LootViewBinding>()) if (binding?.view != null) binding.view.Disconnect();
-            if (localSource != null) localSource.Changed -= OnLocalSourceChanged;
-            localSource = null;
-            if (window != null) window.CloseLoot();
-            if (wasOpen) Closed?.Invoke();
+            else foreach (LootViewBinding binding in views) binding?.view?.Disconnect();
         }
-        private void Update()
-        {
-            if (boundSession != null && (!IsOpen || localSession != null && !localSession.IsAccessible)) Close();
-        }
-        private void OnDisable() => Close();
+        // 面板销毁或停用时撤销本地显示。
+        private void OnDisable() => Clear();
     }
 }

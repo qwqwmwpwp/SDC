@@ -1,13 +1,12 @@
 using System;
 using System.Collections.Generic;
-using RPG4.Backpack.Core;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>物品视图的事件适配器，执行表现指令并从实际显示位置上报命中。</summary>
+    /// <summary>负责拖动物品的布局、光标命中与原位恢复。</summary>
     internal sealed class LoadoutDragVisual : IDisposable
     {
         private readonly MonoBehaviour host;
@@ -17,17 +16,9 @@ namespace RPG4.LoadoutTemplate
         private readonly Action<bool> setDragging;
         private readonly Action restoreLatest;
         private readonly List<RaycastResult> hits = new List<RaycastResult>();
-        private EventSubscription subscription;
-        private EventSubscription replySubscription, closeSubscription;
+        private LoadoutDragController controller;
         private LoadoutWindowSession session;
-        private RectTransform configuredLayer;
-        private long interactionId;
-        private long acceptedInteractionId;
-        private object acceptedProvider;
-        private int acceptedConnectRequest;
-        private int connectSequence, pendingConnectRequest;
-        private bool connecting;
-        private float connectionDeadline;
+        private bool moving;
         private ContainerDisplaySnapshot source;
         private ItemDisplaySnapshot item;
         private Transform originalParent;
@@ -41,7 +32,6 @@ namespace RPG4.LoadoutTemplate
         private bool sourceScrollEnabled, targetScrollEnabled, restoring;
         private int pointerId;
         private Vector2 lastPosition;
-        private Camera lastCamera;
 
         internal LoadoutDragVisual(MonoBehaviour host, RectTransform rect,
             Func<ContainerDisplaySnapshot> readSnapshot, Func<ItemDisplaySnapshot> readItem, Action<bool> setDragging,
@@ -55,190 +45,81 @@ namespace RPG4.LoadoutTemplate
             this.restoreLatest = restoreLatest;
         }
 
-        internal void Bind(object value, RectTransform dragLayer)
+        // 更新控件当前所属窗口，换窗时先归还旧拖动。
+        internal void Bind(object value)
         {
-            if (ReferenceEquals(session, value) && configuredLayer == dragLayer && subscription.IsAlive) return;
-            Dispose();
+            if (ReferenceEquals(session, value)) return;
+            Cancel();
             session = value as LoadoutWindowSession;
-            configuredLayer = dragLayer;
-            if (session != null && host.isActiveAndEnabled)
-            {
-                subscription = EventBus.Global.Subscribe<LoadoutVisualCommand>(
-                    LoadoutChannels.Visual, session, host, OnVisual);
-                replySubscription = EventBus.Global.Subscribe<LoadoutDragConnectReply>(
-                    LoadoutChannels.DragConnected, host, host, OnConnected);
-                closeSubscription = EventBus.Global.Subscribe(
-                    LoadoutChannels.SessionClosed, session, host, Cancel);
-            }
         }
 
+        // 拾取显示物品并记录原布局，后续只移动本视图。
         internal void Begin(PointerEventData pointer)
         {
-            if (session == null || !session.IsActive || pointer == null
-                || pointer.button != PointerEventData.InputButton.Left || connecting
-                || acceptedInteractionId != 0 || interactionId != 0 || !host.isActiveAndEnabled) return;
+            if (moving || session == null || !session.IsActive || pointer == null
+                || pointer.button != PointerEventData.InputButton.Left || !host.isActiveAndEnabled) return;
+            controller = host.GetComponentInParent<LoadoutDragController>();
             source = readSnapshot();
             item = readItem();
-            if (source == null || !source.IsReady || item == null) return;
+            if (controller == null || !controller.Begin(this, session, source, item)) return;
+            moving = true;
             pointerId = pointer.pointerId;
             lastPosition = pointer.position;
-            lastCamera = pointer.pressEventCamera;
             Vector3 corner = rect.TransformPoint(new Vector3(rect.rect.xMin, rect.rect.yMax, 0f));
-            grabOffset = pointer.position - RectTransformUtility.WorldToScreenPoint(lastCamera, corner);
-            // 先建立等待状态与回复订阅，再发布连接请求，兼容同一调用栈内的连接结果。
-            connecting = true;
-            pendingConnectRequest = ++connectSequence;
-            connectionDeadline = Time.unscaledTime + 8f;
-            var input = new LoadoutInteractionInput(session, host.GetInstanceID(), 0,
-                LoadoutInputKind.Begin, source, item, lastPosition, lastCamera);
-            EventBus.Global.Publish(LoadoutChannels.DragConnectRequested, host,
-                new LoadoutDragConnectRequest(session, host, pendingConnectRequest, input));
+            grabOffset = pointer.position - RectTransformUtility.WorldToScreenPoint(pointer.pressEventCamera, corner);
+            SaveTransform();
+            Canvas canvas = rect.GetComponentInParent<Canvas>();
+            movementLayer = controller.Layer;
+            if (movementLayer == null && canvas != null) movementLayer = canvas.rootCanvas.transform as RectTransform;
+            if (movementLayer == null || movementLayer == rect || movementLayer.IsChildOf(rect)) { Cancel(); return; }
+            Canvas movementCanvas = movementLayer.GetComponentInParent<Canvas>();
+            movementCamera = movementCanvas != null && movementCanvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? movementCanvas.worldCamera : null;
+            Vector2 size = rect.rect.size;
+            setDragging(true);
+            rect.SetParent(movementLayer, true);
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
+            rect.sizeDelta = size;
+            rect.SetAsLastSibling();
+            MoveAndReport(lastPosition);
         }
 
-        private void OnConnected(LoadoutDragConnectReply reply)
-        {
-            if (!connecting || reply.RequestId != pendingConnectRequest
-                || !ReferenceEquals(reply.Session, session))
-            {
-                bool sameRequest = ReferenceEquals(reply.Session, session)
-                    && reply.RequestId == acceptedConnectRequest;
-                if (reply.Success && sameRequest && acceptedProvider != null
-                    && !ReferenceEquals(reply.ProviderSource, acceptedProvider))
-                {
-                    Cancel();
-                    CancelReplyLock(reply);
-                    Debug.LogWarning("同一角色标识存在多个交换器，本次拖拽已取消。", host);
-                    return;
-                }
-                // 松开鼠标后到达的成功回复也要释放其锁，不能只忽略显示结果。
-                bool isCurrentLock = sameRequest && ReferenceEquals(reply.ProviderSource, acceptedProvider)
-                    && (reply.InteractionId == interactionId || reply.InteractionId == acceptedInteractionId);
-                if (!isCurrentLock) CancelReplyLock(reply);
-                return;
-            }
-            connecting = false;
-            pendingConnectRequest = 0;
-            if (!reply.Success || reply.InteractionId == 0 || reply.ProviderSource == null)
-            {
-                CancelReplyLock(reply);
-                source = null;
-                item = null;
-                return;
-            }
-            acceptedProvider = reply.ProviderSource;
-            acceptedConnectRequest = reply.RequestId;
-            acceptedInteractionId = reply.InteractionId;
-            if (session == null || !session.IsActive || host == null || !host.isActiveAndEnabled) Cancel();
-        }
-
-        private void CancelReplyLock(LoadoutDragConnectReply reply)
-        {
-            if (!reply.Success || reply.InteractionId == 0 || host == null) return;
-            EventBus.Global.Publish(LoadoutChannels.Input, reply.Session,
-                new LoadoutInteractionInput(reply.Session, host.GetInstanceID(), reply.InteractionId,
-                    LoadoutInputKind.Cancel, null, null, lastPosition, lastCamera));
-        }
-
+        // 更新当前指针对应的预览。
         internal void Move(PointerEventData pointer)
         {
             if (!Owns(pointer)) return;
             lastPosition = pointer.position;
-            if (interactionId != 0) Publish(LoadoutInputKind.Move);
+            MoveAndReport(lastPosition);
         }
 
+        // 用最终落点申请一次移动。
         internal void End(PointerEventData pointer)
         {
             if (!Owns(pointer)) return;
-            lastPosition = pointer.position;
-            if (interactionId != 0) Publish(LoadoutInputKind.End);
-            else Cancel();
+            Move(pointer);
+            if (moving) controller.Submit(this);
         }
 
+        // 当前窗口关闭或原视图失效时还原外观。
         internal void CheckAvailability()
         {
-            if (!connecting && acceptedInteractionId == 0 && interactionId == 0) return;
-            if (host == null || !host.isActiveAndEnabled || session == null || !session.IsActive
-                || !Application.isFocused
-                || interactionId != 0 && (originalParent == null || !originalParent.gameObject.activeInHierarchy)
-                || (connecting || acceptedInteractionId != 0) && Time.unscaledTime >= connectionDeadline
-                || source?.EventSource is UnityEngine.Object endpoint && endpoint == null) Cancel();
+            if (moving && (!session.IsActive || !Application.isFocused || originalParent == null
+                || !originalParent.gameObject.activeInHierarchy)) Cancel();
         }
 
-        internal void Cancel()
-        {
-            if (restoring) return;
-            long lockedId = interactionId != 0 ? interactionId : acceptedInteractionId;
-            connecting = false;
-            pendingConnectRequest = 0;
-            acceptedInteractionId = 0;
-            acceptedProvider = null;
-            acceptedConnectRequest = 0;
-            if (lockedId != 0 && host != null)
-                EventBus.Global.Publish(LoadoutChannels.Input, session,
-                    new LoadoutInteractionInput(session, host.GetInstanceID(), lockedId,
-                        LoadoutInputKind.Cancel, source, item, lastPosition, lastCamera));
-            if (interactionId != 0) Restore();
-            else { source = null; item = null; }
-        }
+        // 只取消本视图已取得的拖动。
+        internal void Cancel() { if (moving && !restoring) controller.CancelDrag(); }
 
-        private bool Owns(PointerEventData pointer) => (connecting || acceptedInteractionId != 0 || interactionId != 0) && pointer != null
-            && pointer.pointerId == pointerId && pointer.button == PointerEventData.InputButton.Left;
+        // 过滤其他指针及按键。
+        private bool Owns(PointerEventData pointer) => moving && pointer != null && pointer.pointerId == pointerId
+            && pointer.button == PointerEventData.InputButton.Left;
 
-        private void Publish(LoadoutInputKind kind)
+        // 应用旋转后的物品图像并按新尺寸重新探测目标。
+        internal void Rotate(ItemDisplaySnapshot rotated)
         {
-            EventBus.Global.Publish(LoadoutChannels.Input, session,
-                new LoadoutInteractionInput(session, host.GetInstanceID(), interactionId, kind,
-                    source, item, lastPosition, lastCamera));
-        }
-
-        private void OnVisual(LoadoutVisualCommand command)
-        {
-            if (command.ViewId != host.GetInstanceID() || !ReferenceEquals(command.Session, session)) return;
-            if (command.Kind == LoadoutVisualKind.Begin)
-            {
-                if (interactionId != 0 || source == null || acceptedInteractionId != command.InteractionId) return;
-                if (session == null || !session.IsActive || host == null || !host.isActiveAndEnabled)
-                { Cancel(); return; }
-                acceptedInteractionId = 0;
-                interactionId = command.InteractionId;
-                SaveTransform();
-                Canvas canvas = rect.GetComponentInParent<Canvas>();
-                movementLayer = command.DragLayer != null ? command.DragLayer : configuredLayer;
-                if (movementLayer == null && canvas != null) movementLayer = canvas.rootCanvas.transform as RectTransform;
-                if (movementLayer == null || movementLayer == rect || movementLayer.IsChildOf(rect))
-                { Cancel(); return; }
-                Canvas movementCanvas = movementLayer.GetComponentInParent<Canvas>();
-                movementCamera = movementCanvas != null && movementCanvas.renderMode != RenderMode.ScreenSpaceOverlay
-                    ? movementCanvas.worldCamera : null;
-                Vector2 size = rect.rect.size;
-                setDragging(true);
-                rect.SetParent(movementLayer, true);
-                rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
-                rect.sizeDelta = size;
-                rect.SetAsLastSibling();
-                MoveAndReport(lastPosition);
-                return;
-            }
-            if (command.Kind == LoadoutVisualKind.Finish && acceptedInteractionId == command.InteractionId)
-            {
-                acceptedInteractionId = 0;
-                acceptedProvider = null;
-                acceptedConnectRequest = 0;
-                source = null;
-                item = null;
-                return;
-            }
-            if (command.InteractionId != interactionId || interactionId == 0) return;
-            if (command.Kind == LoadoutVisualKind.Move)
-            {
-                if (command.Item != null && host is ItemViewUI itemView)
-                {
-                    Vector2 pixels = itemView.Owner != null ? itemView.Owner.GetItemPixelSize(command.Item.Size) : originalSize;
-                    itemView.ApplyDragAppearance(command.Item, pixels);
-                }
-                MoveAndReport(command.Position);
-            }
-            else if (command.Kind == LoadoutVisualKind.Finish) Restore();
+            if (host is ItemViewUI view)
+                view.ApplyDragAppearance(rotated, view.Owner != null ? view.Owner.GetItemPixelSize(rotated.Size) : originalSize);
+            MoveAndReport(lastPosition);
         }
 
         private void SaveTransform()
@@ -273,9 +154,9 @@ namespace RPG4.LoadoutTemplate
             float y = source.IsSlot ? rect.rect.center.y : rect.rect.yMax - .01f;
             Vector2 probe = RectTransformUtility.WorldToScreenPoint(movementCamera,
                 rect.TransformPoint(new Vector3(x, y, 0f)));
-            ContainerDisplaySnapshot target = null;
+            LoadoutSlotUI targetSlot = null;
+            ContainerUI targetGrid = null;
             Vector2Int origin = Vector2Int.zero;
-            int viewId = 0;
             ScrollRect scroll = null;
             EventSystem system = EventSystem.current;
             if (system != null)
@@ -287,11 +168,8 @@ namespace RPG4.LoadoutTemplate
                 {
                     GameObject hit = hits[0].gameObject;
                     LoadoutSlotUI slot = hit.GetComponentInParent<LoadoutSlotUI>();
-                    ContainerSlotUI body = hit.GetComponentInParent<ContainerSlotUI>();
                     if (slot != null && slot.isActiveAndEnabled && ReferenceEquals(slot.Session, session))
-                    { target = slot.Snapshot; viewId = slot.GetInstanceID(); }
-                    else if (body != null && body.isActiveAndEnabled && ReferenceEquals(body.Session, session))
-                    { target = body.Snapshot; viewId = body.GetInstanceID(); }
+                    targetSlot = slot;
                     else
                     {
                         CellUI cell = hit.GetComponentInParent<CellUI>();
@@ -300,15 +178,13 @@ namespace RPG4.LoadoutTemplate
                         Camera camera = hits[0].module != null ? hits[0].module.eventCamera : null;
                         if (owner != null && owner.IsReady && ReferenceEquals(owner.Session, session)
                             && owner.TryResolveCell(probe, camera, out origin))
-                        { target = owner.Snapshot; viewId = owner.ViewId; }
+                        targetGrid = owner;
                     }
                     scroll = hit.GetComponentInParent<ScrollRect>();
                 }
             }
-            SetTargetScroll(target != null ? scroll : null);
-            EventBus.Global.Publish(LoadoutChannels.Target, session,
-                new LoadoutTargetReport(session, host.GetInstanceID(), interactionId,
-                    viewId, target, origin));
+            SetTargetScroll(targetSlot != null || targetGrid != null ? scroll : null);
+            controller.Preview(targetSlot, targetGrid, origin);
         }
 
         private void SetTargetScroll(ScrollRect value)
@@ -323,11 +199,12 @@ namespace RPG4.LoadoutTemplate
             targetScroll.enabled = false;
         }
 
-        private void Restore()
+        // 还原源控件的父节点、尺寸、顺序和滚动状态。
+        internal void Restore()
         {
-            if (restoring || interactionId == 0) return;
+            if (restoring || !moving) return;
             restoring = true;
-            interactionId = 0;
+            moving = false;
             try
             {
                 if (rect != null && originalParent != null)
@@ -359,21 +236,14 @@ namespace RPG4.LoadoutTemplate
                 movementLayer = null;
                 originalParent = null;
                 sourceScroll = null;
-                acceptedInteractionId = 0;
-                acceptedProvider = null;
-                acceptedConnectRequest = 0;
-                pendingConnectRequest = 0;
-                connecting = false;
                 restoring = false;
             }
         }
 
+        // 视图停用时释放交互与缓存。
         public void Dispose()
         {
             Cancel();
-            subscription.Dispose();
-            replySubscription.Dispose();
-            closeSubscription.Dispose();
             session = null;
             source = null;
             item = null;

@@ -1,7 +1,7 @@
 using UnityEngine;
 
 // 标识可由动画资源映射的角色动作。
-public enum CharacterAction { None, Ground, Aim }
+public enum CharacterAction { None, Ground, Aim, Attack }
 
 // 描述水平目标速度和朝向；零朝向表示保持当前方向。
 public readonly struct MotionTarget
@@ -38,17 +38,18 @@ public readonly struct CharacterIntent
     public readonly ActionIntent Base;
     public readonly ActionIntent Upper;
     public readonly bool UsesFullBody;
-    public bool IsAiming => !UsesFullBody && Upper.Action == CharacterAction.Aim;
+    public readonly bool IsAiming;
 
-    // 全身动作只占用基础播放通道；独立上身可以提供瞄准朝向。
+    // 合并各占用者提供的运动、动作与持枪姿态，保留独立上身对移动朝向的覆盖。
     public CharacterIntent(BehaviorSlots current)
     {
         BehaviorBase lower = current.Lower;
         BehaviorBase upper = current.Upper != lower ? current.Upper : null;
         UsesFullBody = lower != null && lower == current.Upper;
         MotionTarget target = lower?.Motion ?? default;
-        Vector3 aim = upper?.FacingOverride ?? Vector3.zero;
-        Motion = lower != null && lower.AllowsFacingOverride && aim.sqrMagnitude > 0f
+        IsAiming = (upper?.UsesAimPose ?? false) || (lower?.UsesAimPose ?? false);
+        Vector3 aim = UsesFullBody ? lower.FacingOverride : upper?.FacingOverride ?? Vector3.zero;
+        Motion = lower != null && (UsesFullBody || lower.AllowsFacingOverride) && aim.sqrMagnitude > 0f
             ? new MotionTarget(target.Velocity, aim) : target;
         Base = lower?.Animation ?? new ActionIntent(CharacterAction.Ground);
         Upper = upper?.Animation ?? default;

@@ -108,6 +108,10 @@ namespace RPG4.LoadoutTemplate
         public bool WithdrawalOnly { get; }
         public LoadoutRuleSnapshot Rules { get; }
 
+        // 比较位置、权限及嵌套物品规则，识别同版本下的预占变化。
+        public bool HasSameState(ContainerDisplaySnapshot other) => other != null
+            && ReferenceEquals(EventSource, other.EventSource) && Rules.DependencySignature == other.Rules.DependencySignature;
+
         public static ContainerDisplaySnapshot Capture(ContainerSnapshot source) =>
             source == null ? null : new ContainerDisplaySnapshot(source);
     }
