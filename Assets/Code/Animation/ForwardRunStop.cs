@@ -95,6 +95,13 @@ internal sealed class ForwardRunStop
         return gait;
     }
 
+    // 全身受击接管时清除制动段和旧移动输入沿。
+    internal void Reset()
+    {
+        hadInput = false;
+        Cancel();
+    }
+
     // 撤销等待或正在播放的停步，松键沿只由新的移动输入重新武装。
     private void Cancel()
     {

@@ -5,6 +5,7 @@ using RPG4.Backpack.Items;
 using RPG4.Combat;
 using RPG4.LoadoutTemplate;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 // 将选中物品的动作状态、库存事务与角色的手持模型绑定在同一身份上。
 [DefaultExecutionOrder(-51), DisallowMultipleComponent]
@@ -18,6 +19,7 @@ public sealed class CharacterEquipment : MonoBehaviour
     private bool syncing;
     private bool syncRequested;
     private CharacterFirearmInventory firearmInventory;
+    private readonly WeaponEmitter emitter = new WeaponEmitter();
     private readonly Dictionary<ItemId, FirearmActionState> coolingWeapons = new Dictionary<ItemId, FirearmActionState>();
     private readonly List<ItemId> expired = new List<ItemId>();
     public RoleLoadoutController Role => role;
@@ -137,12 +139,22 @@ public sealed class CharacterEquipment : MonoBehaviour
         }
     }
 
-    // 在角色完成本帧瞄准与握姿后，提交仍属于当前手持武器的待发动作。
-    internal bool TryCommitShot(int frame, out WeaponShot shot)
+    // 在最终枪口姿势与当前枪号一致时扣弹，成功后由发射器生成本发的全部子弹。
+    internal bool TryFire(int frame, Ray sight, CharacterHealth shooter, out WeaponShot shot)
     {
         shot = default;
-        return isActiveAndEnabled && CurrentWeapon != null && CurrentWeapon.ItemId == shown
-            && CurrentWeapon.TryCommitShot(frame, out shot);
+        if (!isActiveAndEnabled || !shooter || !shooter.isActiveAndEnabled || shooter.CurrentHealth <= 0f || !shooter.AllowsWeapon ||
+            CurrentWeapon == null || CurrentWeapon.ItemId != shown ||
+            !mount.TryCaptureShot(out WeaponShotOrigin origin) || origin.WeaponId != shown)
+            return false;
+
+        // 扣弹事务可能同步换枪，事先锁定射手、阵营、场景与枪口。
+        Transform source = shooter.transform;
+        int faction = shooter.Faction;
+        PhysicsScene scene = source.gameObject.scene.GetPhysicsScene();
+        if (!CurrentWeapon.TryCommitShot(frame, out shot)) return false;
+        emitter.Fire(scene, origin, sight, source, faction, shot);
+        return true;
     }
 
     // 先撤销手持身份，由角色结束已进入的行为，再释放旧动作可能引用的模型。

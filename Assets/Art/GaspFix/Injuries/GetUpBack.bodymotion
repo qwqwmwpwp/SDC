@@ -1,0 +1,13 @@
+{
+  "sourceGuid": "05e5a6f95e54211419bddad99be2e1f9",
+  "sourceClipId": 7400002,
+  "lowPoseTime": 0.79,
+  "keys": [
+    {"time": 0, "pitch": -84, "roll": -5, "spine": 9, "hip": 19, "knee": 34, "split": 7, "arm": 32, "elbow": 72, "spread": 0.37, "limbs": 1, "travel": -0.19},
+    {"time": 0.26, "pitch": -65, "roll": -15, "spine": 39, "hip": 60, "knee": 86, "split": 12, "arm": 78, "elbow": 28, "spread": 0.38, "limbs": 1, "travel": -0.15},
+    {"time": 0.66, "pitch": -30, "roll": -20, "spine": 41, "hip": 72, "knee": 106, "split": 26, "arm": 63, "elbow": 37, "spread": 0.37, "limbs": 1, "travel": -0.05},
+    {"time": 0.96, "pitch": 16, "roll": -8, "spine": 25, "hip": 61, "knee": 102, "split": 30, "arm": 37, "elbow": 61, "spread": 0.35, "limbs": 0.85, "travel": 0.06},
+    {"time": 1.23, "pitch": 9, "roll": 0, "spine": 13, "hip": 23, "knee": 45, "split": 13, "arm": 36, "elbow": 62, "spread": 0.27, "limbs": 0.5, "travel": 0.02},
+    {"time": 1.5, "pitch": 0, "roll": 0, "spine": 0, "hip": 0, "knee": 0, "split": 0, "arm": 0, "elbow": 0, "spread": 0, "limbs": 0, "travel": 0}
+  ]
+}

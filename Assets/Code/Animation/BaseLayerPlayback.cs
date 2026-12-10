@@ -42,7 +42,8 @@ internal sealed class BaseLayerPlayback
     }
 
     // 逐帧提交专用动作时间，只在状态切换时衔接基础层的姿势与相位。
-    internal void Update(CharacterMotion target, float fadeTime, float stopTime, float turnTime, bool moving)
+    internal void Update(CharacterMotion target, float fadeTime, float stopTime, float turnTime, bool moving,
+        float bodySeconds = 0f, float bodyDuration = 0f)
     {
         if (CharacterMotionLayers.IsStop(target))
             animator.SetFloat(StopTimeId, stopTime);
@@ -67,6 +68,11 @@ internal sealed class BaseLayerPlayback
         }
         float entry = isGait ? fadeStartPhase : 0f;
         float length = isGait ? gaitDurations[CharacterMotionLayers.GaitIndex(target)] : 0f;
+        if (bodyDuration > 0f)
+        {
+            entry = Mathf.Clamp01(bodySeconds / bodyDuration);
+            length = bodyDuration;
+        }
         AnimationPlaybackCommand.Observe(animator, Layer, target, previous, fadeTime > 0f, Mathf.Max(0f, fadeTime), entry, entry * length);
         if (fadeTime <= 0f)
             animator.Play(hashes[(int)target], Layer, entry);

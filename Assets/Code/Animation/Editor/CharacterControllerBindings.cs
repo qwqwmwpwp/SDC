@@ -24,6 +24,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         path.EndsWith(".controller", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".gaitcycle", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".supportclip", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".bodymotion", StringComparison.OrdinalIgnoreCase) ||
         path == AssetDatabase.GUIDToAssetPath(PlayerPrefabGuid);
 
     // 避免多个资源保存或导入时对同一预制体重复写入。
@@ -66,7 +67,8 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         var expected = new float[CharacterMotionLayers.GaitCount];
         var stops = new RunStopTiming[2];
         var turns = new RunTurnTiming[CharacterMotionLayers.TurnCount];
-        string problem = ResolveController(controller, expected, stops, turns, out var markers);
+        var injuries = new InjuryMotionTiming[CharacterMotionLayers.BodyCount];
+        string problem = ResolveController(controller, expected, stops, turns, injuries, out var markers);
         if (animator && !animator.GetComponent<FootSupportChannels>())
             problem = "模型 Animator 缺少双脚支撑通道。";
         if (!serialized.FindProperty("gaitSettings").objectReferenceValue)
@@ -77,6 +79,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             expected = Array.Empty<float>();
             stops = Array.Empty<RunStopTiming>();
             turns = Array.Empty<RunTurnTiming>();
+            injuries = Array.Empty<InjuryMotionTiming>();
             markers = default;
         }
 
@@ -92,6 +95,14 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             var exit = slot.FindPropertyRelative("exitLeft");
             if (times.vector3Value != turns[i].angleTimes) times.vector3Value = turns[i].angleTimes;
             if (exit.boolValue != turns[i].exitLeft) exit.boolValue = turns[i].exitLeft;
+        }
+        var injurySlots = serialized.FindProperty("injuryTimings");
+        if (injurySlots.arraySize != injuries.Length) injurySlots.arraySize = injuries.Length;
+        for (int i = 0; i < injuries.Length; i++)
+        {
+            var slot = injurySlots.GetArrayElementAtIndex(i);
+            SetFloat(slot.FindPropertyRelative("duration"), injuries[i].duration);
+            SetFloat(slot.FindPropertyRelative("lowPoseTime"), injuries[i].lowPoseTime);
         }
         var bindings = serialized.FindProperty("gaitDurations");
         if (bindings.arraySize != expected.Length)
@@ -143,7 +154,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
 
     // 按控制器实际层与状态读取循环和停步，维护各自的时间约定。
     private static string ResolveController(AnimatorController controller, float[] durations, RunStopTiming[] stops,
-        RunTurnTiming[] turns, out GaitMarkers markers)
+        RunTurnTiming[] turns, InjuryMotionTiming[] injuries, out GaitMarkers markers)
     {
         markers = default;
         string referencePath = null;
@@ -174,7 +185,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
                 if (CharacterMotionLayers.Layer(motion) != i)
                     continue;
                 var state = children.FirstOrDefault(child => child.state && child.state.name == motion.ToString()).state;
-                string problem = ResolveState(state, motion, durations, stops, turns, ref referencePath);
+                string problem = ResolveState(state, motion, durations, stops, turns, injuries, ref referencePath);
                 if (problem != null)
                     return $"动画状态 {name}.{motion}：{problem}";
             }
@@ -188,7 +199,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
 
     // 检查各层曲线所有权，并从实际播放片段提取时长和公共参考步态。
     private static string ResolveState(AnimatorState state, CharacterMotion motion, float[] durations,
-        RunStopTiming[] stops, RunTurnTiming[] turns, ref string referencePath)
+        RunStopTiming[] stops, RunTurnTiming[] turns, InjuryMotionTiming[] injuries, ref string referencePath)
     {
         if (!state || state.transitions.Length != 0)
             return "应有同名状态且不配置切换连线。";
@@ -211,6 +222,18 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         }
         if (!CoversClip(left, clip.length) || !CoversClip(right, clip.length))
             return "基础层片段需要覆盖完整时长的双脚支撑曲线。";
+        if (CharacterMotionLayers.IsBodyMotion(motion))
+        {
+            string source = AssetDatabase.GetAssetPath(clip);
+            if (!(AssetImporter.GetAtPath(source) is InjuryMotionImporter) || clip.name != motion.ToString() ||
+                clip.isLooping || !IsConstant(left, 0f) || !IsConstant(right, 0f))
+                return "请选择同名的非循环全身受击片段并释放双脚支撑。";
+            float low = InjuryMotionImporter.LowPoseTime(source);
+            if (!(low >= 0f && low <= clip.length)) return "低姿分界超出了片段时长。";
+            injuries[(int)motion - (int)CharacterMotion.KnockdownBack] =
+                new InjuryMotionTiming { duration = clip.length, lowPoseTime = low };
+            return null;
+        }
         if (motion == CharacterMotion.Idle)
             return IsConstant(left, 1f) && IsConstant(right, 1f) ? null : "待机双脚支撑应为 1。";
 

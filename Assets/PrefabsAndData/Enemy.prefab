@@ -16,6 +16,10 @@ PrefabInstance:
       propertyPath: inputPipelines.Array.data[0]
       value:
       objectReference: {fileID: 740000103}
+    - target: {fileID: 7650000000, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+      propertyPath: faction
+      value: 2
+      objectReference: {fileID: 0}
     m_RemovedComponents:
     - {fileID: 4718838200471391068, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
     - {fileID: 7300650001, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}

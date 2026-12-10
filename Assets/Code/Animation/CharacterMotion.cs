@@ -6,14 +6,36 @@ public enum CharacterMotion
     Idle, WalkForward, WalkBackward, WalkLeft, WalkRight, WalkForwardLeft, WalkForwardRight, WalkArcLeft, WalkArcRight,
     RunForward, RunBackward, RunLeft, RunRight, RunForwardLeft, RunForwardRight, RunArcLeft, RunArcRight,
     RunStopLeftFoot, RunStopRightFoot, Aim,
-    RunTurnLeftLeftFoot, RunTurnLeftRightFoot, RunTurnRightLeftFoot, RunTurnRightRightFoot
+    RunTurnLeftLeftFoot, RunTurnLeftRightFoot, RunTurnRightLeftFoot, RunTurnRightRightFoot,
+    KnockdownBack, KnockdownFront, GetUpBack, GetUpFront,
+    DeathBack, DeathFront, DeathSupine, DeathProne
+}
+
+// 保存动作时长，以及倒下进入低姿或起身离开低姿的片段秒数。
+[System.Serializable]
+public struct InjuryMotionTiming
+{
+    public float duration, lowPoseTime;
+
+    // 在角色绑定表中取出该动作的标定，纯逻辑角色使用一秒动作时钟。
+    internal static InjuryMotionTiming Read(InjuryMotionTiming[] timings, CharacterMotion motion)
+    {
+        int index = (int)motion - (int)CharacterMotion.KnockdownBack;
+        if (timings != null && (uint)index < timings.Length && timings[index].duration > 0f) return timings[index];
+        return new InjuryMotionTiming { duration = 1f, lowPoseTime = 0.5f };
+    }
 }
 
 // 统一编辑期引用检查与运行时对控制器层和状态的定位。
 public static class CharacterMotionLayers
 {
     public const int Base = 0, Upper = 1;
-    public const int MotionCount = (int)CharacterMotion.RunTurnRightRightFoot + 1;
+    public const int MotionCount = (int)CharacterMotion.DeathProne + 1;
+    public const int BodyCount = MotionCount - (int)CharacterMotion.KnockdownBack;
+
+    // 仅在全身受伤与死亡片段的连续区间内查询姿势。
+    public static bool IsBodyMotion(CharacterMotion motion) =>
+        (uint)((int)motion - (int)CharacterMotion.KnockdownBack) < BodyCount;
     public const int TurnCount = 4;
     public const string TurnTime = "RunTurnTime";
 

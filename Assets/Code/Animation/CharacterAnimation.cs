@@ -67,9 +67,26 @@ internal sealed class CharacterAnimation
     // 在本帧动画求值前提交基础状态切换、瞄准与整体姿态权重。
     internal void Apply(CharacterIntent intent, MotionSnapshot motion, Vector3 forward, float dt, float fadeTime, float turnTime, float resistance)
     {
+        bool firstPose = !ready;
         if (!BindController())
         {
             turn.Reset();
+            return;
+        }
+        if (intent.Base.Action == CharacterAction.Knockdown || intent.Base.Action == CharacterAction.Death)
+        {
+            var body = intent.Base;
+            if (basePlayback.Requested != body.BodyMotion)
+            {
+                turn.Reset();
+                stop.Reset();
+                ground.ResetAfterTurn(false);
+            }
+            basePlayback.Update(body.BodyMotion, firstPose ? 0f : fadeTime, 0f, 0f, false, body.Elapsed, body.Duration);
+            wasAiming = false;
+            upperWeight = rigWeight = 0f;
+            animator.SetLayerWeight(Upper, 0f);
+            pose?.Apply(0f, 0f);
             return;
         }
         bool aiming = intent.IsAiming;

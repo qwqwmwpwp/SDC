@@ -142,6 +142,27 @@ public class BehaviorSystem
         behavior.End();
     }
 
+    // 命中在任意帧阶段立即接管所需槽位，同时撤回同部位的下一帧许可。
+    internal void TakeOver(BehaviorRequest reaction)
+    {
+        if (!isActive) return;
+        var displaced = current.OccupantsOf(reaction.Parts);
+        var pending = next.OccupantsOf(reaction.Parts);
+        if (pending.Upper != null) next.Release(pending.Upper);
+        if (pending.SeparateLower != null) next.Release(pending.SeparateLower);
+        if (displaced.Upper != null) current.Release(displaced.Upper);
+        if (displaced.SeparateLower != null) current.Release(displaced.SeparateLower);
+
+        current.Assign(reaction);
+        next.Assign(reaction);
+        FillLower(ref next);
+        // 先发布新归属，旧行为结束回调中发生的死亡可以继续覆盖本次交接。
+        if (displaced.Upper != reaction.Behavior) displaced.Upper?.End();
+        if (displaced.SeparateLower != reaction.Behavior) displaced.SeparateLower?.End();
+        if (!displaced.Contains(reaction.Behavior) && current.Retains(reaction))
+            reaction.Behavior.Enter(reaction);
+    }
+
     // 丢弃待执行组合，清空槽位并各结束一次已经进入的行为。
     public void Stop()
     {

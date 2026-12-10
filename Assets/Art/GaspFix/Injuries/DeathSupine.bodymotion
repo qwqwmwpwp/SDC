@@ -1,0 +1,11 @@
+{
+  "sourceGuid": "05e5a6f95e54211419bddad99be2e1f9",
+  "sourceClipId": 7400002,
+  "lowPoseTime": 0,
+  "keys": [
+    {"time": 0, "pitch": -84, "roll": -5, "spine": 9, "hip": 19, "knee": 34, "split": 7, "arm": 32, "elbow": 72, "spread": 0.37, "limbs": 1, "travel": -0.19},
+    {"time": 0.17, "pitch": -82, "roll": 0, "spine": 15, "hip": 22, "knee": 36, "split": 8, "arm": 38, "elbow": 73, "spread": 0.46, "limbs": 1, "travel": -0.19},
+    {"time": 0.42, "pitch": -89, "roll": 6, "spine": 2, "hip": 11, "knee": 22, "split": 9, "arm": 19, "elbow": 40, "spread": 0.67, "limbs": 1, "travel": -0.22},
+    {"time": 0.7, "pitch": -92, "roll": 9, "spine": -4, "hip": 2, "knee": 12, "split": 8, "arm": 6, "elbow": 16, "spread": 0.77, "limbs": 1, "travel": -0.24}
+  ]
+}

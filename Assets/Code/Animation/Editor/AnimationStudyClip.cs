@@ -46,7 +46,7 @@ internal sealed class AnimationStudyClip
             throw new InvalidOperationException("模型需来自根节点带 Animator 的导入模型，控制器需为项目资源。");
         var clip = new AnimationStudyClip
         {
-            version = 3, visibleStart = -1, states = new string[CharacterMotionLayers.MotionCount],
+            version = 4, visibleStart = -1, states = new string[CharacterMotionLayers.MotionCount],
             controllerGuid = AssetDatabase.AssetPathToGUID(controllerPath), modelGuid = AssetDatabase.AssetPathToGUID(modelPath),
             controllerRevision = AssetDatabase.GetAssetDependencyHash(controllerPath).ToString(),
             modelRevision = AssetDatabase.GetAssetDependencyHash(modelPath).ToString(),
@@ -67,8 +67,9 @@ internal sealed class AnimationStudyClip
     // 验证文件结构与命令归属，拒绝无效索引和不可重演的时间轴。
     internal void Validate()
     {
-        int stateCount = version < 3 ? (int)CharacterMotion.Aim + 1 : CharacterMotionLayers.MotionCount;
-        if (version < 1 || version > 3 || states == null || states.Length != stateCount ||
+        int stateCount = version < 3 ? (int)CharacterMotion.Aim + 1 :
+            version == 3 ? (int)CharacterMotion.RunTurnRightRightFoot + 1 : CharacterMotionLayers.MotionCount;
+        if (version < 1 || version > 4 || states == null || states.Length != stateCount ||
             frames == null || visibleStart < 0 || visibleStart >= frames.Count || switches == null)
             throw new InvalidDataException("片段版本或帧范围无效。");
         for (int i = 0; i < states.Length; i++)

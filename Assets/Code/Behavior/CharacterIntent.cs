@@ -1,7 +1,7 @@
 using UnityEngine;
 
 // 标识可由动画资源映射的角色动作。
-public enum CharacterAction { None, Ground, Aim, Attack }
+public enum CharacterAction { None, Ground, Aim, Attack, Knockdown, Death }
 
 // 描述水平目标速度和朝向；零朝向表示保持当前方向。
 public readonly struct MotionTarget
@@ -22,12 +22,26 @@ public readonly struct ActionIntent
 {
     public readonly CharacterAction Action;
     public readonly uint Sequence;
+    public readonly CharacterMotion BodyMotion;
+    public readonly float Elapsed, Duration;
 
     // 持续动作默认共享编号，单次动作在实际进入时更新编号。
     public ActionIntent(CharacterAction action, uint sequence = 0)
     {
         Action = action;
         Sequence = sequence;
+        BodyMotion = default;
+        Elapsed = Duration = 0f;
+    }
+
+    // 将全身行为的片段与已用秒数交给动画层，停用恢复时可直接定位。
+    internal ActionIntent(CharacterAction action, CharacterMotion motion, float elapsed, float duration)
+    {
+        Action = action;
+        Sequence = 0;
+        BodyMotion = motion;
+        Duration = duration;
+        Elapsed = Mathf.Clamp(elapsed, 0f, duration);
     }
 }
 

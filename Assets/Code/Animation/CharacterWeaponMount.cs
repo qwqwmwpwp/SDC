@@ -14,7 +14,9 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     private WeaponGrips equipped;
     private float poseInfluence;
     private float aimInfluence;
+    private float leftGrip = 1f, rightGrip = 1f;
     public WeaponGrips Equipped => equipped;
+    internal Transform Chest => aim ? aim.data.chest : null;
     internal bool SupportsAim => equipped && equipped.AimAxis;
     internal bool NeedsAimPoint => isActiveAndEnabled && aim && SupportsAim && aimInfluence > 0f;
 
@@ -25,7 +27,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     private bool CanEquip(WeaponGrips prefab) => prefab && prefab.HasBothGrips() && HasHandTargets;
 
     // 在扣弹前固定当前模型最终求值后的枪口和躯干位置，以便事务换装时仍能完成本发。
-    internal bool TryCaptureShot(out CharacterShotOrigin origin)
+    internal bool TryCaptureShot(out WeaponShotOrigin origin)
     {
         origin = default;
         if (!isActiveAndEnabled || !equipped || !equipped.ShotView || !equipped.AimAxis)
@@ -36,9 +38,9 @@ public sealed class CharacterWeaponMount : MonoBehaviour
         if (!view.isActiveAndEnabled || !view.BoundItemId.IsValid || !muzzle)
             return false;
 
-        Transform chest = aim ? aim.data.chest : null;
+        Transform chest = Chest;
         Vector3 shoulder = chest ? chest.position : equipped.AimAxis.position;
-        origin = new CharacterShotOrigin(view.BoundItemId, new Pose(muzzle.position, muzzle.rotation), shoulder,
+        origin = new WeaponShotOrigin(view.BoundItemId, new Pose(muzzle.position, muzzle.rotation), shoulder,
             view.CaptureShotEffects());
         return true;
     }
@@ -62,7 +64,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
         Unequip();
         equipped = next;
         SyncWeaponMarkers();
-        SetPoseInfluence(poseInfluence, aimInfluence);
+        SetPoseInfluence(poseInfluence, aimInfluence, leftGrip, rightGrip);
     }
 
     // 先释放双手，再隐藏并销毁旧武器，防止本帧残留握姿或模型。
@@ -70,7 +72,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     {
         WeaponGrips previous = equipped;
         equipped = null;
-        SetPoseInfluence(poseInfluence, aimInfluence);
+        SetPoseInfluence(poseInfluence, aimInfluence, leftGrip, rightGrip);
         if (previous)
         {
             previous.gameObject.SetActive(false);
@@ -79,17 +81,19 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     }
 
     // 全身接管或无装备时释放双手，持枪时按动画层给出的整体权重恢复。
-    internal void SetPoseInfluence(float weight, float aimWeight)
+    internal void SetPoseInfluence(float weight, float aimWeight, float leftWeight = 1f, float rightWeight = 1f)
     {
         poseInfluence = weight;
         aimInfluence = aimWeight;
+        leftGrip = leftWeight;
+        rightGrip = rightWeight;
         if (aim && !NeedsAimPoint)
             aim.weight = 0f;
         float gripWeight = equipped && isActiveAndEnabled ? weight : 0f;
         if (leftArm)
-            leftArm.weight = gripWeight;
+            leftArm.weight = gripWeight * leftGrip;
         if (rightArm)
-            rightArm.weight = gripWeight;
+            rightArm.weight = gripWeight * rightGrip;
     }
 
     // 只有装备提供瞄准轴且输入管线提供有效世界目标时才施加瞄准修正。
@@ -137,5 +141,5 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     }
 
     // 挂点停用时立即释放手臂约束。
-    private void OnDisable() => SetPoseInfluence(poseInfluence, aimInfluence);
+    private void OnDisable() => SetPoseInfluence(poseInfluence, aimInfluence, leftGrip, rightGrip);
 }

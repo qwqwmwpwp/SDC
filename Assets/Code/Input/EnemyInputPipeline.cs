@@ -32,6 +32,11 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     public override void Collect(Vector3 characterForward, ref CharacterInputFrame frame)
     {
         float seconds = Time.deltaTime;
+        if (observedPlayer && observedPlayer.IsDead)
+        {
+            confirmation = 0f;
+            recognized = false;
+        }
         bool visible = Observe(characterForward);
         UpdateContact(visible, seconds);
         frame.WantsWalk = true;
@@ -65,10 +70,10 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     // 仅在视距、视锥与实体遮挡检查全部通过后发布新的目击位置。
     private bool Observe(Vector3 forward)
     {
-        if (!observedPlayer || !observedPlayer.isActiveAndEnabled) return false;
+        if (!observedPlayer || !observedPlayer.isActiveAndEnabled || observedPlayer.IsDead) return false;
         Transform target = observedPlayer.transform;
         Vector3 feet = target.position;
-        Vector3 point = feet + Vector3.up * TargetHeight;
+        Vector3 point = observedPlayer.ObservedPoint(feet + Vector3.up * TargetHeight);
         Vector3 eye = transform.position + Vector3.up * EyeHeight;
         Vector3 ray = point - eye;
         float distance = ray.magnitude;
