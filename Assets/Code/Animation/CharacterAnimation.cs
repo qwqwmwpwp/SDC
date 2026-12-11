@@ -11,8 +11,10 @@ internal sealed class CharacterAnimation
     private readonly ForwardRunTurn turn;
     private readonly CharacterRigPose pose;
     private readonly int[] hashes = new int[CharacterMotionLayers.MotionCount];
-    private bool wasAiming;
-    private float upperWeight, rigWeight = 1f;
+    private static readonly int RaiseTime = Animator.StringToHash(RifleRaiseMotion.TimeParameter);
+    private CharacterMotion upperMotion = CharacterMotion.Aim;
+    private float raisePhase, rigWeight = 1f;
+    internal bool IsShouldered => ready && animator.isActiveAndEnabled && raisePhase >= RifleRaiseMotion.ContactPhase;
     private bool checkedLayout, ready;
 
     // 缓存状态完整路径与起步相位，模型位移仍交给刚体。
@@ -83,13 +85,11 @@ internal sealed class CharacterAnimation
                 ground.ResetAfterTurn(false);
             }
             basePlayback.Update(body.BodyMotion, firstPose ? 0f : fadeTime, 0f, 0f, false, body.Elapsed, body.Duration);
-            wasAiming = false;
-            upperWeight = rigWeight = 0f;
+            raisePhase = rigWeight = 0f;
             animator.SetLayerWeight(Upper, 0f);
             pose?.Apply(0f, 0f);
             return;
         }
-        bool aiming = intent.IsAiming;
         float targetSpeed = intent.Motion.Velocity.magnitude;
         bool wasTurning = turn.IsPlaying;
         var special = turn.Select(intent, motion, forward, basePlayback, dt);
@@ -97,18 +97,40 @@ internal sealed class CharacterAnimation
             ground.ResetAfterTurn(special == CharacterMotion.RunForward);
         var target = special ?? SelectGroundMotion(intent, motion, targetSpeed, dt, turnTime, resistance);
         basePlayback.Update(target, fadeTime, stop.NormalizedTime, turn.NormalizedTime, targetSpeed > 0f);
-        if (aiming && !wasAiming)
-        {
-            AnimationPlaybackCommand.Observe(animator, Upper, CharacterMotion.Aim, CharacterMotion.Aim, false, 0f, 0f, 0f);
-            animator.Play(hashes[(int)CharacterMotion.Aim], Upper, 0f);
-        }
-        wasAiming = aiming;
-        float step = fadeTime > 0f ? dt / fadeTime : 1f;
         bool releasesWeapon = intent.UsesFullBody && intent.Base.Action != CharacterAction.Attack;
-        upperWeight = releasesWeapon ? 0f : Mathf.MoveTowards(upperWeight, aiming ? 1f : 0f, step);
+        float step = fadeTime > 0f ? dt / fadeTime : 1f;
         rigWeight = releasesWeapon ? 0f : Mathf.MoveTowards(rigWeight, 1f, step);
-        animator.SetLayerWeight(Upper, upperWeight);
-        pose?.Apply(rigWeight, upperWeight);
+        raisePhase = releasesWeapon ? 0f : Mathf.MoveTowards(raisePhase, intent.IsAiming ? 1f : 0f,
+            dt / RifleRaiseMotion.Duration);
+        ApplyWeaponPose();
+    }
+
+    // 抬起和放下共用同一采样进度，片尾接回抵肩待机。
+    private void ApplyWeaponPose()
+    {
+        var next = raisePhase >= 1f ? CharacterMotion.Aim : CharacterMotion.RifleRaise;
+        animator.SetFloat(RaiseTime, raisePhase);
+        if (next != upperMotion)
+        {
+            AnimationPlaybackCommand.Observe(animator, Upper, next, upperMotion, false, 0f, 0f, 0f);
+            animator.Play(hashes[(int)next], Upper, 0f);
+            upperMotion = next;
+        }
+        float shoulder = RifleRaiseMotion.ShoulderWeight(raisePhase);
+        animator.SetLayerWeight(Upper, shoulder);
+        pose?.Apply(rigWeight, shoulder);
+    }
+
+    // 换装和硬中断撤销本角色的抬枪进度以及尚在回落的模型后坐。
+    internal void ResetWeaponPose()
+    {
+        raisePhase = 0f;
+        if (pose?.WeaponMount) pose.WeaponMount.ClearKick();
+        if (ready && animator && animator.isActiveAndEnabled)
+        {
+            animator.SetLayerWeight(Upper, 0f);
+            animator.SetFloat(RaiseTime, 0f);
+        }
     }
 
     // 在普通地面移动时选择循环步态，并处理松键停步。
@@ -130,6 +152,7 @@ internal sealed class CharacterAnimation
     internal void Reset()
     {
         turn.Reset();
+        ResetWeaponPose();
         pose?.Apply(0f, 0f);
         if (ready && animator && animator.isActiveAndEnabled && animator.isInitialized)
             ResetLayers();

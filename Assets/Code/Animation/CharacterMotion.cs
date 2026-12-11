@@ -8,7 +8,7 @@ public enum CharacterMotion
     RunStopLeftFoot, RunStopRightFoot, Aim,
     RunTurnLeftLeftFoot, RunTurnLeftRightFoot, RunTurnRightLeftFoot, RunTurnRightRightFoot,
     KnockdownBack, KnockdownFront, GetUpBack, GetUpFront,
-    DeathBack, DeathFront, DeathSupine, DeathProne
+    DeathBack, DeathFront, DeathSupine, DeathProne, RifleRaise
 }
 
 // 保存动作时长，以及倒下进入低姿或起身离开低姿的片段秒数。
@@ -30,8 +30,8 @@ public struct InjuryMotionTiming
 public static class CharacterMotionLayers
 {
     public const int Base = 0, Upper = 1;
-    public const int MotionCount = (int)CharacterMotion.DeathProne + 1;
-    public const int BodyCount = MotionCount - (int)CharacterMotion.KnockdownBack;
+    public const int MotionCount = (int)CharacterMotion.RifleRaise + 1;
+    public const int BodyCount = (int)CharacterMotion.DeathProne + 1 - (int)CharacterMotion.KnockdownBack;
 
     // 仅在全身受伤与死亡片段的连续区间内查询姿势。
     public static bool IsBodyMotion(CharacterMotion motion) =>
@@ -50,8 +50,8 @@ public static class CharacterMotionLayers
     public static bool IsStop(CharacterMotion motion) =>
         motion == CharacterMotion.RunStopLeftFoot || motion == CharacterMotion.RunStopRightFoot;
 
-    // 瞄准只占上身，其余动作均位于基础层。
-    public static int Layer(CharacterMotion motion) => motion == CharacterMotion.Aim ? Upper : Base;
+    // 抵肩和抬枪占上身，其余动作位于基础层。
+    public static int Layer(CharacterMotion motion) => motion == CharacterMotion.Aim || motion == CharacterMotion.RifleRaise ? Upper : Base;
 
     // 判断状态是否使用公共四点步态时间轴。
     public static bool IsGait(CharacterMotion motion) =>

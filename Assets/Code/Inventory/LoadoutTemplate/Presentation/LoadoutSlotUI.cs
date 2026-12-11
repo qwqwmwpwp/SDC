@@ -19,7 +19,7 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private Color blockedColor = new Color(1f, .25f, .25f, .45f);
         private RectTransform rect;
         private Color normalColor;
-        private bool cachedColor, dragging, savedBlocksRaycasts, savedInteractable, hasPreview;
+        private bool cachedColor, dragging, hasPreview;
         private bool presentationVisible = true, visibleBlocksRaycasts, visibleInteractable;
         private float visibleAlpha;
         private LoadoutDragVisual interaction;
@@ -79,11 +79,34 @@ namespace RPG4.LoadoutTemplate
             SetFeedback(!hasPreview ? CellFeedback.Normal : preview.Value.Allowed ? CellFeedback.Allowed : CellFeedback.Blocked);
         }
 
+        // 由槽位接收指针事件，拖动层单独绘制当前物品。
         private void BindInteraction()
         {
             if (interaction == null)
-                interaction = new LoadoutDragVisual(this, RectTransform, () => Snapshot, () => Data, SetDragState);
+                interaction = new LoadoutDragVisual(this);
             interaction.Bind(Session);
+        }
+
+        // 以槽内图标的实际大小和位置创建随指针移动的图像，底板仍可接收落点。
+        internal RectTransform CreateDragIcon(RectTransform layer, Sprite sprite)
+        {
+            RectTransform source = icon != null ? icon.rectTransform : RectTransform;
+            var image = new GameObject("装备拖动图标", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            image.gameObject.layer = layer.gameObject.layer;
+            image.raycastTarget = false;
+            image.sprite = sprite;
+            image.preserveAspect = true;
+            if (icon != null)
+            {
+                image.color = icon.color;
+                image.material = icon.material;
+            }
+            var preview = image.rectTransform;
+            preview.SetParent(source, false);
+            preview.sizeDelta = source.rect.size;
+            preview.anchoredPosition = Vector2.zero;
+            preview.SetParent(layer, true);
+            return preview;
         }
 
         public void Apply(Sprite value)
@@ -144,26 +167,12 @@ namespace RPG4.LoadoutTemplate
             presentationVisible = value;
         }
 
+        // 绑定仍可更新槽内图标，拖动期间只暂停图标绘制。
         public void SetDragState(bool value)
         {
-            CacheComponents();
             if (dragging == value) return;
-            if (group != null)
-            {
-                if (value)
-                {
-                    savedBlocksRaycasts = group.blocksRaycasts;
-                    savedInteractable = group.interactable;
-                    group.blocksRaycasts = false;
-                    group.interactable = false;
-                }
-                else
-                {
-                    group.blocksRaycasts = presentationVisible && savedBlocksRaycasts;
-                    group.interactable = presentationVisible && savedInteractable;
-                }
-            }
             dragging = value;
+            if (icon != null) icon.enabled = !value;
         }
 
         private void CacheComponents()

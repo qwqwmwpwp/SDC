@@ -91,7 +91,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
             return;
         }
 
-        RefreshView(player.IsAiming);
+        RefreshView(player.UsesAimCamera);
     }
 
     // 更新镜头跟随和剩余后坐，供输入管线从本帧实际画面读取准星。

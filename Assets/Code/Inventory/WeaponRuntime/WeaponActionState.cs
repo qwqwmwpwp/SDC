@@ -13,33 +13,28 @@ namespace RPG4.Backpack.Equipment
     // 保留当次输入的边沿和持续状态，供审批与实际进入分别使用。
     public readonly struct WeaponActionInput
     {
-        public readonly bool FirePressed, FireHeld, AimHeld, ReloadPressed;
+        public readonly bool FirePressed, FireHeld, ReloadPressed;
 
         // 固定本次武器输入采样。
-        public WeaponActionInput(bool firePressed, bool fireHeld, bool aimHeld, bool reloadPressed)
+        public WeaponActionInput(bool firePressed, bool fireHeld, bool reloadPressed)
         {
             FirePressed = firePressed;
             FireHeld = fireHeld;
-            AimHeld = aimHeld;
             ReloadPressed = reloadPressed;
         }
     }
 
-    // 描述武器本次申请的动作、占用及姿态，空值表示没有合适的动作。
+    // 描述武器本次申请的动作和身体部位，空值表示没有合适的动作。
     public readonly struct WeaponActionPlan
     {
         public readonly WeaponActionKind Kind;
         public readonly WeaponActionParts Parts;
-        public readonly bool Aiming;
-        public readonly bool RequiresAim;
 
-        // 将姿态和占用与同一动作申请绑定。
-        public WeaponActionPlan(WeaponActionKind kind, WeaponActionParts parts, bool aiming, bool requiresAim = false)
+        // 将动作类型和占用部位绑定到同一次申请。
+        public WeaponActionPlan(WeaponActionKind kind, WeaponActionParts parts)
         {
             Kind = kind;
             Parts = parts;
-            Aiming = aiming;
-            RequiresAim = requiresAim;
         }
     }
 
@@ -72,6 +67,9 @@ namespace RPG4.Backpack.Equipment
 
         // 立即撤回当前动作及其尚未提交的攻击。
         public abstract void Cancel();
+
+        // 允许需要抵肩的武器在本帧姿态就绪后准备射击。
+        public virtual void PrepareShoulderedShot(double now, int frame) { }
 
         // 查询是否需要在当前帧采集枪口并提交一发射击。
         public virtual bool HasPendingShot(int frame) => false;

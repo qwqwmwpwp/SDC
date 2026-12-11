@@ -20,7 +20,7 @@ namespace RPG4.LoadoutTemplate
         public string Reason { get; }
     }
 
-    public enum LoadoutOperationChannel { Inventory, Loot, Runtime, Local, System }
+    public enum LoadoutOperationChannel { Inventory, Loot, Runtime, Local, System, FirearmShot }
 
     public readonly struct LoadoutOperationKey
     {

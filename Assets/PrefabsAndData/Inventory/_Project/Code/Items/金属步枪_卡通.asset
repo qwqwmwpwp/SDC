@@ -48,7 +48,6 @@ MonoBehaviour:
         equipmentType:
           name: GameItems.Equipment.Weapons.Rifle
         heldWeaponKind: 1
-        raiseWhenFiring: 0
         equipPrefab: {fileID: 6363982380300774935, guid: c684509302cd443e8b06edd346a89887, type: 3}
         socketAttachPoint: Hand_R_Socket
         modifiers: []

@@ -137,7 +137,6 @@ namespace RPG4.Backpack.Items
     {
         [SerializeField] private BackpackTag equipmentType; // 装备类型标签。
         [SerializeField] private HeldWeaponKind heldWeaponKind;
-        [SerializeField, Tooltip("开火期间强制举枪。")] private bool raiseWhenFiring;
         [SerializeField] private GameObject equipPrefab; // 装备时实例化的预制体。
         [SerializeField] private string socketAttachPoint; // 装备挂点名称，可为空串。
         [SerializeReference] private List<EquipModifier> modifiers = new List<EquipModifier>(); // 装备数值项列表。
@@ -148,14 +147,12 @@ namespace RPG4.Backpack.Items
 
         /// <summary>以装备类型、预制体、挂点与数值项集合构造，数值项会被逐个深拷贝。</summary>
         public EquipmentFragment(BackpackTag equipmentType, GameObject equipPrefab, string socketAttachPoint,
-            IEnumerable<EquipModifier> modifiers, HeldWeaponKind heldWeaponKind = HeldWeaponKind.None,
-            bool raiseWhenFiring = false) : base(FragmentTags.EquipmentFragment)
+            IEnumerable<EquipModifier> modifiers, HeldWeaponKind heldWeaponKind = HeldWeaponKind.None) : base(FragmentTags.EquipmentFragment)
         {
             if (modifiers == null) throw new ArgumentNullException(nameof(modifiers));
             this.equipmentType = equipmentType;
             this.equipPrefab = equipPrefab;
             this.heldWeaponKind = heldWeaponKind;
-            this.raiseWhenFiring = raiseWhenFiring;
             this.socketAttachPoint = socketAttachPoint ?? string.Empty;
             this.modifiers = CopyModifiers(modifiers);
         }
@@ -163,7 +160,6 @@ namespace RPG4.Backpack.Items
         public BackpackTag EquipmentType => equipmentType; // 装备类型标签。
 
         public HeldWeaponKind HeldWeaponKind => heldWeaponKind;
-        public bool RaiseWhenFiring => raiseWhenFiring;
 
         public GameObject EquipPrefab => equipPrefab; // 装备时实例化的预制体。
 
@@ -183,7 +179,7 @@ namespace RPG4.Backpack.Items
         // 复制手持行为、表现资源和装备数值配置。
         public override ItemFragment DeepCopy()
         {
-            return new EquipmentFragment(equipmentType, equipPrefab, socketAttachPoint, modifiers, heldWeaponKind, raiseWhenFiring);
+            return new EquipmentFragment(equipmentType, equipPrefab, socketAttachPoint, modifiers, heldWeaponKind);
         }
 
         /// <inheritdoc/>

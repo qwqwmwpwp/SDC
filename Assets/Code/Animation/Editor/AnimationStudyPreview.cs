@@ -145,6 +145,7 @@ internal sealed class AnimationStudyPreview : IDisposable
         controller.SetSpeed(frame.speed);
         controller.SetFloat(AnimationStudyClip.StopTime, frame.stopTime);
         if (clip.version >= 3) controller.SetFloat(AnimationStudyClip.TurnTime, frame.turnTime);
+        if (clip.version >= 5) controller.SetFloat(AnimationStudyClip.RaiseTime, frame.raiseTime);
         controller.SetLayerWeight(1, frame.upperWeight);
     }
 

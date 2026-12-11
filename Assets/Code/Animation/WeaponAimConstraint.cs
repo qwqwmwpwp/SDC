@@ -13,6 +13,7 @@ public struct WeaponAimData : IAnimationJobData
     public Transform chest, mount;
     [SyncSceneToStream] public Transform axis;
     [SyncSceneToStream, HideInInspector] public Vector3 worldTarget;
+    [SyncSceneToStream, HideInInspector] public float shoulderWeight, targetWeight, recoil;
     [SyncSceneToStream, Range(0f, 1f)] public float pitchShare, yawShare;
     [SyncSceneToStream, Range(0f, 90f)] public float maxChestYaw;
 
@@ -35,7 +36,7 @@ public struct WeaponAimJob : IWeightedAnimationJob
     public ReadWriteTransformHandle chest, mount;
     public ReadOnlyTransformHandle axis;
     public Vector3Property target;
-    public FloatProperty pitchShare, yawShare, maxChestYaw;
+    public FloatProperty pitchShare, yawShare, maxChestYaw, shoulderWeight, targetWeight, recoil;
     public FloatProperty jobWeight { get; set; }
 
     // 角色根运动继续由刚体控制。
@@ -53,6 +54,15 @@ public struct WeaponAimJob : IWeightedAnimationJob
             return;
         }
 
+        float aimWeight = weight * targetWeight.Get(stream);
+        if (aimWeight > 0f) AimAtTarget(stream, aimWeight);
+        else AnimationRuntimeUtils.PassThrough(stream, chest);
+        ApplyStockPose(stream, weight);
+    }
+
+    // 先绕枪托标定点完成瞄准，抬枪和后坐共用随后求值的武器轴。
+    private void AimAtTarget(AnimationStream stream, float weight)
+    {
         Vector3 point = target.Get(stream);
         axis.GetGlobalTR(stream, out Vector3 pivot, out Quaternion orientation);
         Vector3 desired = point - pivot;
@@ -71,6 +81,21 @@ public struct WeaponAimJob : IWeightedAnimationJob
         Quaternion correction = Quaternion.Slerp(Quaternion.identity, residual, weight);
         mount.GetGlobalTR(stream, out Vector3 position, out Quaternion rotation);
         mount.SetGlobalTR(stream, pivot + correction * (position - pivot), correction * rotation);
+    }
+
+    // 低持时枪托向下向前，抵肩后沿枪轴后移并绕枪托轻抬枪口，双腕随后解算。
+    private void ApplyStockPose(AnimationStream stream, float weight)
+    {
+        float lowered = (1f - shoulderWeight.Get(stream)) * weight;
+        float kick = recoil.Get(stream) * weight;
+        axis.GetGlobalTR(stream, out Vector3 pivot, out Quaternion basis);
+        Vector3 forward = basis * Vector3.forward;
+        Vector3 right = Vector3.Cross(Vector3.up, forward);
+        if (right.sqrMagnitude < 0.0001f) right = basis * Vector3.right;
+        Quaternion pitch = Quaternion.AngleAxis(18f * lowered - 3f * kick, right.normalized);
+        Vector3 offset = Vector3.down * (0.085f * lowered) + forward * (0.035f * lowered - 0.035f * kick);
+        mount.GetGlobalTR(stream, out Vector3 position, out Quaternion rotation);
+        mount.SetGlobalTR(stream, pivot + pitch * (position - pivot) + offset, pitch * rotation);
     }
 
     // 绕世界竖轴分担水平角，再绕修正后的横轴分担仰俯角，保留动画原有的侧倾。
@@ -100,6 +125,9 @@ public sealed class WeaponAimBinder : AnimationJobBinder<WeaponAimJob, WeaponAim
             axis = ReadOnlyTransformHandle.Bind(animator, data.axis),
             target = Vector3Property.Bind(animator, component,
                 ConstraintsUtils.ConstructConstraintDataPropertyName(nameof(data.worldTarget))),
+            shoulderWeight = BindFloat(animator, component, nameof(data.shoulderWeight)),
+            targetWeight = BindFloat(animator, component, nameof(data.targetWeight)),
+            recoil = BindFloat(animator, component, nameof(data.recoil)),
             pitchShare = BindFloat(animator, component, nameof(data.pitchShare)),
             yawShare = BindFloat(animator, component, nameof(data.yawShare)),
             maxChestYaw = BindFloat(animator, component, nameof(data.maxChestYaw))

@@ -11,7 +11,7 @@ public sealed class CharacterCommand
     public bool WantsAim => current.WantsAim;
     public bool WantsWalk => current.WantsWalk;
     internal WeaponActionInput WeaponInput => new WeaponActionInput(
-        current.FirePressed, current.FireHeld, current.WantsAim, current.ReloadPressed);
+        current.FirePressed, current.FireHeld, current.ReloadPressed);
 
     // 在所有管线登记完毕后发布本帧输入。
     public void Apply(CharacterInputFrame frame) => current = frame;

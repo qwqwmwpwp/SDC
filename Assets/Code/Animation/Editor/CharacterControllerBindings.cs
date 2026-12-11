@@ -24,6 +24,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         path.EndsWith(".controller", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".gaitcycle", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".supportclip", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".riflepose", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".bodymotion", StringComparison.OrdinalIgnoreCase) ||
         path == AssetDatabase.GUIDToAssetPath(PlayerPrefabGuid);
 
@@ -162,10 +163,11 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             return "模型缺少可解析的 Animator Controller。";
         var layers = controller.layers;
         var parameters = controller.parameters;
-        if (layers.Length != 2 || parameters.Length != 2 ||
+        if (layers.Length != 2 || parameters.Length != 3 ||
+            !parameters.Any(p => p.name == RifleRaiseMotion.TimeParameter && p.type == AnimatorControllerParameterType.Float) ||
             !parameters.Any(p => p.name == CharacterMotionLayers.StopTime && p.type == AnimatorControllerParameterType.Float) ||
             !parameters.Any(p => p.name == CharacterMotionLayers.TurnTime && p.type == AnimatorControllerParameterType.Float))
-            return "需要基础层、上身层与停步、掉头两个浮点时间参数。";
+            return "需要基础层、上身层与停步、掉头、抬枪三个浮点时间参数。";
         for (int i = 0; i < layers.Length; i++)
         {
             var layer = layers[i];
@@ -189,7 +191,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
                 if (problem != null)
                     return $"动画状态 {name}.{motion}：{problem}";
             }
-            if (children.Length != (upper ? 1 : CharacterMotionLayers.MotionCount - 1))
+            if (children.Length != (upper ? 2 : CharacterMotionLayers.MotionCount - 2))
                 return $"角色动画层 {name} 的状态数量不匹配。";
         }
         markers = GaitCycleImporter.ReferenceMarkers(referencePath);
@@ -206,15 +208,20 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         var clip = state.motion as AnimationClip;
         bool stop = CharacterMotionLayers.IsStop(motion);
         bool turn = CharacterMotionLayers.IsTurn(motion);
-        if (!clip || state.speed != 1f || state.timeParameterActive != (stop || turn) ||
+        bool raise = motion == CharacterMotion.RifleRaise;
+        if (!clip || state.speed != 1f || state.timeParameterActive != (stop || turn || raise) ||
+            (raise && state.timeParameter != RifleRaiseMotion.TimeParameter) ||
             (turn && state.timeParameter != CharacterMotionLayers.TurnTime) ||
             (stop && state.timeParameter != CharacterMotionLayers.StopTime) || state.speedParameterActive ||
             state.cycleOffset != 0f || state.cycleOffsetParameterActive || state.mirror || state.mirrorParameterActive)
             return "需绑定正常速度、无镜像、无循环偏移的动画片段。";
         var left = AnimationUtility.GetEditorCurve(clip, FootSupportClip.Left);
         var right = AnimationUtility.GetEditorCurve(clip, FootSupportClip.Right);
-        if (motion == CharacterMotion.Aim)
+        if (raise || motion == CharacterMotion.Aim)
         {
+            if (raise && (!(AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(clip)) is RifleRaiseImporter) ||
+                clip.isLooping || !Mathf.Approximately(clip.length, RifleRaiseMotion.Duration)))
+                return "抬枪状态必须使用时长与抵肩标定一致的非循环步枪抬枪片段。";
             if (left != null || right != null)
                 return "瞄准片段不能包含左右脚支撑曲线，双脚支撑由基础层驱动。";
             // 开启写入默认值，Animation Rigging 才能在瞄准时同步脚本设置的双臂权重。

@@ -26,6 +26,10 @@ public sealed class CharacterEquipment : MonoBehaviour
     public WeaponActionState CurrentWeapon { get; private set; }
     public event Action WeaponChanged;
 
+    // 读取当前手持枪在本角色库存中的有弹兼容备用匣数。
+    internal int CountSpareMagazines() => CurrentWeapon is FirearmActionState firearm
+        ? firearmInventory.CountSpareMagazines(firearm.Item) : 0;
+
     // 向本角色装备数据端提交选槽请求，沿用装备事务的校验与失败原因。
     internal bool TrySelectWeapon(LoadoutSlotId slot, out string error)
     {
@@ -133,7 +137,7 @@ public sealed class CharacterEquipment : MonoBehaviour
         switch (definition.HeldWeaponKind)
         {
             case HeldWeaponKind.Firearm:
-                return new FirearmActionState(item, firearmInventory, definition.RaiseWhenFiring);
+                return new FirearmActionState(item, firearmInventory);
             default:
                 throw new InvalidOperationException("未实现的手持行为：" + definition.HeldWeaponKind);
         }

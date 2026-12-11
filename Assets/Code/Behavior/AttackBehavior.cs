@@ -10,10 +10,8 @@ internal sealed class AttackBehavior : BehaviorBase
     private ulong speedHandle;
     private Application active;
     private bool firstUpdate;
-    private int enteredFrame;
     public override ActionIntent Animation => new ActionIntent(CharacterAction.Attack);
-    public override bool UsesAimPose => active != null && (active.Plan.RequiresAim ||
-        command.WantsAim || enteredFrame == Time.frameCount && active.Plan.Aiming);
+    public override bool UsesAimPose => active != null && (active.Plan.Kind == WeaponActionKind.Attack || command.WantsAim);
     public override Vector3 FacingOverride => UsesAimPose ? command.ViewForward : Vector3.zero;
     public override MotionTarget Motion => new MotionTarget(Vector3.zero, FacingOverride);
     internal bool HasPendingShot => active != null && active.Weapon == equipment.CurrentWeapon &&
@@ -81,7 +79,6 @@ internal sealed class AttackBehavior : BehaviorBase
     {
         active = (Application)approved;
         firstUpdate = true;
-        enteredFrame = Time.frameCount;
     }
 
     // 随当前武器姿态交接速度覆盖，并把已批准的输入交给武器。
@@ -99,9 +96,16 @@ internal sealed class AttackBehavior : BehaviorBase
         {
             firstUpdate = false;
             input = new WeaponActionInput(active.Input.FirePressed || input.FirePressed, input.FireHeld,
-                input.AimHeld, active.Input.ReloadPressed || input.ReloadPressed);
+                active.Input.ReloadPressed || input.ReloadPressed);
         }
         active.Weapon.Run(Time.timeAsDouble, Time.frameCount, input, active.Plan);
+    }
+
+    // 抵肩帧只向仍占用上身的原武器交付射击许可。
+    internal void PrepareShoulderedShot()
+    {
+        if (active != null && active.Weapon == equipment.CurrentWeapon)
+            active.Weapon.PrepareShoulderedShot(Time.timeAsDouble, Time.frameCount);
     }
 
     // 先撤回角色侧许可，再取消武器待提交效果，允许取消回调同步重入。

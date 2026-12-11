@@ -14,10 +14,12 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     private WeaponGrips equipped;
     private float poseInfluence;
     private float aimInfluence;
+    private float kick;
+    private double kickTime;
     private float leftGrip = 1f, rightGrip = 1f;
     public WeaponGrips Equipped => equipped;
     internal Transform Chest => aim ? aim.data.chest : null;
-    internal bool SupportsAim => equipped && equipped.AimAxis;
+    internal bool SupportsAim => isActiveAndEnabled && aim && aim.isActiveAndEnabled && equipped && equipped.AimAxis;
     internal bool NeedsAimPoint => isActiveAndEnabled && aim && SupportsAim && aimInfluence > 0f;
 
     // 两侧腕部约束均需配置可独立写入的目标。
@@ -70,6 +72,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     // 先释放双手，再隐藏并销毁旧武器，防止本帧残留握姿或模型。
     public void Unequip()
     {
+        ClearKick();
         WeaponGrips previous = equipped;
         equipped = null;
         SetPoseInfluence(poseInfluence, aimInfluence, leftGrip, rightGrip);
@@ -87,8 +90,12 @@ public sealed class CharacterWeaponMount : MonoBehaviour
         aimInfluence = aimWeight;
         leftGrip = leftWeight;
         rightGrip = rightWeight;
-        if (aim && !NeedsAimPoint)
-            aim.weight = 0f;
+        if (aim)
+        {
+            aim.weight = equipped && SupportsAim && isActiveAndEnabled ? weight : 0f;
+            aim.data.shoulderWeight = aimWeight;
+            aim.data.targetWeight = 0f;
+        }
         float gripWeight = equipped && isActiveAndEnabled ? weight : 0f;
         if (leftArm)
             leftArm.weight = gripWeight * leftGrip;
@@ -101,7 +108,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     {
         if (!aim)
             return;
-        aim.weight = NeedsAimPoint && point.HasValue ? aimInfluence : 0f;
+        aim.data.targetWeight = NeedsAimPoint && point.HasValue ? aimInfluence : 0f;
         if (point.HasValue)
             aim.data.worldTarget = point.Value;
     }
@@ -113,8 +120,26 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     // 采集本帧武器在挂点内的位移和旋转，随后胸部动画同时带动武器和双手目标。
     private void Update()
     {
-        if (equipped)
-            SyncWeaponMarkers();
+        if (!equipped) return;
+        SyncWeaponMarkers();
+        if (aim) aim.data.recoil = RemainingKick();
+    }
+
+    // 每发只在实际提交成功后叠加一次，限制连发最大偏移。
+    internal void Kick()
+    {
+        kick = Mathf.Min(1.5f, RemainingKick() + 1f);
+        kickTime = Time.timeAsDouble;
+    }
+
+    // 按秒衰减，使不同帧率的回位速度一致。
+    private float RemainingKick() => kick * Mathf.Exp(-16f * (float)(Time.timeAsDouble - kickTime));
+
+    // 释放旧枪或角色姿态时立即清除残余后坐。
+    internal void ClearKick()
+    {
+        kick = 0f;
+        if (aim) aim.data.recoil = 0f;
     }
 
     // 待 Animator 和双臂 IK 完成后恢复持握手形，防止步态动画把指节带过护木。

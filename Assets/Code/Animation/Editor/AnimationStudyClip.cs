@@ -22,6 +22,8 @@ internal sealed class AnimationStudyClip
 
     internal static readonly int TurnTime = Animator.StringToHash(CharacterMotionLayers.TurnTime);
 
+    internal static readonly int RaiseTime = Animator.StringToHash(RifleRaiseMotion.TimeParameter);
+
     // 从绑定的控制器和原始导入模型生成可搬迁的片段头。
     internal static AnimationStudyClip Create(Transform root, Animator animator)
     {
@@ -46,7 +48,7 @@ internal sealed class AnimationStudyClip
             throw new InvalidOperationException("模型需来自根节点带 Animator 的导入模型，控制器需为项目资源。");
         var clip = new AnimationStudyClip
         {
-            version = 4, visibleStart = -1, states = new string[CharacterMotionLayers.MotionCount],
+            version = 5, visibleStart = -1, states = new string[CharacterMotionLayers.MotionCount],
             controllerGuid = AssetDatabase.AssetPathToGUID(controllerPath), modelGuid = AssetDatabase.AssetPathToGUID(modelPath),
             controllerRevision = AssetDatabase.GetAssetDependencyHash(controllerPath).ToString(),
             modelRevision = AssetDatabase.GetAssetDependencyHash(modelPath).ToString(),
@@ -68,8 +70,9 @@ internal sealed class AnimationStudyClip
     internal void Validate()
     {
         int stateCount = version < 3 ? (int)CharacterMotion.Aim + 1 :
-            version == 3 ? (int)CharacterMotion.RunTurnRightRightFoot + 1 : CharacterMotionLayers.MotionCount;
-        if (version < 1 || version > 4 || states == null || states.Length != stateCount ||
+            version == 3 ? (int)CharacterMotion.RunTurnRightRightFoot + 1 :
+            version == 4 ? (int)CharacterMotion.DeathProne + 1 : CharacterMotionLayers.MotionCount;
+        if (version < 1 || version > 5 || states == null || states.Length != stateCount ||
             frames == null || visibleStart < 0 || visibleStart >= frames.Count || switches == null)
             throw new InvalidDataException("片段版本或帧范围无效。");
         for (int i = 0; i < states.Length; i++)
@@ -85,6 +88,7 @@ internal sealed class AnimationStudyClip
             if (frame.firstSwitch != cursor || frame.switchCount < 0 || frame.switchCount > switches.Count - cursor ||
                 !double.IsFinite(frame.time) || frame.time < priorTime || !float.IsFinite(frame.delta) || frame.delta < 0f ||
                 !float.IsFinite(frame.speed) || !float.IsFinite(frame.upperWeight) || !float.IsFinite(frame.stopTime) ||
+                !float.IsFinite(frame.raiseTime) || frame.raiseTime < 0f || frame.raiseTime > 1f ||
                 !float.IsFinite(frame.turnTime) || frame.turnTime < 0f || frame.turnTime > 1f ||
                 !float.IsFinite(frame.position.sqrMagnitude) || !float.IsFinite(Quaternion.Dot(frame.rotation, frame.rotation)))
                 throw new InvalidDataException("片段时间或切换范围无效。");
@@ -183,7 +187,7 @@ internal struct StudyFrame
 {
     public int sourceFrame, firstSwitch, switchCount;
     public double time;
-    public float delta, speed, stopTime, turnTime, upperWeight;
+    public float delta, speed, stopTime, turnTime, raiseTime, upperWeight;
     public Vector3 position;
     public Quaternion rotation;
     public StudyLayer body, upper;

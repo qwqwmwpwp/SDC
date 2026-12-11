@@ -51,7 +51,7 @@ public class Player : MonoBehaviour
     private bool waitForTriggerRelease;
     private CharacterPhysics characterPhysics;
     private CharacterAnimation characterAnimation;
-    internal bool IsAiming { get; private set; } // 保存本帧生效结果，供未被输入管线刷新的跟随镜头读取。
+    internal bool UsesAimCamera { get; private set; } // 保存本帧生效结果，供未被输入管线刷新的跟随镜头读取。
     public bool IsDead { get; private set; }
     public BehaviorSlots CurrentBehaviors => behaviorSystem?.Current ?? default;
     public CharacterRigPose RigPose => rigPose;
@@ -96,10 +96,12 @@ public class Player : MonoBehaviour
         behaviorSystem.Update();
         if (!isActiveAndEnabled) return;
         var intent = new CharacterIntent(behaviorSystem.Current);
-        IsAiming = intent.IsAiming;
+        UsesAimCamera = command.WantsAim && intent.IsAiming;
         characterPhysics.Target = intent.Motion;
         characterAnimation?.Apply(intent, characterPhysics.ReadMotion(), characterPhysics.Forward,
             Time.deltaTime, poseFadeTime, turnBlendTime, resistance);
+        if (AllowsWeapon && characterAnimation?.IsShouldered == true && WeaponMount && WeaponMount.SupportsAim)
+            attack.PrepareShoulderedShot();
         if (!IsDead) UpdateViewAndAimPoint();
     }
 
@@ -115,7 +117,7 @@ public class Player : MonoBehaviour
         {
             if (!pipeline || !pipeline.isActiveAndEnabled) continue;
             Ray? line = null;
-            pipeline.AfterBehaviorUpdate(transform, IsAiming, needsAimPoint, needsSightLine, ref point, ref line);
+            pipeline.AfterBehaviorUpdate(transform, UsesAimCamera, needsAimPoint, needsSightLine, ref point, ref line);
             if (line.HasValue)
             {
                 sightLine = line;
@@ -135,8 +137,11 @@ public class Player : MonoBehaviour
         if (!AllowsWeapon || sightFrame != frame || !sightLine.HasValue || !attack.HasPendingShot) return;
         CharacterInputPipeline view = shotView;
         sightFrame = -1;
-        if (equipment.TryFire(frame, sightLine.Value, health, out WeaponShot shot) && view && view.isActiveAndEnabled)
-            view.ApplyShotRecoil(shot);
+        if (!equipment.TryFire(frame, sightLine.Value, health, out WeaponShot shot)) return;
+        // 扣弹及命中回调可能换枪或触发受击，旧枪的后坐不能落到新姿势上。
+        if (AllowsWeapon && equipment.CurrentWeapon?.ItemId == shot.WeaponId && WeaponMount)
+            WeaponMount.Kick();
+        if (view && view.isActiveAndEnabled) view.ApplyShotRecoil(shot);
     }
 
     // 倒地期间让观察者跟踪骨骼上的胸部位置，保持卧姿也能被瞄准。
@@ -167,7 +172,8 @@ public class Player : MonoBehaviour
         else if (!frame.FireHeld || frame.FirePressed)
             waitForTriggerRelease = false;
         bool stunned = !AllowsWeapon;
-        if (weaponUnavailable || waitForTriggerRelease || stunned)
+        if (weaponUnavailable || waitForTriggerRelease || stunned || !WeaponMount ||
+            !WeaponMount.SupportsAim || characterAnimation == null)
             frame.FirePressed = frame.FireHeld = false;
         if (weaponUnavailable || stunned)
             frame.ReloadPressed = false;
@@ -186,9 +192,10 @@ public class Player : MonoBehaviour
     // 当帧撤回所有待发、瞄准和换弹请求，硬直结束后重新按当前输入申请。
     internal void InterruptWeaponActions()
     {
+        characterAnimation?.ResetWeaponPose();
         command.CancelWeaponInput();
         sightFrame = -1;
-        IsAiming = false;
+        UsesAimCamera = false;
         behaviorSystem?.Cancel(attack);
         behaviorSystem?.Cancel(aim);
     }
@@ -250,7 +257,8 @@ public class Player : MonoBehaviour
         command.Clear();
         characterPhysics.Target = default;
         sightFrame = -1;
-        IsAiming = false;
+        UsesAimCamera = false;
+        characterAnimation?.ResetWeaponPose();
         rigPose.ClearHit();
         rigPose.Apply(0f, 0f);
         behaviorSystem.TakeOver(behavior.Takeover);
@@ -293,7 +301,7 @@ public class Player : MonoBehaviour
         waitForTriggerRelease = true;
         sightFrame = -1;
         behaviorSystem?.Stop();
-        IsAiming = false;
+        UsesAimCamera = false;
         command.Clear();
         if (characterPhysics != null)
         {

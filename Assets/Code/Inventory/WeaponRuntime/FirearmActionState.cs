@@ -11,9 +11,9 @@ namespace RPG4.Backpack.Equipment
     public sealed class FirearmActionState : WeaponActionState
     {
         private readonly IFirearmInventory inventory;
-        private readonly bool raiseWhenFiring;
         private WeaponActionKind action;
         private int lastRunFrame = -1;
+        private bool shotRequested;
         private int pendingFrame = -1;
         private ulong pendingRevision;
         private bool pendingSustained;
@@ -29,14 +29,14 @@ namespace RPG4.Backpack.Equipment
         private WeaponDefinitionFragment Definition => Item.WeaponState.Definition;
         public WeaponReloadStage ReloadStage { get; private set; }
         public float ReloadPhase { get; private set; }
+        public double ReloadStartedAt => reloadStarted;
         public string LastReloadError { get; private set; }
 
-        // 绑定枪械的库存事务端与开火姿态配置。
-        public FirearmActionState(RuntimeItem item, IFirearmInventory inventory, bool raiseWhenFiring)
+        // 绑定枪械的库存事务端。
+        public FirearmActionState(RuntimeItem item, IFirearmInventory inventory)
             : base(item)
         {
             this.inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
-            this.raiseWhenFiring = raiseWhenFiring;
             if (item.WeaponState == null) throw new ArgumentException("缺少枪械持久状态。", nameof(item));
             Definition.Validate();
         }
@@ -45,22 +45,21 @@ namespace RPG4.Backpack.Equipment
         public override WeaponActionPlan Describe(double now, WeaponActionInput input)
         {
             if (action == WeaponActionKind.Reload || committing) return default;
-            if (input.ReloadPressed && (CanChamber() || inventory.HasCompatibleMagazine(Item)))
-                return new WeaponActionPlan(WeaponActionKind.Reload, WeaponActionParts.UpperBody, false);
+            if (WantsReload(input))
+                return new WeaponActionPlan(WeaponActionKind.Reload, WeaponActionParts.UpperBody);
             if (action == WeaponActionKind.Attack || !CanFire(now, input)) return default;
-            return new WeaponActionPlan(WeaponActionKind.Attack, WeaponActionParts.UpperBody,
-                raiseWhenFiring || input.AimHeld, raiseWhenFiring);
+            return new WeaponActionPlan(WeaponActionKind.Attack, WeaponActionParts.UpperBody);
         }
 
         // 在换弹、射击收势或仍有弹的连发等待期间保持当前占用。
         public override bool CanContinue(double now, WeaponActionInput input)
         {
             if (action == WeaponActionKind.Reload) return true;
-            return action == WeaponActionKind.Attack && (pendingFrame >= 0 || now < attackEnds
+            return action == WeaponActionKind.Attack && (shotRequested || pendingFrame >= 0 || now < attackEnds
                 || input.FireHeld && Definition.FireMode == WeaponFireMode.Automatic && inventory.CanFire(ItemId));
         }
 
-        // 校验并推进获准动作，开火只准备本帧的一发，扣弹留给最终姿态求值后。
+        // 推进换弹或锁存一发扳机请求，点射松键后仍保留至抵肩。
         public override void Run(double now, int frame, WeaponActionInput input, WeaponActionPlan plan)
         {
             if (frame <= lastRunFrame || committing || plan.Parts != WeaponActionParts.UpperBody) return;
@@ -74,22 +73,36 @@ namespace RPG4.Backpack.Equipment
             }
             if (plan.Kind != WeaponActionKind.Attack || action == WeaponActionKind.Reload) return;
             if (!input.FireHeld || input.FirePressed) shotDuringHold = false;
-            if (!CanFire(now, input)) return;
+            if (WantsReload(input))
+            {
+                shotRequested = false;
+                return;
+            }
+            if (shotRequested || !CanFire(now, input)) return;
             if (action == WeaponActionKind.None)
             {
                 ActionRevision++;
                 action = WeaponActionKind.Attack;
             }
+            shotRequested = true;
             pendingSustained = input.FireHeld && !input.FirePressed && shotDuringHold;
-            pendingFrame = frame;
-            pendingRevision = ActionRevision;
-            shotTime = now;
         }
 
         // 按开火模式、射速时间点及此枪当前的持久弹药状态检查本发。
         private bool CanFire(double now, WeaponActionInput input)
             => (input.FirePressed || input.FireHeld && Definition.FireMode == WeaponFireMode.Automatic)
                 && now >= nextShotTime && inventory.CanFire(ItemId);
+
+        // 角色在本帧抵肩后才将锁存请求转为一次可提交射击。
+        public override void PrepareShoulderedShot(double now, int frame)
+        {
+            if (!shotRequested || lastRunFrame != frame || action != WeaponActionKind.Attack) return;
+            shotRequested = false;
+            if (now < nextShotTime || !inventory.CanFire(ItemId)) return;
+            pendingRevision = ActionRevision;
+            pendingFrame = frame;
+            shotTime = now;
+        }
 
         // 本帧的同一次动作尚未被中断或提交时才需要采集枪口。
         public override bool HasPendingShot(int frame) => pendingFrame == frame && pendingFrame >= 0
@@ -123,6 +136,10 @@ namespace RPG4.Backpack.Equipment
             }
             finally { committing = false; }
         }
+
+        // 换弹能够获准时优先撤销等待抵肩的点射，两处审批共用同一条件。
+        private bool WantsReload(WeaponActionInput input) =>
+            input.ReloadPressed && (CanChamber() || inventory.HasCompatibleMagazine(Item));
 
         // 检查当前空膛是否可以直接由已装弹匣供弹。
         private bool CanChamber() => FirearmAmmoRules.CanChamber(Item.WeaponState, inventory.Catalog);
@@ -199,6 +216,7 @@ namespace RPG4.Backpack.Equipment
             ActionRevision++;
             action = WeaponActionKind.None;
             pendingFrame = -1;
+            shotRequested = false;
             attackEnds = 0d;
             shotDuringHold = false;
             selectedMagazine = ItemId.None;

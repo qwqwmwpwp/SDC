@@ -1,0 +1,10 @@
+{
+  "sourceGuid": "05e5a6f95e54211419bddad99be2e1f9",
+  "sourceClipId": 7400002,
+  "keys": [
+    { "frame": 0, "spine": 5, "shoulder": -7, "arm": 14, "elbow": 9 },
+    { "frame": 3, "spine": 3, "shoulder": -4, "arm": 9, "elbow": 4 },
+    { "frame": 7, "spine": -1, "shoulder": 1, "arm": -1, "elbow": -1 },
+    { "frame": 9, "spine": 0, "shoulder": 0, "arm": 0, "elbow": 0 }
+  ]
+}

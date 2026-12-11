@@ -22,10 +22,23 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
         if (!IsEquipped(weapon.ItemId)) return false;
         foreach (RuntimeItem item in role.EnumerateOwnedRootItems())
         {
-            if (item.MagazineState?.RoundCount > 0 && AcceptsMagazine(weapon, item)) return true;
+            if (IsLoadedCompatibleMagazine(weapon, item)) return true;
         }
         return false;
     }
+
+    // 统计角色持有的独立有弹兼容匣，与换弹申请共用适配规则。
+    internal int CountSpareMagazines(RuntimeItem weapon)
+    {
+        int count = 0;
+        foreach (RuntimeItem item in role.EnumerateOwnedRootItems())
+            if (IsLoadedCompatibleMagazine(weapon, item)) count++;
+        return count;
+    }
+
+    // 排除空匣与不兼容物品，枚举方负责限定所属角色和独立物品。
+    private bool IsLoadedCompatibleMagazine(RuntimeItem weapon, RuntimeItem item) =>
+        item.MagazineState?.RoundCount > 0 && AcceptsMagazine(weapon, item);
 
     // 开始换弹时按弹量优先、同量沿库存顺序逐个预检交换。
     public bool TrySelectReloadMagazine(RuntimeItem weapon, out ItemId magazineId)

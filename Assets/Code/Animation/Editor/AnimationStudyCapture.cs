@@ -61,7 +61,7 @@ internal sealed class AnimationStudyCapture : IDisposable
             delta = animator.updateMode == AnimatorUpdateMode.UnscaledTime ? Time.unscaledDeltaTime : Time.deltaTime,
             speed = animator.speed, position = root.position, rotation = root.rotation,
             stopTime = animator.GetFloat(AnimationStudyClip.StopTime), turnTime = animator.GetFloat(AnimationStudyClip.TurnTime),
-            upperWeight = animator.GetLayerWeight(1),
+            raiseTime = animator.GetFloat(AnimationStudyClip.RaiseTime), upperWeight = animator.GetLayerWeight(1),
             body = StudyLayer.Read(animator, 0), upper = StudyLayer.Read(animator, 1)
         };
         // 观察期间仅保留最近稳定帧及后续过渡，以便从混合中间开始录制。

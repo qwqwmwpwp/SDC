@@ -10,7 +10,9 @@ namespace RPG4.LoadoutTemplate
     internal sealed class LoadoutDragVisual : IDisposable
     {
         private readonly MonoBehaviour host;
-        private readonly RectTransform rect;
+        private readonly LoadoutSlotUI slot;
+        private RectTransform rect;
+        private Quaternion slotIconRotation;
         private readonly Func<ContainerDisplaySnapshot> readSnapshot;
         private readonly Func<ItemDisplaySnapshot> readItem;
         private readonly Action<bool> setDragging;
@@ -33,7 +35,8 @@ namespace RPG4.LoadoutTemplate
         private int pointerId;
         private Vector2 lastPosition;
 
-        internal LoadoutDragVisual(MonoBehaviour host, RectTransform rect,
+        // 格内物品直接移动自己的视图，并保留还原其布局所需的绑定。
+        internal LoadoutDragVisual(ItemViewUI host, RectTransform rect,
             Func<ContainerDisplaySnapshot> readSnapshot, Func<ItemDisplaySnapshot> readItem, Action<bool> setDragging,
             Action restoreLatest = null)
         {
@@ -45,6 +48,16 @@ namespace RPG4.LoadoutTemplate
             this.restoreLatest = restoreLatest;
         }
 
+        // 固定装备槽只提供物品数据和原图标的显隐，临时图标在开始拖动后创建。
+        internal LoadoutDragVisual(LoadoutSlotUI slot)
+        {
+            this.slot = slot;
+            host = slot;
+            readSnapshot = () => slot.Snapshot;
+            readItem = () => slot.Data;
+            setDragging = slot.SetDragState;
+        }
+
         // 更新控件当前所属窗口，换窗时先归还旧拖动。
         internal void Bind(object value)
         {
@@ -53,34 +66,46 @@ namespace RPG4.LoadoutTemplate
             session = value as LoadoutWindowSession;
         }
 
-        // 拾取显示物品并记录原布局，后续只移动本视图。
+        // 取得拖动权后创建槽位图标或移出格内物品，抓取偏移按各自的移动轴心计算。
         internal void Begin(PointerEventData pointer)
         {
             if (moving || session == null || !session.IsActive || pointer == null
                 || pointer.button != PointerEventData.InputButton.Left || !host.isActiveAndEnabled) return;
             controller = host.GetComponentInParent<LoadoutDragController>();
+            if (controller == null) return;
+            Canvas canvas = host.GetComponentInParent<Canvas>();
+            movementLayer = controller.Layer;
+            if (movementLayer == null && canvas != null) movementLayer = canvas.rootCanvas.transform as RectTransform;
+            if (movementLayer == null || movementLayer.IsChildOf(host.transform)) return;
             source = readSnapshot();
             item = readItem();
-            if (controller == null || !controller.Begin(this, session, source, item)) return;
+            if (!controller.Begin(this, session, source, item)) return;
             moving = true;
             pointerId = pointer.pointerId;
             lastPosition = pointer.position;
-            Vector3 corner = rect.TransformPoint(new Vector3(rect.rect.xMin, rect.rect.yMax, 0f));
-            grabOffset = pointer.position - RectTransformUtility.WorldToScreenPoint(pointer.pressEventCamera, corner);
-            SaveTransform();
-            Canvas canvas = rect.GetComponentInParent<Canvas>();
-            movementLayer = controller.Layer;
-            if (movementLayer == null && canvas != null) movementLayer = canvas.rootCanvas.transform as RectTransform;
-            if (movementLayer == null || movementLayer == rect || movementLayer.IsChildOf(rect)) { Cancel(); return; }
             Canvas movementCanvas = movementLayer.GetComponentInParent<Canvas>();
             movementCamera = movementCanvas != null && movementCanvas.renderMode != RenderMode.ScreenSpaceOverlay
                 ? movementCanvas.worldCamera : null;
-            Vector2 size = rect.rect.size;
+            PauseSourceScroll();
+            if (slot != null)
+            {
+                rect = slot.CreateDragIcon(movementLayer, item.Icon);
+                slotIconRotation = rect.localRotation;
+                SetSlotIconRotation(item);
+                grabOffset = pointer.position - RectTransformUtility.WorldToScreenPoint(movementCamera, rect.position);
+            }
+            else
+            {
+                SaveTransform();
+                Vector3 corner = rect.TransformPoint(new Vector3(rect.rect.xMin, rect.rect.yMax, 0f));
+                grabOffset = pointer.position - RectTransformUtility.WorldToScreenPoint(pointer.pressEventCamera, corner);
+                Vector2 size = rect.rect.size;
+                rect.SetParent(movementLayer, true);
+                rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
+                rect.sizeDelta = size;
+                rect.SetAsLastSibling();
+            }
             setDragging(true);
-            rect.SetParent(movementLayer, true);
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
-            rect.sizeDelta = size;
-            rect.SetAsLastSibling();
             MoveAndReport(lastPosition);
         }
 
@@ -103,8 +128,8 @@ namespace RPG4.LoadoutTemplate
         // 当前窗口关闭或原视图失效时还原外观。
         internal void CheckAvailability()
         {
-            if (moving && (!session.IsActive || !Application.isFocused || originalParent == null
-                || !originalParent.gameObject.activeInHierarchy)) Cancel();
+            if (moving && (!session.IsActive || !Application.isFocused ||
+                (slot == null && (originalParent == null || !originalParent.gameObject.activeInHierarchy)))) Cancel();
         }
 
         // 只取消本视图已取得的拖动。
@@ -117,11 +142,18 @@ namespace RPG4.LoadoutTemplate
         // 应用旋转后的物品图像并按新尺寸重新探测目标。
         internal void Rotate(ItemDisplaySnapshot rotated)
         {
-            if (host is ItemViewUI view)
+            if (slot != null)
+                SetSlotIconRotation(rotated);
+            else if (host is ItemViewUI view)
                 view.ApplyDragAppearance(rotated, view.Owner != null ? view.Owner.GetItemPixelSize(rotated.Size) : originalSize);
             MoveAndReport(lastPosition);
         }
 
+        // 用规则快照的朝向绕图标中心旋转，落点中心保持稳定。
+        private void SetSlotIconRotation(ItemDisplaySnapshot rotated) =>
+            rect.localRotation = slotIconRotation * Quaternion.Euler(0f, 0f, rotated.Rotated ? -90f : 0f);
+
+        // 记录格内物品移到画布前的布局。
         private void SaveTransform()
         {
             originalParent = rect.parent;
@@ -133,7 +165,12 @@ namespace RPG4.LoadoutTemplate
             originalPosition = rect.anchoredPosition3D;
             originalScale = rect.localScale;
             originalRotation = rect.localRotation;
-            sourceScroll = rect.GetComponentInParent<ScrollRect>();
+        }
+
+        // 通过固定事件来源找到滚动区，拖动结束后恢复原来的开关。
+        private void PauseSourceScroll()
+        {
+            sourceScroll = host.GetComponentInParent<ScrollRect>();
             if (sourceScroll != null)
             {
                 sourceScrollEnabled = sourceScroll.enabled;
@@ -199,7 +236,7 @@ namespace RPG4.LoadoutTemplate
             targetScroll.enabled = false;
         }
 
-        // 还原源控件的父节点、尺寸、顺序和滚动状态。
+        // 移除槽位的临时图标，或还原格内物品的布局，并释放滚动区。
         internal void Restore()
         {
             if (restoring || !moving) return;
@@ -207,7 +244,16 @@ namespace RPG4.LoadoutTemplate
             moving = false;
             try
             {
-                if (rect != null && originalParent != null)
+                if (slot != null)
+                {
+                    if (rect != null)
+                    {
+                        rect.gameObject.SetActive(false);
+                        UnityEngine.Object.Destroy(rect.gameObject);
+                        rect = null;
+                    }
+                }
+                else if (rect != null && originalParent != null)
                 {
                     rect.SetParent(originalParent, false);
                     rect.anchorMin = originalAnchorMin;

@@ -10,16 +10,27 @@ namespace RPG4.LoadoutTemplate
         // 读取当前实际手持的条目，包括所选槽为空时的回退武器。
         public ItemDisplayData CurrentWeaponEntry() => CurrentWeaponEndpoint()?.Item;
 
+        // 同时返回实际手持条目及其所在槽，供界面正确显示空槽回退结果。
+        public ItemDisplayData CurrentWeaponEntry(out LoadoutSlotId actualSlot) => CurrentWeaponEndpoint(out actualSlot)?.Item;
+
+        // 为只需要读写装备端点的调用方沿用同一次选择规则。
+        private LoadoutSlotEndpoint CurrentWeaponEndpoint() => CurrentWeaponEndpoint(out _);
+
         // 沿选择与回退顺序解析唯一装备端点，读状态与写入事务共用同一规则。
-        private LoadoutSlotEndpoint CurrentWeaponEndpoint()
+        private LoadoutSlotEndpoint CurrentWeaponEndpoint(out LoadoutSlotId actualSlot)
         {
-            LoadoutSlotEndpoint selected = ReadWeapon(SelectedWeaponSlot);
+            actualSlot = SelectedWeaponSlot;
+            LoadoutSlotEndpoint selected = ReadWeapon(actualSlot);
             if (selected != null) return selected;
             foreach (LoadoutSlotId slot in WeaponFallbackOrder)
             {
                 if (slot == SelectedWeaponSlot) continue;
                 LoadoutSlotEndpoint fallback = ReadWeapon(slot);
-                if (fallback != null) return fallback;
+                if (fallback != null)
+                {
+                    actualSlot = slot;
+                    return fallback;
+                }
             }
             return null;
         }
@@ -64,7 +75,7 @@ namespace RPG4.LoadoutTemplate
                     }
                     catch (Exception invalid) { return Fail(invalid.Message, out error); }
                 }
-                var key = CreateOperationKey(LoadoutOperationChannel.Runtime);
+                var key = CreateOperationKey(LoadoutOperationChannel.FirearmShot);
                 if (!coordinator.TryCommitShot(shot, CurrentWeaponEndpoint(), key, before, out failure))
                     return Fail(failure.Reason, out error);
                 round = shot.Round;
