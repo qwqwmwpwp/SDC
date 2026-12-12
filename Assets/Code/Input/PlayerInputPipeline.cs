@@ -17,8 +17,9 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     private InputAction fire;
     private InputAction reload;
     private Player character;
+    private Vector2 angles;
+    private int lookFrame = -1;
     private LocalRoleBackpack backpack;
-    private CharacterEquipment equipment;
     private bool HasShoulderView => shoulderView && shoulderView.isActiveAndEnabled;
     private readonly ReticleTarget reticle = new ReticleTarget();
     private readonly InputAction[] selections = new InputAction[4];
@@ -37,7 +38,6 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         reload = map?.FindAction("Reload");
         character = GetComponentInParent<Player>();
         backpack = GetComponentInParent<LocalRoleBackpack>();
-        equipment = GetComponentInParent<CharacterEquipment>();
         for (int i = 0; i < selections.Length; i++) selections[i] = map?.FindAction("Weapon" + (i + 1));
         if (move == null || aim == null || walk == null)
         {
@@ -55,15 +55,16 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         if (backpack.IsOpen) CancelWeaponInput();
     }
 
-    // 同步撤销该操作者在本帧已经申请的武器动作。
+    // 窗口占用操作时阻止本帧尚未完成的提交。
     private void CancelWeaponInput()
     {
-        if (character) character.CancelWeaponInput();
+        if (character) character.Controls?.CancelWeaponInput();
     }
 
-    // 暂停本实例的输入动作。
+    // 停用输入源时只撤回未提交的执行许可。
     private void OnDisable()
     {
+        CancelWeaponInput();
         if (backpack) backpack.WindowOpened -= CancelWeaponInput;
         map?.Disable();
     }
@@ -81,18 +82,16 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
             return;
         }
         frame.HasLocalControl = true;
-        if (equipment)
+        for (int i = 0; i < selections.Length; i++)
         {
-            for (int i = 0; i < selections.Length; i++)
-            {
-                if (selections[i] != null && selections[i].WasPressedThisFrame())
-                    equipment.TrySelectWeapon(WeaponSlots[i], out _);
-            }
+            if (selections[i] != null && selections[i].WasPressedThisFrame())
+                frame.Selection = WeaponSlots[i];
         }
         bool browsing = backpack && backpack.IsOpen;
         frame.WeaponInputBlocked |= browsing;
+        lookFrame = HasShoulderView ? Time.frameCount : -1;
         Vector3 forward = HasShoulderView
-            ? shoulderView.ApplyLook(browsing ? Vector2.zero : look.ReadValue<Vector2>())
+            ? shoulderView.ReadLook(browsing ? Vector2.zero : look.ReadValue<Vector2>(), out angles)
             : ReadCameraForward(characterForward);
         Vector2 axis = move.ReadValue<Vector2>();
         Vector3 right = Vector3.Cross(Vector3.up, forward);
@@ -110,7 +109,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         bool needsSightLine, ref Vector3? point, ref Ray? sightLine)
     {
         if (HasShoulderView)
-            shoulderView.RefreshView(isAiming);
+            shoulderView.RefreshView(isAiming, lookFrame == Time.frameCount ? angles : (Vector2?)null);
         if (!needsAimPoint && !needsSightLine)
             return;
         Camera camera = HasShoulderView ? shoulderView.OutputCamera : Camera.main;

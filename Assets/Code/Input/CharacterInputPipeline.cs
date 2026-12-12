@@ -1,3 +1,4 @@
+using RPG4.LoadoutTemplate;
 using UnityEngine;
 using RPG4.Backpack.Equipment;
 
@@ -6,6 +7,7 @@ public struct CharacterInputFrame
 {
     public Vector3 MoveDirection;
     public Vector3 ViewForward; // 观察方向在水平面上的单位向量，用于角色转身。
+    public LoadoutSlotId? Selection; // 装备选择仅在采集结束后执行。
     public bool HasLocalControl; // 本帧有本机操作者登记输入。
     public bool WantsWalk;
     public bool WantsAim;

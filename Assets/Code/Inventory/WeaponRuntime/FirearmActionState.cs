@@ -42,22 +42,20 @@ namespace RPG4.Backpack.Equipment
             Definition.Validate();
         }
 
-        // 查询当次换弹或开火申请，单发只接受按下边沿，连发也接受持续按住。
+        // 一次决定持续占位和本帧新请求，收势期间仍可接收新的按下边沿。
         public override WeaponActionPlan Describe(double now, WeaponActionInput input)
         {
-            if (action == WeaponActionKind.Reload || committing) return default;
-            if (WantsReload(input))
+            if (committing) return default;
+            if (action == WeaponActionKind.Reload || WantsReload(input))
                 return new WeaponActionPlan(WeaponActionKind.Reload, WeaponActionParts.UpperBody);
-            if (action == WeaponActionKind.Attack || !CanFire(now, input)) return default;
-            return new WeaponActionPlan(WeaponActionKind.Attack, WeaponActionParts.UpperBody);
-        }
 
-        // 在换弹、射击收势或仍有弹的连发等待期间保持当前占用。
-        public override bool CanContinue(double now, WeaponActionInput input)
-        {
-            if (action == WeaponActionKind.Reload) return true;
-            return action == WeaponActionKind.Attack && (shotRequested || pendingFrame >= 0 || now < attackEnds
-                || input.FireHeld && Definition.FireMode == WeaponFireMode.Automatic && inventory.CanFire(ItemId));
+            bool held = input.FireHeld && Definition.FireMode == WeaponFireMode.Automatic;
+            bool request = !input.WithdrawFire && !shotRequested && (input.FirePressed || held) && now >= nextShotTime;
+            bool active = action == WeaponActionKind.Attack;
+            bool available = (request || active && held) && inventory.CanFire(ItemId);
+            bool keep = active && (shotRequested && !input.WithdrawFire || now < attackEnds || held && available);
+            if (!keep && !(request && available)) return default;
+            return new WeaponActionPlan(WeaponActionKind.Attack, WeaponActionParts.UpperBody, request && available);
         }
 
         // 推进换弹或锁存待发请求，点射可保留至抵肩，显式停火会撤回旧请求。
@@ -74,12 +72,12 @@ namespace RPG4.Backpack.Equipment
             }
             if (plan.Kind != WeaponActionKind.Attack || action == WeaponActionKind.Reload) return;
             if (!input.FireHeld || input.FirePressed) shotDuringHold = false;
-            if (input.WithdrawFire || WantsReload(input))
+            if (input.WithdrawFire)
             {
                 shotRequested = false;
                 return;
             }
-            if (shotRequested || !CanFire(now, input)) return;
+            if (!plan.RequestShot) return;
             if (action == WeaponActionKind.None)
             {
                 ActionRevision++;
@@ -88,11 +86,6 @@ namespace RPG4.Backpack.Equipment
             shotRequested = true;
             pendingSustained = input.FireHeld && !input.FirePressed && shotDuringHold;
         }
-
-        // 按开火模式、射速时间点及此枪当前的持久弹药状态检查本发。
-        private bool CanFire(double now, WeaponActionInput input)
-            => !input.WithdrawFire && (input.FirePressed || input.FireHeld && Definition.FireMode == WeaponFireMode.Automatic)
-                && now >= nextShotTime && inventory.CanFire(ItemId);
 
         // 角色在本帧抵肩后才将锁存请求转为一次可提交射击。
         public override void PrepareShoulderedShot(double now, int frame)
@@ -138,7 +131,7 @@ namespace RPG4.Backpack.Equipment
             finally { committing = false; }
         }
 
-        // 换弹能够获准时优先撤销等待抵肩的点射，两处审批共用同一条件。
+        // 仅在收到换弹意愿时读取可用的补给。
         private bool WantsReload(WeaponActionInput input) =>
             input.ReloadPressed && (CanChamber() || inventory.HasCompatibleMagazine(Item));
 

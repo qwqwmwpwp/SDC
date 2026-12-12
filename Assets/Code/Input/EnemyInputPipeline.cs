@@ -21,7 +21,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     [SerializeField] private Vector2 stopReaction = new Vector2(0.15f, 0.30f);
     [SerializeField] private EnemyCombatMovement combatMovement = new EnemyCombatMovement();
     [SerializeField] private EnemyFireControl fire = new EnemyFireControl();
-    private const float EyeHeight = 1.55f, TargetHeight = 1.15f;
+    private const float EyeHeight = 1.55f;
     private EnemyRoute route;
     private Player owner;
     private CharacterEquipment equipment;
@@ -37,7 +37,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private Vector3? aimPoint;
 
     private bool TargetAvailable => observedPlayer && observedPlayer.isActiveAndEnabled && !observedPlayer.IsDead;
-    public override bool AllowsShotCommit => base.AllowsShotCommit && fire.AllowsShot && TargetAvailable;
+    public override bool AllowsShotCommit => base.AllowsShotCommit && fire.AllowsShot;
 
     // 在主线程绑定本角色的行为、装备和独享导航查询。
     private void Awake()
@@ -91,8 +91,9 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         UpdateAim(characterForward, seconds, ref frame);
 
         bool controlsWeapon = owner && owner.AllowsWeapon && weaponChangedFrame != Time.frameCount;
-        bool burstFinished = fire.Collect(controlsWeapon ? equipment : null, state == State.Engage,
-            visible, aligned, ref frame);
+        bool executing = controlsWeapon && owner.CurrentBehaviors.Upper is AttackBehavior attack && attack.IsAttacking;
+        bool burstFinished = fire.Collect(controlsWeapon ? equipment : null, executing,
+            state == State.Engage, visible, aligned, ref frame);
         frame.MoveDirection = state == State.Engage
             ? combatMovement.Move(route, transform.position, lastSeenFeet, characterForward, visible, burstFinished, seconds)
             : Move(seconds);
@@ -137,8 +138,8 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private bool Observe(Vector3 forward)
     {
         Transform target = observedPlayer.transform;
-        Vector3 feet = target.position;
-        Vector3 point = observedPlayer.ObservedPoint(feet + Vector3.up * TargetHeight);
+        var observation = observedPlayer.Observation;
+        Vector3 point = observation.Target;
         Vector3 eye = transform.position + Vector3.up * EyeHeight;
         Vector3 ray = point - eye;
         float distance = ray.magnitude;
@@ -157,7 +158,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
             Transform hit = hits[i].collider.transform;
             if (!hit.IsChildOf(transform) && !hit.IsChildOf(target)) return false;
         }
-        lastSeenFeet = feet;
+        lastSeenFeet = observation.Feet;
         lastSeenPoint = point;
         return true;
     }
@@ -237,6 +238,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
             equipment.WeaponChanged -= OnWeaponChanged;
             if (equipment.Role) equipment.Role.Committed -= OnInventoryChanged;
         }
+        if (owner) owner.Controls?.CancelWeaponInput();
         fire.Reset();
         combatMovement.Reset();
         aligned = false;

@@ -100,6 +100,8 @@ public sealed class FootGroundingBinder : AnimationJobBinder<FootGroundingJob, F
     {
         if (!animator.TryGetComponent<FootSupportChannels>(out var channels))
             throw new InvalidOperationException("模型 Animator 缺少双脚支撑通道。");
+        // 新图的零初始化缓存必须先发布一次目标清理，即使角色已经卧倒。
+        data.generation++;
         data.probe.Bind();
         return new FootGroundingJob
         {
@@ -118,6 +120,9 @@ public sealed class FootGroundingBinder : AnimationJobBinder<FootGroundingJob, F
     {
         if (!Application.isPlaying)
             return;
+        // 停止采样的第一帧仍清理上次的目标，后续静止帧跳过地面准备。
+        if (!data.sampling && job.frames[0].generation == data.generation &&
+            job.frames[1].generation == data.generation) return;
         var pelvis = job.pelvisState[0];
         data.probe.Prepare(job.frames, ref pelvis, ref data);
         job.pelvisState[0] = pelvis;

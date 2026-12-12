@@ -1,34 +1,19 @@
-using UnityEngine;
-
-// 在上半身瞄准期间提供视线朝向并持有移动速度覆盖。
-public sealed class AimBehavior : FixedPartsBehavior
+// 瞄准获准时主动提供姿态、视线朝向和本帧移动覆盖。
+public sealed class AimBehavior : BehaviorBase
 {
-    private readonly CharacterCommand command;
-    private readonly AimMovementSpeeds speeds;
-    private ulong speedHandle;
-    public override ActionIntent Animation => new ActionIntent(CharacterAction.Aim);
-    public override Vector3 FacingOverride => command.ViewForward;
-    public override bool UsesAimPose => true;
+    private readonly AimParameters aim;
 
-    // 绑定本角色的瞄准输入与速度覆盖入口。
-    public AimBehavior(CharacterCommand command, AimMovementSpeeds speeds) : base(BehaviorParts.UpperBody)
-    {
-        this.command = command;
-        this.speeds = speeds;
-    }
+    internal override BehaviorParts RequiredParts => BehaviorParts.UpperBody;
+    internal override bool RequestValid => aim.Requested;
 
-    // 按住瞄准键时申请上半身。
-    public override bool CanEnter() => command.WantsAim;
+    // 绑定本实例的瞄准意愿、方向和速度覆盖。
+    internal AimBehavior(AimParameters aim) => this.aim = aim;
 
-    // 松开瞄准键或遇到全身接管时释放上半身。
-    public override bool CanExit(BehaviorExitRequest request) => request.IsInterruption || !CanEnter();
+    // 按住时申请上身，松开时自然结束。
+    internal override BehaviorDecision Evaluate() =>
+        aim.Requested ? new BehaviorDecision(this, RequiredParts) : default;
 
-    // 获批进入上半身后立即登记本次移动覆盖。
-    public override void Enter(BehaviorRequest approved) => speedHandle = speeds.Apply();
-
-    // 朝向随本帧输入更新。
-    public override void Update() { }
-
-    // 离开槽位时自动撤回瞄准覆盖。
-    public override void End() => speeds.Release(ref speedHandle);
+    // 与其他需要相同姿态的行为使用同一份逻辑需求。
+    internal override BehaviorOutput Update() =>
+        aim.Available ? BehaviorOutput.Aim(aim, true) : BehaviorOutput.Relaxed;
 }

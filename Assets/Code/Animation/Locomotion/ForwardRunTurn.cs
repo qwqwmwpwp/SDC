@@ -36,6 +36,8 @@ internal sealed class ForwardRunTurn
     private CharacterMotion variant;
     private RunTurnTiming timing;
     internal bool IsPlaying => side != 0;
+    internal bool AwaitingRotation => previousForward != Vector3.zero && !IsPlaying;
+    internal bool ExitLeft => timing.exitLeft;
     internal float NormalizedTime { get; private set; }
 
     // 使用与普通前跑一致的入档速度，并检查四个脚步变体。
@@ -49,21 +51,16 @@ internal sealed class ForwardRunTurn
     }
 
     // 记录高速直跑中的反向输入，后续帧根据刚体实际转过的方向选脚和播放。
-    internal CharacterMotion? Select(CharacterIntent intent, MotionSnapshot motion, Vector3 forward,
-        BaseLayerPlayback playback, float dt)
+    internal CharacterMotion? Select(Vector3 velocity, MotionSnapshot motion, Vector3 forward,
+        bool leftSupports, float dt)
     {
-        Vector3 velocity = intent.Motion.Velocity;
         Vector3 direction = Vector3.ProjectOnPlane(velocity, Vector3.up).normalized;
-        bool freeRun = motion.CanStand && !motion.BlockedAtRest && !intent.IsAiming && !intent.UsesFullBody &&
-            intent.Base.Action == CharacterAction.Ground && velocity.magnitude >= runThreshold;
+        bool freeRun = motion.CanStand && !motion.BlockedAtRest && velocity.magnitude >= runThreshold;
         if (consumedDirection != Vector3.zero && (!freeRun || Vector3.Angle(consumedDirection, direction) > CancelAngle))
-        {
-            if (IsPlaying) playback.LeaveTurn(null);
             Reset();
-        }
         if (!freeRun) return null;
         if (previousForward != Vector3.zero)
-            return Advance(forward, direction, motion, playback, dt);
+            return Advance(forward, direction, motion, leftSupports, dt);
         if (consumedDirection != Vector3.zero || motion.ForwardSpeed < runThreshold ||
             Vector3.Angle(forward, direction) < EnterAngle)
             return null;
@@ -80,21 +77,20 @@ internal sealed class ForwardRunTurn
 
     // 累计刚体实际偏航，按朝向最新目标的剩余角程推进片段。
     private CharacterMotion? Advance(Vector3 forward, Vector3 direction, MotionSnapshot motion,
-        BaseLayerPlayback playback, float dt)
+        bool leftSupports, float dt)
     {
         float delta = Vector3.SignedAngle(previousForward, forward, Vector3.up);
         // 修正输入使身体反向旋转时，交还普通步态，让新方向重新匹配。
         if (IsPlaying && delta * side < -0.1f)
         {
-            playback.LeaveTurn(null);
             Reset();
             return null;
         }
         if (!IsPlaying && Mathf.Abs(delta) >= 0.1f)
         {
             side = delta < 0f ? -1 : 1;
-            int index = (side < 0 ? 0 : 2) + (playback.LeftSupportsAtCurrentPhase() ? 1 : 0);
-            variant = (CharacterMotion)((int)CharacterMotion.RunTurnLeftLeftFoot + index);
+            int index = (side < 0 ? 0 : 2) + (leftSupports ? 1 : 0);
+            variant = CharacterMotionLayers.TurnAt(index);
             timing = timings[index];
         }
         if (IsPlaying)
@@ -106,7 +102,6 @@ internal sealed class ForwardRunTurn
             float progress = remaining <= 2f ? 1f : traveled / (traveled + remaining);
             if (NormalizedTime >= 1f && remaining <= 3f && motion.ForwardSpeed >= runThreshold)
             {
-                playback.LeaveTurn(timing.exitLeft);
                 EndObservation();
                 return CharacterMotion.RunForward;
             }
@@ -120,10 +115,7 @@ internal sealed class ForwardRunTurn
         }
         else stalledTime += dt;
         if (stalledTime >= StallSeconds)
-        {
-            if (IsPlaying) playback.LeaveTurn(null);
             EndObservation();
-        }
         return IsPlaying ? variant : (CharacterMotion?)null;
     }
 

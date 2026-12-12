@@ -11,6 +11,7 @@ internal sealed class EnemyFireControl
     [SerializeField] private Vector2 burstPause = new Vector2(0.45f, 0.85f);
     private FirearmActionState weapon;
     private ulong startSequence;
+    private bool waitingForFirst;
     private int burstSize;
     private double resumeAt;
     private bool ammoDirty = true, canFire, checkedReload;
@@ -27,6 +28,7 @@ internal sealed class EnemyFireControl
     internal void Reset()
     {
         weapon = null;
+        waitingForFirst = false;
         burstSize = 0;
         resumeAt = 0d;
         AllowsShot = false;
@@ -34,7 +36,7 @@ internal sealed class EnemyFireControl
     }
 
     // 登记本帧武器输入，实际弹数达到本轮目标时通知走位决策。
-    internal bool Collect(CharacterEquipment equipment, bool engaged, bool visible, bool aligned,
+    internal bool Collect(CharacterEquipment equipment, bool executing, bool engaged, bool visible, bool aligned,
         ref CharacterInputFrame frame)
     {
         FirearmActionState current = equipment ? equipment.CurrentWeapon as FirearmActionState : null;
@@ -47,12 +49,21 @@ internal sealed class EnemyFireControl
         AllowsShot = false;
         if (!engaged || weapon == null)
         {
+            waitingForFirst = false;
             burstSize = 0;
             return false;
         }
 
         double now = Time.timeAsDouble;
         WeaponItemState item = weapon.Item.WeaponState;
+        // 申请被替换时允许重新发起，只有实际提交了第一发才开始计算本轮数量。
+        if (waitingForFirst && item.ShotSequence > startSequence)
+        {
+            waitingForFirst = false;
+            int minimum = Mathf.Max(1, minBurst);
+            burstSize = item.Definition.FireMode == WeaponFireMode.Automatic
+                ? Random.Range(minimum, Mathf.Max(minimum, maxBurst) + 1) : 1;
+        }
         if (burstSize > 0 && item.ShotSequence >= startSequence && item.ShotSequence - startSequence >= (ulong)burstSize)
         {
             burstSize = 0;
@@ -60,8 +71,14 @@ internal sealed class EnemyFireControl
             resumeAt = now + Random.Range(shortest, Mathf.Max(shortest, burstPause.y));
             return true;
         }
-        if (!ReadyToShoot(equipment, visible, now, ref frame) || !aligned)
+        if (!executing)
         {
+            waitingForFirst = false;
+            burstSize = 0;
+        }
+        if (!ReadyToShoot(equipment, visible, ref frame) || !aligned)
+        {
+            waitingForFirst = false;
             burstSize = 0;
             return false;
         }
@@ -70,7 +87,7 @@ internal sealed class EnemyFireControl
     }
 
     // 检查库存变动后的实际供弹条件，换弹期间把上半身交给已获批的武器动作。
-    private bool ReadyToShoot(CharacterEquipment equipment, bool visible, double now, ref CharacterInputFrame frame)
+    private bool ReadyToShoot(CharacterEquipment equipment, bool visible, ref CharacterInputFrame frame)
     {
         if (weapon.ReloadStage is WeaponReloadStage.Started or WeaponReloadStage.MagazineCommitted or WeaponReloadStage.Chambered)
             return false;
@@ -82,8 +99,8 @@ internal sealed class EnemyFireControl
         if (!canFire && weapon.Item.WeaponState.ChamberAmmo.IsEmpty && visible && !checkedReload)
         {
             checkedReload = true;
-            var reload = new WeaponActionInput(false, false, true);
-            frame.ReloadPressed = weapon.Describe(now, reload).Kind == WeaponActionKind.Reload;
+            // 输入只登记意愿，下次角色更新时再仲裁。
+            frame.ReloadPressed = true;
         }
         return canFire;
     }
@@ -91,13 +108,12 @@ internal sealed class EnemyFireControl
     // 每轮开始只按下一次扳机，自动武器继续按住；遮挡期间只延续已经开始的一轮。
     private void SubmitTrigger(WeaponItemState item, bool visible, double now, ref CharacterInputFrame frame)
     {
-        bool starting = burstSize == 0;
+        bool starting = !waitingForFirst && burstSize == 0;
         bool automatic = item.Definition.FireMode == WeaponFireMode.Automatic;
         if (starting)
         {
             if (!visible || now < resumeAt || now < weapon.NextShotTime) return;
-            int minimum = Mathf.Max(1, minBurst);
-            burstSize = automatic ? Random.Range(minimum, Mathf.Max(minimum, maxBurst) + 1) : 1;
+            waitingForFirst = true;
             startSequence = item.ShotSequence;
         }
         AllowsShot = true;

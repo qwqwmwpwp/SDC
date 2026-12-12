@@ -120,7 +120,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     // 采集本帧武器在挂点内的位移和旋转，随后胸部动画同时带动武器和双手目标。
     private void Update()
     {
-        if (!equipped) return;
+        if (!equipped || poseInfluence <= 0f) return;
         SyncWeaponMarkers();
         if (aim) aim.data.recoil = RemainingKick();
     }
@@ -145,7 +145,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     // 待 Animator 和双臂 IK 完成后恢复持握手形，防止步态动画把指节带过护木。
     private void LateUpdate()
     {
-        if (equipped)
+        if (equipped && poseInfluence > 0f)
             equipped.ApplyLeftFingerPose(leftArm.weight);
     }
 

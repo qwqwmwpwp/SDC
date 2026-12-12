@@ -1,120 +1,78 @@
 using RPG4.Backpack.Equipment;
-using UnityEngine;
 
-// 持有本次批准的武器动作，按角色行为时序推进同一把武器。
-internal sealed class AttackBehavior : BehaviorBase
+// 分开保存已进入的动作身份和跨帧申请，装备事务及视角采样由执行端负责。
+internal sealed class AttackBehavior : BehaviorBase, IApplyBehavior, ICommitBehavior
 {
-    private readonly CharacterEquipment equipment;
-    private readonly CharacterCommand command;
-    private readonly AimMovementSpeeds speeds;
-    private ulong speedHandle;
-    private Application active;
-    private bool firstUpdate;
-    public override ActionIntent Animation => new ActionIntent(CharacterAction.Attack);
-    public override bool UsesAimPose => active != null && (active.Plan.Kind == WeaponActionKind.Attack || command.WantsAim);
-    public override Vector3 FacingOverride => UsesAimPose ? command.ViewForward : Vector3.zero;
-    public override MotionTarget Motion => new MotionTarget(Vector3.zero, FacingOverride);
-    internal bool HasPendingShot => active != null && active.Weapon == equipment.CurrentWeapon &&
-        active.Weapon.HasPendingShot(Time.frameCount);
+    private readonly AttackParameters parameters;
+    private readonly AimParameters aim;
+    private readonly CharacterWeaponActions actions;
+    private WeaponActionState active;
+    private WeaponActionKind kind;
+    private WeaponActionPlan nextPlan;
+    private WeaponActionInput nextInput;
+    private bool nextAimCamera;
 
-    // 绑定本角色的装备、输入和瞄准移动覆盖。
-    internal AttackBehavior(CharacterEquipment equipment, CharacterCommand command, AimMovementSpeeds speeds)
+    internal bool IsAttacking => active != null && kind == WeaponActionKind.Attack;
+
+    // 交接前参数仍指向上次采集的身份，换装或输入源撤销都会清空它。
+    internal override bool RequestValid => parameters.Weapon != null;
+
+    // 只绑定本轮动作输入、共用瞄准参数与本行为可调用的执行能力。
+    internal AttackBehavior(AttackParameters parameters, AimParameters aim, CharacterWeaponActions actions)
     {
-        this.equipment = equipment;
-        this.command = command;
-        this.speeds = speeds;
+        this.parameters = parameters;
+        this.aim = aim;
+        this.actions = actions;
     }
 
-    // 只读保存申请时的武器身份、版本、输入边沿、姿态和所需槽位。
-    private sealed class Application : BehaviorRequest
+    // 在新输入覆盖前保存上轮的按键边沿和视角意愿，供获准的动作使用。
+    internal override BehaviorDecision Evaluate()
     {
-        private readonly CharacterEquipment equipment;
-        private readonly ulong revision;
-        private readonly int frame;
-        internal readonly WeaponActionState Weapon;
-        internal readonly WeaponActionInput Input;
-        internal readonly WeaponActionPlan Plan;
-        public override bool IsValid => equipment && equipment.CurrentWeapon == Weapon &&
-            Weapon.ActionRevision == revision && Time.frameCount == unchecked(frame + 1);
-
-        // 固定获准后下一帧才能执行的申请内容，不消耗武器或输入。
-        internal Application(AttackBehavior owner, WeaponActionState weapon, WeaponActionInput input,
-            WeaponActionPlan plan) : base(owner, (BehaviorParts)plan.Parts)
-        {
-            equipment = owner.equipment;
-            Weapon = weapon;
-            Input = input;
-            Plan = plan;
-            revision = weapon.ActionRevision;
-            frame = Time.frameCount;
-        }
+        var selected = parameters.Weapon;
+        nextInput = parameters.Input;
+        nextAimCamera = aim.Requested;
+        nextPlan = selected?.Describe(UnityEngine.Time.timeAsDouble, nextInput) ?? default;
+        if (nextPlan.Parts == WeaponActionParts.None) return default;
+        return new BehaviorDecision(this, (BehaviorParts)nextPlan.Parts,
+            active != selected || kind != nextPlan.Kind);
     }
 
-    // 从当前武器读取这次输入能申请的动作；未装备或未触发则保持空槽。
-    public override BehaviorRequest Request() => Describe(false);
+    // 已经开始的动作可以由受伤反应打断。
+    internal override bool CanBeInterruptedBy(BehaviorBase candidate) => candidate is InjuryBehavior;
 
-    // 动作类型或部位改变时重新审批；连续射击沿用已有许可。
-    public override BehaviorRequest RequestReplacement() => Describe(true);
-
-    // 以本帧输入询问武器并仅为实际的新动作建立申请。
-    private Application Describe(bool replacing)
+    // 交接先于新一轮输入采集，锁定提出申请时的同一件装备。
+    internal override void Enter(in BehaviorDecision decision)
     {
-        WeaponActionState state = equipment ? equipment.CurrentWeapon : null;
-        if (state == null) return null;
-        WeaponActionInput input = command.WeaponInput;
-        WeaponActionPlan plan = state.Describe(Time.timeAsDouble, input);
-        if (plan.Parts == WeaponActionParts.None) return null;
-        if (replacing && active != null && active.Weapon == state &&
-            active.Plan.Kind == plan.Kind && active.Plan.Parts == plan.Parts) return null;
-        return new Application(this, state, input, plan);
+        active = parameters.Weapon;
+        kind = nextPlan.Kind;
     }
 
-    // 运行期间由武器决定自然完成时机，另一种已申请的武器动作可以交接。
-    public override bool CanExit(BehaviorExitRequest request) => request.RequestingBehavior == this ||
-        active == null || active.Weapon != equipment.CurrentWeapon ||
-        !active.Weapon.CanContinue(Time.timeAsDouble, command.WeaponInput);
-
-    // 接收调度器在上一帧批准的原始快照。
-    public override void Enter(BehaviorRequest approved)
+    // 姿态使用本轮视向，采集期间换装时旧操作不能再驱动新模型。
+    internal override BehaviorOutput Update()
     {
-        active = (Application)approved;
-        firstUpdate = true;
+        if (active != parameters.Weapon || !aim.Available) return BehaviorOutput.Relaxed;
+        return IsAttacking || nextAimCamera ? BehaviorOutput.Aim(aim, nextAimCamera) : BehaviorOutput.Relaxed;
     }
 
-    // 随当前武器姿态交接速度覆盖，并把已批准的输入交给武器。
-    public override void Update()
+    // 本轮获准的边沿只执行一次，新输入仍可显式撤回等待中的请求。
+    void IApplyBehavior.Apply()
     {
-        if (active == null || equipment.CurrentWeapon != active.Weapon) return;
-        if (UsesAimPose)
-        {
-            if (speedHandle == 0) speedHandle = speeds.Apply();
-        }
-        else if (speedHandle != 0)
-            speeds.Release(ref speedHandle);
-        WeaponActionInput input = command.WeaponInput;
-        if (firstUpdate)
-        {
-            firstUpdate = false;
-            input = new WeaponActionInput(active.Input.FirePressed || input.FirePressed, input.FireHeld,
-                active.Input.ReloadPressed || input.ReloadPressed, input.WithdrawFire);
-        }
-        active.Weapon.Run(Time.timeAsDouble, Time.frameCount, input, active.Plan);
+        if (active != parameters.Weapon) return;
+        var input = nextInput;
+        if (parameters.Input.WithdrawFire)
+            input = new WeaponActionInput(false, false, input.ReloadPressed, true);
+        actions.Apply(active, input, nextPlan);
     }
 
-    // 抵肩帧只向仍占用上身的原武器交付射击许可。
-    internal void PrepareShoulderedShot()
-    {
-        if (active != null && active.Weapon == equipment.CurrentWeapon)
-            active.Weapon.PrepareShoulderedShot(Time.timeAsDouble, Time.frameCount);
-    }
+    // 帧末只消费与本动作身份一致的请求。
+    void ICommitBehavior.Commit() => actions.Commit(active);
 
-    // 先撤回角色侧许可，再取消武器待提交效果，允许取消回调同步重入。
-    public override void End()
+    // 同步通知可能停用角色，因此先清空本行为持有的身份。
+    internal override void End()
     {
-        Application ending = active;
+        var ending = active;
         active = null;
-        firstUpdate = false;
-        speeds.Release(ref speedHandle);
-        ending?.Weapon.Cancel();
+        kind = WeaponActionKind.None;
+        actions.Cancel(ending);
     }
 }

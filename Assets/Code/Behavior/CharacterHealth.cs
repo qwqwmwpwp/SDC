@@ -2,13 +2,15 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// 维护角色实例的总生命和七部位受损，每次发射提交后通知视图。
+// 独立保存本角色尚未结算的影响、总生命和七部位受损。
 [DisallowMultipleComponent, DefaultExecutionOrder(-6)]
 public sealed class CharacterHealth : MonoBehaviour
 {
     [SerializeField] private CharacterCombatStats stats;
     [SerializeField] private int faction = 1;
     private Player character;
+    private readonly CharacterEffects pending = new CharacterEffects();
+    internal bool IsDead { get; private set; }
     private readonly float[] damageByRegion = new float[(int)HitRegion.Abdomen + 1]; // 按预制体的稀疏部位编号索引。
     internal bool AllowsWeapon => character && character.AllowsWeapon;
     public int Faction => faction;
@@ -26,7 +28,7 @@ public sealed class CharacterHealth : MonoBehaviour
             enabled = false;
             return;
         }
-        CurrentHealth = character.IsDead ? 0f : stats.maxHealth;
+        CurrentHealth = IsDead ? 0f : stats.maxHealth;
     }
 
     // 读取部位的剩余完好度和上限，局部受损独立于总生命。
@@ -36,46 +38,39 @@ public sealed class CharacterHealth : MonoBehaviour
         return capacity - damageByRegion[(int)region];
     }
 
-    // 先记录全部弹丸，再一次扣血、裁定动作并发布完整的健康状态。
-    internal void Receive(in BulletImpact first, List<BulletImpact> additional)
+    // 先把整个事件写入待结算区，本轮生命值和行为保持不变。
+    internal void RecordHit(in BulletImpact first, List<BulletImpact> additional)
     {
-        if (!isActiveAndEnabled || CurrentHealth <= 0f || character.IsDead) return;
+        if (!isActiveAndEnabled || IsDead || CurrentHealth <= 0f) return;
+        pending.Record(transform, stats, first, additional);
+    }
 
-        BulletImpact strongest = first;
-        float peak = RecordImpact(first);
-        float total = peak;
-        if (additional != null)
+    // 即使角色暂时停用，也保留主动死亡请求直到它再次更新。
+    internal void RequestDeath()
+    {
+        if (IsDead) return;
+        pending.RequestDeath();
+    }
+
+    // 只在本角色更新开始时结算一次，部位受损即使没有总生命损失也要发布。
+    internal void ResolvePending(CharacterInjuries injuries)
+    {
+        if (!pending.HasHits && !pending.ForcedDeath) return;
+
+        try
         {
-            foreach (var hit in additional)
-            {
-                float damage = RecordImpact(hit);
-                total += damage;
-                if (damage <= peak) continue;
-                strongest = hit;
-                peak = damage;
-            }
+            pending.ApplyRegions(damageByRegion, stats);
+            CurrentHealth = pending.ForcedDeath ? 0f : Mathf.Max(0f, CurrentHealth - (float)pending.Damage);
+            IsDead = CurrentHealth == 0f;
+            injuries.Resolve(pending, stats, IsDead);
+        }
+        finally
+        {
+            // 避免中途异常重复扣除伤害，通知中新增的请求留给下次更新。
+            pending.Clear();
         }
 
-        CurrentHealth = Mathf.Max(0f, CurrentHealth - total);
-        if (CurrentHealth == 0f) character.Die(strongest.Direction);
-        else if (total > 0f) character.ReceiveInjury(total, strongest, stats);
-        Changed?.Invoke();
-    }
-
-    // 将基础伤害累计至命中部位，并返回与部位容量独立的总生命伤害。
-    private float RecordImpact(in BulletImpact hit)
-    {
-        int index = (int)hit.Region;
-        float damage = Mathf.Max(0f, hit.BaseDamage);
-        damageByRegion[index] = Mathf.Min(stats.Capacity(hit.Region), damageByRegion[index] + damage);
-        return stats.Damage(damage, hit.Region);
-    }
-
-    // 外部死亡只清空生命，弹丸已扣至零时由该次结算统一通知。
-    internal void MarkDead()
-    {
-        if (CurrentHealth <= 0f) return;
-        CurrentHealth = 0f;
-        Changed?.Invoke();
+        try { Changed?.Invoke(); }
+        catch (Exception error) { Debug.LogException(error, this); }
     }
 }

@@ -1,177 +1,119 @@
 using System;
 
-// 管理单个角色的上下半身行为，在帧末审批并在下一帧执行交接。
-public class BehaviorSystem
+// 在角色更新开始时一次完成行为选择和交接，槽位只保存已进入的行为。
+internal sealed class BehaviorSystem
 {
-    private readonly BehaviorBase defaultLowerBody;
     private readonly BehaviorBase[] candidates;
     private BehaviorSlots current;
-    private BehaviorSlots next;
-    private bool isActive;
+    private bool stopped;
+    internal BehaviorSlots Current => current;
+    internal bool InterruptedPose { get; private set; }
 
-    public BehaviorSlots Current => current;
-
-    // 保存独立的下半身默认行为和按审批顺序排列的候选实例。
-    public BehaviorSystem(BehaviorBase defaultLowerBody, params BehaviorBase[] candidates)
+    // 按优先级保存候选，首次启用和常规更新都由移动补齐空闲的下身。
+    internal BehaviorSystem(MoveBehavior movement, params BehaviorBase[] candidates)
     {
-        this.defaultLowerBody = defaultLowerBody ?? throw new ArgumentNullException(nameof(defaultLowerBody));
-        if (candidates == null)
-            throw new ArgumentNullException(nameof(candidates));
-        foreach (BehaviorBase candidate in candidates)
+        this.candidates = new BehaviorBase[candidates.Length + 1];
+        candidates.CopyTo(this.candidates, 0);
+        this.candidates[candidates.Length] = movement ?? throw new ArgumentNullException(nameof(movement));
+        for (int i = 0; i < this.candidates.Length; i++)
         {
-            if (candidate == null || candidate == defaultLowerBody)
-                throw new ArgumentException("候选列表不能包含空值或默认行为。", nameof(candidates));
+            var candidate = this.candidates[i];
+            if (candidate == null || Array.IndexOf(this.candidates, candidate) != i)
+                throw new ArgumentException("行为实例不能为空或重复注册。", nameof(candidates));
+            if (i > 0 && candidate.IsTerminal)
+                throw new ArgumentException("终止行为只能注册在首位。", nameof(candidates));
         }
-        this.candidates = (BehaviorBase[])candidates.Clone();
     }
 
-    // 启用调度，为首次更新安排默认下半身行为。
-    public void Start()
+    // 当前行为先判断是否自然结束；候选循环复用这次结果，每个行为至多评估一次。
+    private BehaviorPlan Plan()
     {
-        if (isActive)
-            return;
+        BehaviorSlots remaining = current;
+        var upper = current.Upper;
+        var lower = current.SeparateLower;
+        var upperRequest = upper?.Evaluate() ?? default;
+        var lowerRequest = lower?.Evaluate() ?? default;
+        if (upper != null && upperRequest.Finished) remaining.Release(upper);
+        if (lower != null && lowerRequest.Finished) remaining.Release(lower);
 
-        isActive = true;
-        FillLower(ref next);
+        BehaviorPlan plan = default;
+        foreach (var candidate in candidates)
+        {
+            if (plan.Occupied == BehaviorParts.FullBody) break;
+            if ((plan.Occupied & candidate.RequiredParts) != 0) continue;
+
+            var request = candidate == upper ? upperRequest :
+                candidate == lower ? lowerRequest : candidate.Evaluate();
+            if (request.Finished || (request.Parts & plan.Occupied) != 0) continue;
+            if (remaining.TryReleaseFor(request)) plan.Add(request);
+        }
+        return plan;
     }
 
-    // 交接并更新当前行为，再根据本帧结束时的条件审批下帧组合。
-    public void Update()
+    // 趁输入尚未覆盖，用上轮申请和新伤情选择本轮组合，先退出再进入。
+    internal void BeginFrame()
     {
-        if (!isActive)
-            return;
-
-        DiscardInvalid(next.UpperRequest);
-        DiscardInvalid(next.SeparateLowerRequest);
-        EndIfLeaving(current.UpperRequest);
-        EndIfLeaving(current.SeparateLowerRequest);
-        EnterIfNew(next.UpperRequest);
-        EnterIfNew(next.SeparateLowerRequest);
-
-        current.Upper?.Update();
-        current.SeparateLower?.Update();
-        if (isActive)
-            next = PlanNextFrame();
+        stopped = false;
+        InterruptedPose = false;
+        var approved = Plan();
+        var oldLower = current.SeparateLower;
+        Leave(current.Upper, approved);
+        Leave(oldLower, approved);
+        Enter(approved.Upper);
+        if (approved.Lower.Behavior != approved.Upper.Behavior) Enter(approved.Lower);
     }
 
-    // 在交接前撤回已失效的新申请，持续执行的申请由其行为管理。
-    private void DiscardInvalid(BehaviorRequest request)
+    // 只结束真正进入过的实例，先释放槽位以容许结束回调同步停用角色。
+    private void Leave(BehaviorBase behavior, in BehaviorPlan approved)
     {
-        if (request != null && !current.Retains(request) && !request.IsValid)
-            next.Release(request.Behavior);
-    }
-
-    // 释放离开组合的行为并执行一次结束回调。
-    private void EndIfLeaving(BehaviorRequest request)
-    {
-        if (request == null || next.Retains(request))
-            return;
-
-        BehaviorBase behavior = request.Behavior;
+        if (stopped || behavior == null) return;
+        var request = approved.Upper.Behavior == behavior ? approved.Upper : approved.Lower;
+        if (request.Behavior == behavior && !request.Restart &&
+            request.Parts == current.PartsOf(behavior) && behavior.RequestValid) return;
         current.Release(behavior);
         behavior.End();
     }
 
-    // 为新增行为占用全部所需部位，再执行一次进入回调。
-    private void EnterIfNew(BehaviorRequest request)
+    // 旧行为退出时可能使装备或输入源失效，失效申请不触发生命周期。
+    private void Enter(in BehaviorDecision request)
     {
-        if (!isActive || request == null || current.Retains(request))
-            return;
-
+        if (stopped || request.Finished || current.PartsOf(request.Behavior) != 0 ||
+            !request.Behavior.RequestValid) return;
         current.Assign(request);
+        InterruptedPose |= request.Behavior.InterruptsPose;
         request.Behavior.Enter(request);
     }
 
-    // 从当前组合释放自然结束者，按序审批候选，再补齐空闲的下半身。
-    private BehaviorSlots PlanNextFrame()
+    // 仅推进已经交接的组合；全身行为独立输出，上下身各自执行后再合成。
+    internal BehaviorOutput Execute()
     {
-        BehaviorSlots planned = current;
-        if (current.Upper?.CanExit(default) == true)
-            planned.Release(current.Upper);
-        if (current.SeparateLower?.CanExit(default) == true)
-            planned.Release(current.SeparateLower);
-
-        BehaviorParts reserved = 0;
-        foreach (BehaviorBase candidate in candidates)
-        {
-            BehaviorRequest request = current.Contains(candidate) ? candidate.RequestReplacement() : candidate.Request();
-            if (request != null && (reserved & request.Parts) == 0 && TrySchedule(request, ref planned))
-                reserved |= request.Parts;
-        }
-
-        FillLower(ref planned);
-        return planned;
+        BehaviorOutput top = current.Upper?.Update() ?? default;
+        if (stopped) return default;
+        if (current.FullBody) return top;
+        BehaviorOutput bottom = current.Lower?.Update() ?? BehaviorOutput.Ground;
+        return current.Upper == null ? bottom : bottom.WithUpper(top);
     }
 
-    // 按原调度规则只用下半身默认行为填补空槽。
-    private void FillLower(ref BehaviorSlots planned)
+    // 只有当前组合可以推进外部操作，全身动作使用上身入口一次。
+    internal bool Apply()
     {
-        if (planned.Lower != null)
-            return;
-        BehaviorRequest request = defaultLowerBody.Request();
-        if (request == null)
-            return;
-        if (request.Parts != BehaviorParts.LowerBody)
-            throw new InvalidOperationException("默认行为必须只占用下半身。");
-        planned.Assign(request);
+        if (current.Upper is IApplyBehavior upperAction) upperAction.Apply();
+        if (!stopped && current.SeparateLower is IApplyBehavior lowerAction) lowerAction.Apply();
+        return !stopped;
     }
 
-    // 候选满足进入条件且所有仍占位的冲突者同意后，一次性修改下帧计划。
-    private static bool TrySchedule(BehaviorRequest application, ref BehaviorSlots planned)
+    // 同步停用会清空当前组合，禁止继续提交下一个动作。
+    internal void Commit()
     {
-        BehaviorSlots conflicts = planned.OccupantsOf(application.Parts);
-        var request = new BehaviorExitRequest(application.Behavior);
-        if (conflicts.Upper?.CanExit(request) == false ||
-            conflicts.SeparateLower?.CanExit(request) == false)
-            return false;
-
-        planned.Release(conflicts.Upper);
-        planned.Release(conflicts.SeparateLower);
-        planned.Release(application.Behavior);
-        planned.Assign(application);
-        return true;
+        if (current.Upper is ICommitBehavior upperAction) upperAction.Commit();
+        if (!stopped && current.SeparateLower is ICommitBehavior lowerAction) lowerAction.Commit();
     }
 
-    // 立即撤销指定行为已批准的申请，并结束它当前占用的所有槽位。
-    public void Cancel(BehaviorBase behavior)
+    // 停用时只结束已经占用身体的行为，持续伤情由下次启用时重新评估。
+    internal void Stop()
     {
-        next.Release(behavior);
-        if (!current.Contains(behavior))
-            return;
-        current.Release(behavior);
-        behavior.End();
-    }
-
-    // 命中在任意帧阶段立即接管所需槽位，同时撤回同部位的下一帧许可。
-    internal void TakeOver(BehaviorRequest reaction)
-    {
-        if (!isActive) return;
-        var displaced = current.OccupantsOf(reaction.Parts);
-        var pending = next.OccupantsOf(reaction.Parts);
-        if (pending.Upper != null) next.Release(pending.Upper);
-        if (pending.SeparateLower != null) next.Release(pending.SeparateLower);
-        if (displaced.Upper != null) current.Release(displaced.Upper);
-        if (displaced.SeparateLower != null) current.Release(displaced.SeparateLower);
-
-        current.Assign(reaction);
-        next.Assign(reaction);
-        FillLower(ref next);
-        // 先发布新归属，旧行为结束回调中发生的死亡可以继续覆盖本次交接。
-        if (displaced.Upper != reaction.Behavior) displaced.Upper?.End();
-        if (displaced.SeparateLower != reaction.Behavior) displaced.SeparateLower?.End();
-        if (!displaced.Contains(reaction.Behavior) && current.Retains(reaction))
-            reaction.Behavior.Enter(reaction);
-    }
-
-    // 丢弃待执行组合，清空槽位并各结束一次已经进入的行为。
-    public void Stop()
-    {
-        if (!isActive)
-            return;
-
-        isActive = false;
-        BehaviorSlots ending = current;
-        next = default;
+        stopped = true;
+        var ending = current;
         current = default;
         ending.Upper?.End();
         ending.SeparateLower?.End();

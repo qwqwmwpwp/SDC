@@ -72,8 +72,20 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         string problem = ResolveController(controller, expected, stops, turns, injuries, out var markers);
         if (animator && !animator.GetComponent<FootSupportChannels>())
             problem = "模型 Animator 缺少双脚支撑通道。";
-        if (!serialized.FindProperty("gaitSettings").objectReferenceValue)
+        var settings = serialized.FindProperty("gaitSettings").objectReferenceValue as CharacterAnimationSet;
+        if (!settings)
             problem = "角色缺少步态速度标定。";
+        else if (problem == null)
+        {
+            try
+            {
+                settings.ValidateBindings();
+            }
+            catch (ArgumentException error)
+            {
+                problem = error.Message;
+            }
+        }
         if (problem != null)
         {
             Debug.LogError($"{player.name}：{problem}", player);
@@ -163,7 +175,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             return "模型缺少可解析的 Animator Controller。";
         var layers = controller.layers;
         var parameters = controller.parameters;
-        if (layers.Length != 2 || parameters.Length != 3 ||
+        if (layers.Length != 2 ||
             !parameters.Any(p => p.name == RifleRaiseMotion.TimeParameter && p.type == AnimatorControllerParameterType.Float) ||
             !parameters.Any(p => p.name == CharacterMotionLayers.StopTime && p.type == AnimatorControllerParameterType.Float) ||
             !parameters.Any(p => p.name == CharacterMotionLayers.TurnTime && p.type == AnimatorControllerParameterType.Float))
@@ -181,17 +193,19 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
                 machine.entryTransitions.Length != 0 || machine.anyStateTransitions.Length != 0)
                 return $"角色动画层 {name} 的默认状态、遮罩或层配置不匹配。";
             var children = machine.states;
+            int expectedCount = 0;
             for (int j = 0; j < CharacterMotionLayers.MotionCount; j++)
             {
                 var motion = (CharacterMotion)j;
                 if (CharacterMotionLayers.Layer(motion) != i)
                     continue;
+                expectedCount++;
                 var state = children.FirstOrDefault(child => child.state && child.state.name == motion.ToString()).state;
                 string problem = ResolveState(state, motion, durations, stops, turns, injuries, ref referencePath);
                 if (problem != null)
                     return $"动画状态 {name}.{motion}：{problem}";
             }
-            if (children.Length != (upper ? 2 : CharacterMotionLayers.MotionCount - 2))
+            if (children.Length != expectedCount)
                 return $"角色动画层 {name} 的状态数量不匹配。";
         }
         markers = GaitCycleImporter.ReferenceMarkers(referencePath);
@@ -237,7 +251,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
                 return "请选择同名的非循环全身受击片段并释放双脚支撑。";
             float low = InjuryMotionImporter.LowPoseTime(source);
             if (!(low >= 0f && low <= clip.length)) return "低姿分界超出了片段时长。";
-            injuries[(int)motion - (int)CharacterMotion.KnockdownBack] =
+            injuries[CharacterMotionLayers.BodyIndex(motion)] =
                 new InjuryMotionTiming { duration = clip.length, lowPoseTime = low };
             return null;
         }
@@ -250,7 +264,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             if (!(AssetImporter.GetAtPath(path) is ConstantSupportClipImporter) || clip.isLooping ||
                 AssetDatabase.LoadMainAssetAtPath(path) != clip)
                 return "掉头需要非循环的 .supportclip 主片段。";
-            int index = (int)motion - (int)CharacterMotion.RunTurnLeftLeftFoot;
+            int index = CharacterMotionLayers.TurnIndex(motion);
             var timing = ConstantSupportClipImporter.ReadTurnTiming(path);
             bool entryLeft = index % 2 == 1;
             if (!timing.IsValid() || (entryLeft ? left : right).Evaluate(0f) <= (entryLeft ? right : left).Evaluate(0f) ||

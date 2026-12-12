@@ -1,41 +1,53 @@
 using UnityEngine;
 
-// 独立接管致死动作，按命中时的实际姿势选择死亡片段并保持最后一帧。
+// 独立接管致死动作，按命中时的实际姿势决定死亡方向与进度。
 internal sealed class DeathBehavior : InjuryBehavior
 {
-    private readonly CharacterPosture posture;
     private readonly InjuryMotionTiming[] timings;
-    private CharacterMotion motion;
+    private bool startsLow, facingDown, startedDeath;
+    private bool requested;
+    private float startProgress;
+    internal override bool Requested => requested;
+    internal override bool InProgress => startedDeath;
+    internal override bool IsTerminal => true;
+    private uint sequence;
     private double started;
-    private InjuryMotionTiming Timing => InjuryMotionTiming.Read(timings, motion);
+    private InjuryMotionTiming Timing => InjuryMotionTiming.Read(timings, BaseAnimation.Death, facingDown, startsLow);
     private float Elapsed => (float)(Time.timeAsDouble - started);
-    public override ActionIntent Animation => new ActionIntent(CharacterAction.Death, motion, Elapsed, Timing.duration);
 
-    // 绑定尸体碰撞形态与死亡片段的落地时机。
-    internal DeathBehavior(CharacterPosture posture, InjuryMotionTiming[] timings) : base(BehaviorParts.FullBody)
+    private AnimationDemand Animation => AnimationDemand.Body(BaseAnimation.Death,
+        new BodyProgress(facingDown, startsLow, sequence, Elapsed, Timing.duration));
+
+    // 绑定死亡片段与胶囊落地时机。
+    internal DeathBehavior(InjuryMotionTiming[] timings) : base(BehaviorParts.FullBody)
     {
-        this.posture = posture;
         this.timings = timings;
     }
 
-    // 站姿死亡按来向倒下，低姿死亡从原来的仰卧或俯卧方向收势。
-    internal void Begin(bool low, bool faceDown, float standingProgress)
+    // 记录致死时的实际姿态，尚未交接时不推进终止动作。
+    internal void Request(bool low, bool faceDown, float standingProgress)
     {
-        motion = low
-            ? (faceDown ? CharacterMotion.DeathProne : CharacterMotion.DeathSupine)
-            : (faceDown ? CharacterMotion.DeathFront : CharacterMotion.DeathBack);
-        // 站起一半或倒下一半时，从对应的死亡进度衔接，避免身体先弹回站直。
-        started = Time.timeAsDouble - (low ? 0f : standingProgress * Timing.lowPoseTime);
-        if (low) posture.Lower();
+        if (startedDeath || requested) return;
+        requested = true;
+        startsLow = low;
+        facingDown = faceDown;
+        startProgress = standingProgress;
+    }
+
+    // 首次接管时从对应的倒地进度衔接，重新启用时保留原时钟。
+    internal override void Enter(in BehaviorDecision decision)
+    {
+        if (startedDeath) return;
+        requested = false;
+        startedDeath = true;
+        sequence++;
+        started = Time.timeAsDouble - (startsLow ? 0f : startProgress * Timing.lowPoseTime);
     }
 
     // 死亡落地后保持低胶囊。
-    public override void Update()
+    internal override BehaviorOutput Update()
     {
-        if (Elapsed >= Timing.lowPoseTime)
-            posture.Lower();
+        CapsuleDemand capsule = startsLow || Elapsed >= Timing.lowPoseTime ? CapsuleDemand.Lower : CapsuleDemand.Keep;
+        return new BehaviorOutput(Animation, capsule: capsule);
     }
-
-    // 已死亡的角色不会再交出行为槽位。
-    public override bool CanExit(BehaviorExitRequest request) => false;
 }

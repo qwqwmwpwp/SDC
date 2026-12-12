@@ -22,13 +22,13 @@ internal struct BulletImpacts
         others[impact.Target] = damage;
     }
 
-    // 全发查询完成后再扣血，避免死亡与硬直回调改变同一发的查询结果。
-    internal void Apply()
+    // 全发查询完成后分别登记影响，由每个目标在自身下次更新时结算。
+    internal void Record()
     {
-        first.Apply();
+        first.Record();
         if (others == null) return;
         foreach (TargetDamage damage in others.Values)
-            damage.Apply();
+            damage.Record();
     }
 
     // 保留这个目标的每一颗命中，常见的单弹命中直接存在结构体内。
@@ -46,10 +46,10 @@ internal struct BulletImpacts
         }
 
         // 将同一发的接触一次交给角色结算，隔离不同目标的回调。
-        internal void Apply()
+        internal void Record()
         {
             if (!Target) return;
-            try { Target.Receive(firstHit, additionalHits); }
+            try { Target.RecordHit(firstHit, additionalHits); }
             catch (Exception error) { Debug.LogException(error, Target); }
         }
     }

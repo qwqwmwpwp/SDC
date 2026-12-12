@@ -102,6 +102,16 @@ public sealed class CharacterPhysics
         Turn(seconds, turnRate);
     }
 
+    // 终止动作静止后让刚体自然休眠，外力唤醒时只保留地面支撑。
+    internal void StepPassive(float seconds, float groundSupport)
+    {
+        if (body.IsSleeping() || !body.useGravity) return;
+        Vector3 gravityStep = Physics.gravity * seconds;
+        Vector3 support = ReadSupport(body.velocity + gravityStep);
+        Vector3 change = ResolveGravity(gravityStep, support, groundSupport * seconds, out _, out _);
+        if (change != Vector3.zero) body.AddForce(change, ForceMode.VelocityChange);
+    }
+
     // 根据接触校正已被碰撞挡住的移动分量，并从脚下承重接触中选取支撑面。
     private Vector3 ReadSupport(Vector3 freeVelocity)
     {

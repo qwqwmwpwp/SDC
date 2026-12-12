@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-// 保存本角色的瞄准速度配置和当前拥有覆盖权的登记编号。
+// 保存角色瞄准时可独立继承或覆盖的走跑速度。
 [Serializable]
 public sealed class AimMovementSpeeds
 {
@@ -15,27 +15,22 @@ public sealed class AimMovementSpeeds
 
     [SerializeField] private SpeedOverride walk = default;
     [SerializeField] private SpeedOverride run = default;
-    [NonSerialized] private ulong sequence;
-    [NonSerialized] private ulong active;
 
-    // 登记新占用者并返回本次覆盖的唯一句柄。
-    internal ulong Apply()
+    // 运行时只修改本实例的两档覆盖，空值恢复继承，零表示该档停止。
+    public void Set(float? walkSpeed, float? runSpeed)
     {
-        active = ++sequence;
-        return active;
+        walk = Override(walkSpeed);
+        run = Override(runSpeed);
     }
 
-    // 清空调用者自己的句柄，过期句柄不能撤销后来者的覆盖。
-    internal void Release(ref ulong handle)
+    // 过滤无效值，避免把非法速度传入刚体。
+    private static SpeedOverride Override(float? speed) => new SpeedOverride
     {
-        if (handle == active) active = 0;
-        handle = 0;
-    }
+        enabled = speed.HasValue,
+        value = speed > 0f && !float.IsInfinity(speed.Value) ? speed.Value : 0f
+    };
 
-    // 按本帧走跑输入读取有效值，未覆盖的字段实时继承基础配置。
-    internal float Resolve(bool walking, float baseSpeed)
-    {
-        var field = walking ? walk : run;
-        return active != 0 && field.enabled ? field.value : baseSpeed;
-    }
+    // 行为按值提交本轮覆盖，未启用的字段保留基础速度。
+    internal MovementOverride Read() => new MovementOverride(
+        walk.enabled ? walk.value : (float?)null, run.enabled ? run.value : (float?)null);
 }

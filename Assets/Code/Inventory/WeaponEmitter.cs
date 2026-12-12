@@ -2,7 +2,7 @@ using System;
 using RPG4.Backpack.Equipment;
 using UnityEngine;
 
-// 为成功提交的每一发生成独立弹丸，等整发查询结束后再对各角色提交伤害。
+// 为成功提交的每一发生成独立弹丸，等整发查询结束后再对各角色登记待结算影响。
 internal sealed class WeaponEmitter
 {
     private readonly CharacterRaycast query = new CharacterRaycast();
@@ -29,7 +29,7 @@ internal sealed class WeaponEmitter
         try { origin.Effects.Play(origin.Muzzle); }
         catch (Exception error) { Debug.LogException(error, shooter); }
 
-        impacts.Apply();
+        impacts.Record();
     }
 
     // 在给定散布半角内为本颗弹丸采样一个方向。

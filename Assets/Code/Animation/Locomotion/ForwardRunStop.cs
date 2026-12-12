@@ -38,6 +38,8 @@ internal sealed class ForwardRunStop
     private RunStopTiming playing;
     private CharacterMotion variant;
     private float seconds;
+    internal bool Waiting => waiting;
+    internal bool HadInput => hadInput;
     internal float NormalizedTime => playing == null ? 0f : seconds / playing.duration;
 
     // 使用绑定器从左右两个停步状态提取的时间和距离数据。
@@ -49,18 +51,18 @@ internal sealed class ForwardRunStop
     }
 
     // 每帧只消费一次移动目标的松开沿，沿面制动进度取自物理解算后的速度。
-    internal CharacterMotion Select(BaseLayerPlayback playback, CharacterMotion gait, MotionSnapshot motion,
-        bool hasInput, bool fullBody, float resistance, float dt)
+    internal CharacterMotion Select(CharacterMotion previous, bool leftSupports, CharacterMotion gait,
+        MotionSnapshot motion, bool hasInput, float resistance, float dt)
     {
         bool released = hadInput && !hasInput;
         hadInput = hasInput;
-        if (hasInput || fullBody || !motion.CanStand || motion.BlockedAtRest || !(resistance > 0f))
+        if (hasInput || !motion.CanStand || motion.BlockedAtRest || !(resistance > 0f))
         {
             Cancel();
             return gait;
         }
 
-        if (released && playback.Requested == CharacterMotion.RunForward)
+        if (released && previous == CharacterMotion.RunForward)
             waiting = true;
         float distance = motion.SurfaceSpeed * motion.SurfaceSpeed / (2f * resistance);
         if (waiting)
@@ -73,7 +75,6 @@ internal sealed class ForwardRunStop
                 return gait;
             }
             // 在真正切入的帧选脚，允许跑步循环在等待期间继续换脚。
-            bool leftSupports = playback.LeftSupportsAtCurrentPhase();
             var timing = timings[leftSupports ? 1 : 0];
             if (distance > timing.remainingMeters[0])
                 return CharacterMotion.RunForward;

@@ -22,6 +22,12 @@ internal sealed class GroundGaitSelector
     internal GroundGaitSelector(CharacterAnimationSet set)
     {
         this.set = set;
+        Validate(set);
+    }
+
+    // 编辑器与运行时共同检查同一档位的速度、转速以及走跑顺序。
+    internal static void Validate(CharacterAnimationSet set)
+    {
         ValidateSpeeds(set.walk);
         ValidateSpeeds(set.run);
         if (set.run.forwardSpeed <= set.walk.forwardSpeed || set.run.backwardSpeed <= set.walk.backwardSpeed ||
@@ -142,8 +148,8 @@ internal sealed class GroundGaitSelector
         return false;
     }
 
-    // 在专用掉头接管或交还时重设档位、方向和弧线历史。
-    internal void ResetAfterTurn(bool running)
+    // 切换移动模式或交接掉头时重设档位、方向和弧线历史。
+    internal void Reset(bool running = false)
     {
         previousBand = running ? GaitBand.Run : GaitBand.Idle;
         previousDirection = GaitDirection.Forward;

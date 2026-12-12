@@ -1,36 +1,60 @@
-// 为命中直接触发的行为保留槽位申请，普通输入仲裁不会自行启动它们。
+// 受伤反应与普通动作共用仲裁，未获准的请求不持有控制权。
 internal abstract class InjuryBehavior : BehaviorBase
 {
-    internal BehaviorRequest Takeover { get; }
+    private readonly BehaviorParts parts;
+    internal abstract bool InProgress { get; }
+    internal virtual bool Requested => false;
+    internal sealed override bool InterruptsPose => true;
+    internal sealed override BehaviorParts RequiredParts => parts;
+    internal sealed override bool BlocksEquipment => true;
 
-    // 固定本行为每次接管的身体部位。
-    protected InjuryBehavior(BehaviorParts parts) => Takeover = new BehaviorRequest(this, parts);
+    // 绑定反应需要原子占用的身体部位。
+    protected InjuryBehavior(BehaviorParts parts) => this.parts = parts;
 
-    // 命中裁定负责启动，常规候选不重复申请。
-    public sealed override BehaviorRequest Request() => null;
+    // 只有新申请或尚未结束的反应才能占用本轮槽位。
+    internal sealed override BehaviorDecision Evaluate()
+    {
+        bool running = InProgress;
+        if (!running && !Requested) return default;
+        // 起身刚结束的同一帧可能再次倒地，旧槽位仍在也要重新进入。
+        return new BehaviorDecision(this, parts, !running);
+    }
 
-    // 命中数据已在当帧接管前锁定。
-    public override void Enter(BehaviorRequest approved) { }
-
-    // 默认阶段无需逐帧推进。
-    public override void Update() { }
-
-    // 保留姿势进度，停用后可在启用时恢复。
-    public override void End() { }
+    // 默认持续到自然完成，终止动作由槽位统一接管。
+    internal override bool CanBeInterruptedBy(BehaviorBase candidate) => false;
 }
 
-// 只在有效硬直期间占用上身，移动仍使用下身行为。
+// 硬直只锁定上身，倒地可接管；被拒绝的冲击不会在后续帧补触发。
 internal sealed class StaggerBehavior : InjuryBehavior
 {
     private double until;
+    private float pendingDuration;
+    internal override bool Requested => pendingDuration > 0f;
+    internal override bool InProgress => UnityEngine.Time.timeAsDouble < until;
 
-    // 硬直只占用上半身。
+    // 硬直保留下身的移动能力。
     internal StaggerBehavior() : base(BehaviorParts.UpperBody) { }
 
-    // 连续重受击延长恢复时间。
-    internal void Extend(float duration) =>
-        until = System.Math.Max(until, UnityEngine.Time.timeAsDouble + duration);
+    // 申请只保存持续秒数，等待交接的时间不计入硬直。
+    internal void Request(float duration) => pendingDuration = UnityEngine.Mathf.Max(pendingDuration, duration);
 
-    // 到期后让下一轮普通行为重新申请武器和瞄准。
-    public override bool CanExit(BehaviorExitRequest request) => UnityEngine.Time.timeAsDouble >= until;
+    // 拒绝或撤销申请时保留已经执行过的硬直时钟。
+    internal void ClearRequest() => pendingDuration = 0f;
+
+    // 持续中的硬直只接受击倒及终止动作。
+    internal override bool CanBeInterruptedBy(BehaviorBase candidate) => candidate is KnockdownBehavior;
+
+    // 首次执行及重复命中均从获准后的执行帧开始计算持续时间。
+    internal override BehaviorOutput Update()
+    {
+        if (Requested)
+        {
+            until = System.Math.Max(until, UnityEngine.Time.timeAsDouble + pendingDuration);
+            ClearRequest();
+        }
+        return BehaviorOutput.Relaxed;
+    }
+
+    // 仅在全身动作实际接管后清除硬直，临时停用保留原时钟。
+    internal void Clear() => until = 0d;
 }

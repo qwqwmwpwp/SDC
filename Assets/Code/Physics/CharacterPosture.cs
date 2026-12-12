@@ -11,6 +11,7 @@ internal sealed class CharacterPosture
     private readonly int direction;
     private Collider[] overlaps = new Collider[8];
     private bool low;
+    internal bool IsLowered => low || !capsule;
 
     // 保存角色预制体的站姿尺寸和脚底高度。
     internal CharacterPosture(CapsuleCollider capsule)
@@ -23,7 +24,7 @@ internal sealed class CharacterPosture
     }
 
     // 将主胶囊平放在脚底高度，保持刚体和地面的碰撞。
-    internal void Lower()
+    private void Lower()
     {
         if (low || !capsule) return;
         low = true;
@@ -33,7 +34,7 @@ internal sealed class CharacterPosture
     }
 
     // 检查完整的站姿空间，忽略自身受击区、脚底接触误差及不碰撞的层。
-    internal bool TryStand()
+    internal bool CanStand()
     {
         if (!low || !capsule) return true;
         Transform root = capsule.transform;
@@ -61,10 +62,17 @@ internal sealed class CharacterPosture
             if (!other.transform.IsChildOf(root) && !Physics.GetIgnoreCollision(capsule, other))
                 return false;
         }
+        return true;
+    }
+
+    // 按本角色本轮行为输出更新主胶囊。
+    internal void Apply(CapsuleDemand demand)
+    {
+        if (demand == CapsuleDemand.Lower) Lower();
+        if (demand != CapsuleDemand.Stand || !low || !capsule) return;
         capsule.direction = direction;
         capsule.height = height;
         capsule.center = center;
         low = false;
-        return true;
     }
 }

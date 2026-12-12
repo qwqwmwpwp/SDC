@@ -64,12 +64,12 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         LocalCursor.SetViewActive(true);
     }
 
-    // 累加本帧鼠标像素位移，并将同一水平前向交给角色输入管线。
-    public Vector3 ApplyLook(Vector2 mouseDelta)
+    // 采集阶段只预测角度和水平前向，不改变读者正在使用的镜头。
+    internal Vector3 ReadLook(Vector2 mouseDelta, out Vector2 angles)
     {
-        yaw = Mathf.Repeat(yaw + mouseDelta.x * lookSensitivity, 360f);
-        pitch = Mathf.Clamp(pitch - mouseDelta.y * lookSensitivity, -lookUpLimit, lookDownLimit);
-        return Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+        angles = new Vector2(Mathf.Repeat(yaw + mouseDelta.x * lookSensitivity, 360f),
+            Mathf.Clamp(pitch - mouseDelta.y * lookSensitivity, -lookUpLimit, lookDownLimit));
+        return Quaternion.Euler(0f, angles.x, 0f) * Vector3.forward;
     }
 
     // 本发已经结算后立即施加镜头后坐，下一帧在同一输出上继续恢复。
@@ -95,11 +95,16 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     }
 
     // 更新镜头跟随和剩余后坐，供输入管线从本帧实际画面读取准星。
-    internal void RefreshView(bool aiming)
+    internal void RefreshView(bool aiming, Vector2? angles = null)
     {
         if (lastRefreshFrame == Time.frameCount)
             return;
         lastRefreshFrame = Time.frameCount;
+        if (angles.HasValue)
+        {
+            yaw = angles.Value.x;
+            pitch = angles.Value.y;
+        }
         aimWeight = Mathf.MoveTowards(aimWeight, aiming ? 1f : 0f,
             Time.deltaTime / (aiming ? aimInTime : aimOutTime));
         if (aimReticle)

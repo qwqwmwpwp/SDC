@@ -4,72 +4,105 @@ using UnityEngine;
 internal sealed class KnockdownBehavior : InjuryBehavior
 {
     // 标识一次受伤倒地过程的控制阶段。
-    private enum Stage { None, Falling, Grounded, GettingUp, Recovered }
-    private readonly CharacterPosture posture;
+    private enum Stage { None, Falling, Grounded, GettingUp }
+    private bool canRise;
+    private bool requested, requestedFaceDown;
+    private float requestedSeconds;
+    internal override bool Requested => requested;
     private readonly InjuryMotionTiming[] timings;
     private Stage stage;
+    private uint sequence;
+    private InjuryMotionTiming Fall => InjuryMotionTiming.Read(timings, BaseAnimation.Knockdown, FaceDown);
+    private InjuryMotionTiming Rise => InjuryMotionTiming.Read(timings, BaseAnimation.GetUp, FaceDown);
     private double started;
     private float groundSeconds;
     internal bool FaceDown { get; private set; }
-    internal bool InProgress => stage == Stage.Falling || stage == Stage.Grounded || stage == Stage.GettingUp;
-    private CharacterMotion Fall => FaceDown ? CharacterMotion.KnockdownFront : CharacterMotion.KnockdownBack;
-    private CharacterMotion Rise => FaceDown ? CharacterMotion.GetUpFront : CharacterMotion.GetUpBack;
+    internal override bool InProgress => stage == Stage.Falling || stage == Stage.Grounded ||
+        stage == Stage.GettingUp && Elapsed < Rise.duration;
     private float Elapsed => (float)(Time.timeAsDouble - started);
-    // 读取当前控制器中指定全身片段的时长和姿势分界。
-    private InjuryMotionTiming Timing(CharacterMotion motion) => InjuryMotionTiming.Read(timings, motion);
-    internal float FallFraction => stage == Stage.Falling ? Mathf.Clamp01(Elapsed / Timing(Fall).duration) :
-        stage == Stage.Grounded ? 1f : stage == Stage.GettingUp ? 1f - Mathf.Clamp01(Elapsed / Timing(Rise).duration) : 0f;
-    internal float StandingFallProgress => stage == Stage.Falling ? Mathf.InverseLerp(0f, Timing(Fall).lowPoseTime, Elapsed) :
-        stage == Stage.GettingUp ? 1f - Mathf.InverseLerp(Timing(Rise).lowPoseTime, Timing(Rise).duration, Elapsed) : 0f;
+    internal float FallFraction => stage == Stage.Falling ? Mathf.Clamp01(Elapsed / Fall.duration) :
+        stage == Stage.Grounded ? 1f : stage == Stage.GettingUp ? 1f - Mathf.Clamp01(Elapsed / Rise.duration) : 0f;
+    internal float StandingFallProgress => stage == Stage.Falling ? Mathf.InverseLerp(0f, Fall.lowPoseTime, Elapsed) :
+        stage == Stage.GettingUp ? 1f - Mathf.InverseLerp(Rise.lowPoseTime, Rise.duration, Elapsed) : 0f;
     internal bool IsLowPose => stage == Stage.Grounded ||
-        (stage == Stage.Falling && Elapsed >= Timing(Fall).lowPoseTime) ||
-        (stage == Stage.GettingUp && Elapsed < Timing(Rise).lowPoseTime);
+        (stage == Stage.Falling && Elapsed >= Fall.lowPoseTime) ||
+        (stage == Stage.GettingUp && Elapsed < Rise.lowPoseTime);
 
-    // 使用当前片段的真实时长，卧地停在倒地末姿。
-    public override ActionIntent Animation
+    // 行为只发布方向、阶段与执行时间，卧地期间保持倒下末姿。
+    private AnimationDemand Animation
     {
         get
         {
-            CharacterMotion motion = stage == Stage.GettingUp || stage == Stage.Recovered ? Rise : Fall;
-            float duration = Timing(motion).duration;
-            return new ActionIntent(CharacterAction.Knockdown, motion, stage == Stage.Grounded ? duration : Elapsed, duration);
+            bool rising = stage == Stage.GettingUp;
+            bool grounded = stage == Stage.Grounded;
+            BaseAnimation action = rising ? BaseAnimation.GetUp : grounded ? BaseAnimation.Grounded : BaseAnimation.Knockdown;
+            float duration = rising ? Rise.duration : Fall.duration;
+            return AnimationDemand.Body(action, new BodyProgress(FaceDown, false, sequence,
+                grounded ? duration : Elapsed, duration));
         }
     }
 
-    // 绑定角色的碰撞姿态和控制器片段时长。
-    internal KnockdownBehavior(CharacterPosture posture, InjuryMotionTiming[] timings) : base(BehaviorParts.FullBody)
+    // 绑定共享动作标定。
+    internal KnockdownBehavior(InjuryMotionTiming[] timings) : base(BehaviorParts.FullBody)
     {
-        this.posture = posture;
         this.timings = timings;
     }
 
-    // 固定本次倒向和卧地时间，后续非致命命中不重置阶段。
-    internal void Begin(bool faceDown, float groundedSeconds)
+    // 只记录本批申请，拒绝前不会改变角色的倒地阶段或观察点。
+    internal void Request(bool faceDown, float groundedSeconds)
     {
-        FaceDown = faceDown;
-        groundSeconds = Mathf.Max(0f, groundedSeconds);
-        stage = Stage.Falling;
-        started = Time.timeAsDouble;
+        requested = true;
+        requestedFaceDown = faceDown;
+        requestedSeconds = Mathf.Max(0f, groundedSeconds);
     }
 
-    // 落地后收低胶囊，站立空间足够才开始起身并保留该空间。
-    public override void Update()
+    // 未获准的请求只参与本轮仲裁。
+    internal void ClearRequest() => requested = false;
+
+    // 获准时接管全身，停用后重新进入仍沿用原有进度。
+    internal override void Enter(in BehaviorDecision decision)
+    {
+        if (!requested) return;
+        requested = false;
+        sequence++;
+        started = Time.timeAsDouble;
+        FaceDown = requestedFaceDown;
+        groundSeconds = requestedSeconds;
+        stage = Stage.Falling;
+        canRise = false;
+    }
+
+    // 在本角色推进倒地动作前检查起身空间，卧地时间未满时跳过查询。
+    internal void CaptureSpace(CharacterPosture posture)
+    {
+        bool due = stage == Stage.Grounded ? Elapsed >= groundSeconds :
+            stage == Stage.Falling && Elapsed >= Fall.duration + groundSeconds;
+        canRise = due && posture.CanStand();
+    }
+
+    // 卧地时收低胶囊，开始起身时恢复已确认可用的站立空间。
+    internal override BehaviorOutput Update()
+    {
+        Advance();
+        CapsuleDemand capsule = stage == Stage.GettingUp ? CapsuleDemand.Stand :
+            IsLowPose ? CapsuleDemand.Lower : CapsuleDemand.Keep;
+        return new BehaviorOutput(Animation, capsule: capsule);
+    }
+
+    // 按累计时钟跨越倒地阶段，空间受阻时继续保持卧姿。
+    private void Advance()
     {
         if (stage == Stage.Falling)
         {
-            if (IsLowPose) posture.Lower();
-            if (Elapsed < Timing(Fall).duration) return;
+            if (Elapsed < Fall.duration) return;
             stage = Stage.Grounded;
-            started += Timing(Fall).duration;
+            started += Fall.duration;
         }
-        if (stage == Stage.Grounded && Elapsed >= groundSeconds && posture.TryStand())
+        if (stage == Stage.Grounded && canRise)
         {
+            sequence++;
             stage = Stage.GettingUp;
             started = Time.timeAsDouble;
         }
-        if (stage == Stage.GettingUp && Elapsed >= Timing(Rise).duration) stage = Stage.Recovered;
     }
-
-    // 起身片段完成后才允许普通行为恢复。
-    public override bool CanExit(BehaviorExitRequest request) => stage == Stage.Recovered;
 }

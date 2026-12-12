@@ -10,7 +10,7 @@ namespace RPG4.Backpack.Equipment
     // 区分攻击和换弹，具体攻击阶段由当前武器自己维护。
     public enum WeaponActionKind { None, Attack, Reload }
 
-    // 保留当次输入的边沿和持续状态，供审批与实际进入分别使用。
+    // 固定本帧输入的按下边沿、持续状态和主动撤回。
     public readonly struct WeaponActionInput
     {
         public readonly bool FirePressed, FireHeld, ReloadPressed, WithdrawFire;
@@ -34,12 +34,14 @@ namespace RPG4.Backpack.Equipment
     {
         public readonly WeaponActionKind Kind;
         public readonly WeaponActionParts Parts;
+        public readonly bool RequestShot;
 
         // 将动作类型和占用部位绑定到同一次申请。
-        public WeaponActionPlan(WeaponActionKind kind, WeaponActionParts parts)
+        public WeaponActionPlan(WeaponActionKind kind, WeaponActionParts parts, bool requestShot = false)
         {
             Kind = kind;
             Parts = parts;
+            RequestShot = requestShot;
         }
     }
 
@@ -61,11 +63,8 @@ namespace RPG4.Backpack.Equipment
             Item = item;
         }
 
-        // 查询新动作是否可以申请，查询本身不改变动作或库存。
+        // 一次决定动作是否开始、延续或结束，不写入动作和库存。
         public abstract WeaponActionPlan Describe(double now, WeaponActionInput input);
-
-        // 查询当前动作是否还需继续占位，包括两发之间的等待。
-        public abstract bool CanContinue(double now, WeaponActionInput input);
 
         // 在获准的部位上开始或推进同一次动作，每帧只接受一次。
         public abstract void Run(double now, int frame, WeaponActionInput input, WeaponActionPlan plan);

@@ -1,32 +1,19 @@
-// 在下半身空闲时持续提供地面运动目标，零输入自然回到静止。
-public sealed class MoveBehavior : FixedPartsBehavior
+// 下身默认行为只提供移动意愿，零输入自然回到静止。
+public sealed class MoveBehavior : BehaviorBase
 {
-    private readonly CharacterCommand command;
-    private readonly System.Func<bool, float> readSpeed;
-    public override ActionIntent Animation => new ActionIntent(CharacterAction.Ground);
-    public override bool AllowsFacingOverride => true;
-    public override MotionTarget Motion => new MotionTarget(
-        command.MoveDirection * readSpeed(command.WantsWalk), command.MoveDirection);
+    private readonly MovementParameters movement;
 
-    // 绑定当前输入和有效走跑速度的读取入口。
-    public MoveBehavior(CharacterCommand command, System.Func<bool, float> readSpeed) : base(BehaviorParts.LowerBody)
-    {
-        this.command = command;
-        this.readSpeed = readSpeed;
-    }
+    internal override BehaviorParts RequiredParts => BehaviorParts.LowerBody;
 
-    // 随时可以补齐空闲的下半身。
-    public override bool CanEnter() => true;
+    // 每个实例只读取同一角色的下身移动参数。
+    internal MoveBehavior(MovementParameters movement) => this.movement = movement;
 
-    // 仅在其他行为需要下半身时让位。
-    public override bool CanExit(BehaviorExitRequest request) => request.IsInterruption;
+    // 所有高优先级候选处理完后尝试补齐下身。
+    internal override BehaviorDecision Evaluate() =>
+        new BehaviorDecision(this, RequiredParts);
 
-    // 接管时直接使用最新输入。
-    public override void Enter(BehaviorRequest approved) { }
-
-    // 运动目标由本帧输入直接求得。
-    public override void Update() { }
-
-    // 结束时由新行为提供下一份目标。
-    public override void End() { }
+    // 自由移动朝向输入方向，允许上身覆盖朝向、地面模式和速度。
+    internal override BehaviorOutput Update() =>
+        new BehaviorOutput(AnimationDemand.Move, new MotionDemand(movement.Direction,
+            movement.Direction, movement.Speed, movement.Walking, true, true));
 }

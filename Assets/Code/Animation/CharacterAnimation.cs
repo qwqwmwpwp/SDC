@@ -1,160 +1,114 @@
 using UnityEngine;
 
-// 用基础层衔接全身动作，用带遮罩的上身层独立控制瞄准。
+// 在同一个物理快照上冻结地面动画所需的连续参数和本帧过渡设置。
+internal readonly struct AnimationFrame
+{
+    internal readonly MotionSnapshot Motion;
+    internal readonly Vector3 Velocity, Forward;
+    internal readonly float Speed, Delta, Fade, TurnTime, Resistance;
+
+    // 位移速度使用米每秒，时间参数统一使用秒。
+    internal AnimationFrame(MotionSnapshot motion, Vector3 velocity, Vector3 forward,
+        float delta, float fade, float turnTime, float resistance)
+    {
+        Motion = motion;
+        Velocity = velocity;
+        Forward = forward;
+        Speed = velocity.magnitude;
+        Delta = delta;
+        Fade = fade;
+        TurnTime = turnTime;
+        Resistance = resistance;
+    }
+}
+
+// 分发已决定的动画需求，各模块的播放结果只通过同一个播放器提交。
 internal sealed class CharacterAnimation
 {
-    private const int Base = CharacterMotionLayers.Base, Upper = CharacterMotionLayers.Upper;
-    private readonly Animator animator;
-    private readonly GroundGaitSelector ground;
-    private readonly BaseLayerPlayback basePlayback;
-    private readonly ForwardRunStop stop;
-    private readonly ForwardRunTurn turn;
+    private readonly AnimationPlayback playback;
+    private readonly FreeLocomotionAnimation free;
+    private readonly AimLocomotionAnimation directional;
+    private readonly GaitPhase phase;
     private readonly CharacterRigPose pose;
-    private readonly int[] hashes = new int[CharacterMotionLayers.MotionCount];
-    private static readonly int RaiseTime = Animator.StringToHash(RifleRaiseMotion.TimeParameter);
-    private CharacterMotion upperMotion = CharacterMotion.Aim;
-    private float raisePhase, rigWeight = 1f;
-    internal bool IsShouldered => ready && animator.isActiveAndEnabled && raisePhase >= RifleRaiseMotion.ContactPhase;
-    private bool checkedLayout, ready;
+    private readonly CharacterAnimationDemand changes = new CharacterAnimationDemand();
+    private int submittedFrame = -1;
+    internal bool Presented => submittedFrame == Time.frameCount && playback.CanSubmit;
 
-    // 缓存状态完整路径与起步相位，模型位移仍交给刚体。
-    internal CharacterAnimation(Animator animator, CharacterAnimationSet settings, float[] durations, float startPhase,
-        float rightContactPhase, RunStopTiming[] stopTimings, RunTurnTiming[] turnTimings, CharacterRigPose pose)
+    // 模块按角色实例持有运行历史，共用只读标定与地面相位。
+    internal CharacterAnimation(Animator animator, CharacterAnimationSet settings, float[] durations,
+        float startPhase, float rightContactPhase, RunStopTiming[] stops, RunTurnTiming[] turns, CharacterRigPose pose)
     {
-        this.animator = animator;
         this.pose = pose;
-        ground = new GroundGaitSelector(settings);
-        if (durations == null || durations.Length != CharacterMotionLayers.GaitCount ||
-            System.Array.Exists(durations, value => !(value > 0f)) || !(startPhase >= 0f && startPhase < 1f))
-            throw new System.ArgumentException("角色缺少有效的步态时长或起步相位。");
-        for (int i = 0; i < hashes.Length; i++)
-            hashes[i] = CharacterMotionLayers.StateHash((CharacterMotion)i);
-        basePlayback = new BaseLayerPlayback(animator, hashes, durations, startPhase, rightContactPhase);
-        stop = new ForwardRunStop(stopTimings);
-        turn = new ForwardRunTurn(turnTimings, settings);
-        animator.applyRootMotion = false;
+        playback = new AnimationPlayback(animator);
+        free = new FreeLocomotionAnimation(settings, stops, turns);
+        directional = new AimLocomotionAnimation(settings);
+        phase = new GaitPhase(durations, startPhase, rightContactPhase,
+            animator.GetComponent<FootSupportChannels>(), turns, playback.ReadBase);
     }
 
-    // 确认两层的顺序和每个状态实际所在的层，再开始驱动角色。
-    private bool BindController()
+    // 接管需求差异与重绑同步，始终从角色的同一份逻辑进度采样上身。
+    internal void Apply(in AnimationDemand demand, in AnimationFrame frame, CharacterPoseState state,
+        ReactionDemand? reaction)
     {
-        if (!animator.isActiveAndEnabled)
-            return false;
-        if (checkedLayout)
-            return ready;
-        if (animator.runtimeAnimatorController && !animator.isInitialized)
-            return false;
-        checkedLayout = true;
-        if (!animator.runtimeAnimatorController || animator.layerCount != 2 ||
-            animator.GetLayerIndex(CharacterMotionLayers.BaseName) != Base ||
-            animator.GetLayerIndex(CharacterMotionLayers.UpperName) != Upper)
+        if (reaction.HasValue) changes.React(reaction.Value);
+        var dirty = changes.Compare(demand);
+        if (state.Interrupted && pose.WeaponMount) pose.WeaponMount.ClearKick();
+        if (!playback.Bind(out bool firstPose))
         {
-            Debug.LogError("角色控制器需要 Base Layer 和 Upper Body 两层。", animator);
-            return false;
-        }
-        for (int i = 0; i < hashes.Length; i++)
-        {
-            var motion = (CharacterMotion)i;
-            if (!animator.HasState(CharacterMotionLayers.Layer(motion), hashes[i]))
-            {
-                Debug.LogError($"角色动画缺少状态 {motion}。", animator);
-                return false;
-            }
-        }
-        ready = true;
-        ResetLayers();
-        return true;
-    }
-
-    // 在本帧动画求值前提交基础状态切换、瞄准与整体姿态权重。
-    internal void Apply(CharacterIntent intent, MotionSnapshot motion, Vector3 forward, float dt, float fadeTime, float turnTime, float resistance)
-    {
-        bool firstPose = !ready;
-        if (!BindController())
-        {
-            turn.Reset();
+            changes.Complete(demand, false);
             return;
         }
-        if (intent.Base.Action == CharacterAction.Knockdown || intent.Base.Action == CharacterAction.Death)
+        if (firstPose)
         {
-            var body = intent.Base;
-            if (basePlayback.Requested != body.BodyMotion)
-            {
-                turn.Reset();
-                stop.Reset();
-                ground.ResetAfterTurn(false);
-            }
-            basePlayback.Update(body.BodyMotion, firstPose ? 0f : fadeTime, 0f, 0f, false, body.Elapsed, body.Duration);
-            raisePhase = rigWeight = 0f;
-            animator.SetLayerWeight(Upper, 0f);
-            pose?.Apply(0f, 0f);
-            return;
+            phase.Reset();
+            dirty = AnimationChanges.All;
         }
-        float targetSpeed = intent.Motion.Velocity.magnitude;
-        bool wasTurning = turn.IsPlaying;
-        var special = turn.Select(intent, motion, forward, basePlayback, dt);
-        if (wasTurning != turn.IsPlaying)
-            ground.ResetAfterTurn(special == CharacterMotion.RunForward);
-        var target = special ?? SelectGroundMotion(intent, motion, targetSpeed, dt, turnTime, resistance);
-        basePlayback.Update(target, fadeTime, stop.NormalizedTime, turn.NormalizedTime, targetSpeed > 0f);
-        bool releasesWeapon = intent.UsesFullBody && intent.Base.Action != CharacterAction.Attack;
-        float step = fadeTime > 0f ? dt / fadeTime : 1f;
-        rigWeight = releasesWeapon ? 0f : Mathf.MoveTowards(rigWeight, 1f, step);
-        raisePhase = releasesWeapon ? 0f : Mathf.MoveTowards(raisePhase, intent.IsAiming ? 1f : 0f,
-            dt / RifleRaiseMotion.Duration);
-        ApplyWeaponPose();
+        if ((dirty & AnimationChanges.Pose) != 0) pose.Set(demand.Pose);
+        if (changes.Reaction.HasValue) pose.Hit(changes.Reaction.Value);
+
+        var body = SelectBase(demand, frame, (dirty & AnimationChanges.Base) != 0, firstPose);
+        var overlay = AimAnimation.Sample(state.Phase);
+        playback.Submit(body);
+        playback.Submit(overlay);
+        pose.Apply(overlay.Weight, frame.Delta, firstPose ? 0f : frame.Fade);
+        changes.Complete(demand, true);
+        submittedFrame = Time.frameCount;
     }
 
-    // 抬起和放下共用同一采样进度，片尾接回抵肩待机。
-    private void ApplyWeaponPose()
+    // 末姿只有在动画图实际求值并结束混合后才能保留。
+    internal bool HoldsFinalPose(in AnimationDemand demand)
     {
-        var next = raisePhase >= 1f ? CharacterMotion.Aim : CharacterMotion.RifleRaise;
-        animator.SetFloat(RaiseTime, raisePhase);
-        if (next != upperMotion)
-        {
-            AnimationPlaybackCommand.Observe(animator, Upper, next, upperMotion, false, 0f, 0f, 0f);
-            animator.Play(hashes[(int)next], Upper, 0f);
-            upperMotion = next;
-        }
-        float shoulder = RifleRaiseMotion.ShoulderWeight(raisePhase);
-        animator.SetLayerWeight(Upper, shoulder);
-        pose?.Apply(rigWeight, shoulder);
+        if (!Presented) return false;
+        var progress = demand.Progress;
+        var slot = InjuryMotionTiming.Slot(demand.Base, progress.FaceDown, progress.StartsLow);
+        return playback.HoldsEnd(CharacterMotionLayers.BodyAt(slot), progress.Sequence);
     }
 
-    // 换装和硬中断撤销本角色的抬枪进度以及尚在回落的模型后坐。
-    internal void ResetWeaponPose()
+    // 仅把运动观测交给当前选定的地面模块，全身片段按行为提供的时钟定位。
+    private AnimationPlaybackRequest SelectBase(in AnimationDemand demand, in AnimationFrame frame,
+        bool enter, bool firstPose)
     {
-        raisePhase = 0f;
-        if (pose?.WeaponMount) pose.WeaponMount.ClearKick();
-        if (ready && animator && animator.isActiveAndEnabled)
+        bool moving = frame.Speed > 0f;
+        switch (demand.Base)
         {
-            animator.SetLayerWeight(Upper, 0f);
-            animator.SetFloat(RaiseTime, 0f);
+            case BaseAnimation.FreeLocomotion:
+                if (enter) free.Enter();
+                var observation = phase.Observe(free.NeedsFoot(moving));
+                return phase.Request(free.Select(observation, frame), frame.Fade, moving);
+            case BaseAnimation.AimLocomotion:
+                if (enter) directional.Enter();
+                phase.Observe(false);
+                return phase.Request(directional.Select(frame.Motion, frame.Speed, frame.Delta), frame.Fade, moving);
+            default:
+                if (enter) phase.Reset();
+                return FullBodyAnimation.Request(demand.Base, demand.Progress, firstPose ? 0f : frame.Fade);
         }
     }
 
-    // 在普通地面移动时选择循环步态，并处理松键停步。
-    private CharacterMotion SelectGroundMotion(CharacterIntent intent, MotionSnapshot motion, float targetSpeed,
-        float dt, float turnTime, float resistance)
-    {
-        var gait = ground.Select(motion, targetSpeed, dt, turnTime);
-        return stop.Select(basePlayback, gait, motion, targetSpeed > 0f, intent.UsesFullBody, resistance, dt);
-    }
-
-    // 仅撤回上身覆盖并让基础层回到待机。
-    private void ResetLayers()
-    {
-        animator.SetLayerWeight(Upper, 0f);
-        basePlayback.ResetToIdle();
-    }
-
-    // 停用时释放姿态约束和瞄准覆盖。
+    // 停用后撤销全部姿态，重启时由完整行为需求恢复。
     internal void Reset()
     {
-        turn.Reset();
-        ResetWeaponPose();
-        pose?.Apply(0f, 0f);
-        if (ready && animator && animator.isActiveAndEnabled && animator.isInitialized)
-            ResetLayers();
+        pose.Interrupt(PoseDemand.None);
+        playback.Reset();
     }
 }

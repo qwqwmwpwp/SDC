@@ -8,6 +8,8 @@ using UnityEngine;
 [Serializable]
 internal sealed class AnimationStudyClip
 {
+    // 第五版以抬起姿态结尾，之后仅追加状态的录像使用自带的动作表长度。
+    private const int VersionFiveCount = (int)CharacterMotion.RifleRaise + 1;
     public int version;
     public string controllerGuid, controllerRevision, modelGuid, modelRevision;
     public string[] states;
@@ -48,7 +50,8 @@ internal sealed class AnimationStudyClip
             throw new InvalidOperationException("模型需来自根节点带 Animator 的导入模型，控制器需为项目资源。");
         var clip = new AnimationStudyClip
         {
-            version = 5, visibleStart = -1, states = new string[CharacterMotionLayers.MotionCount],
+            version = CharacterMotionLayers.MotionCount == VersionFiveCount ? 5 : 6,
+            visibleStart = -1, states = new string[CharacterMotionLayers.MotionCount],
             controllerGuid = AssetDatabase.AssetPathToGUID(controllerPath), modelGuid = AssetDatabase.AssetPathToGUID(modelPath),
             controllerRevision = AssetDatabase.GetAssetDependencyHash(controllerPath).ToString(),
             modelRevision = AssetDatabase.GetAssetDependencyHash(modelPath).ToString(),
@@ -71,8 +74,10 @@ internal sealed class AnimationStudyClip
     {
         int stateCount = version < 3 ? (int)CharacterMotion.Aim + 1 :
             version == 3 ? (int)CharacterMotion.RunTurnRightRightFoot + 1 :
-            version == 4 ? (int)CharacterMotion.DeathProne + 1 : CharacterMotionLayers.MotionCount;
-        if (version < 1 || version > 5 || states == null || states.Length != stateCount ||
+            version == 4 ? (int)CharacterMotion.DeathProne + 1 :
+            version == 5 ? VersionFiveCount : states?.Length ?? 0;
+        if (version < 1 || version > 6 || states == null || states.Length != stateCount ||
+            stateCount > CharacterMotionLayers.MotionCount || (version == 6 && stateCount <= VersionFiveCount) ||
             frames == null || visibleStart < 0 || visibleStart >= frames.Count || switches == null)
             throw new InvalidDataException("片段版本或帧范围无效。");
         for (int i = 0; i < states.Length; i++)
