@@ -54,6 +54,13 @@ namespace RPG4.Combat
             else
                 effect.transform.SetPositionAndRotation(pose.position, pose.rotation);
 
+            // 分层枪焰自行管理各层的模拟空间与寿命，保留上一发尚未散去的烟雾。
+            if (effect.TryGetComponent(out MuzzleFlash flash))
+            {
+                flash.EmitShot(detached);
+                return;
+            }
+
             ParticleSystem.MainModule main = effect.main;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             effect.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);

@@ -147,7 +147,7 @@ public sealed class CharacterEquipment : MonoBehaviour
     internal bool TryFire(int frame, Ray sight, CharacterHealth shooter, out WeaponShot shot)
     {
         shot = default;
-        if (!isActiveAndEnabled || !shooter || !shooter.isActiveAndEnabled || shooter.CurrentHealth <= 0f || !shooter.AllowsWeapon ||
+        if (!isActiveAndEnabled || !shooter || !shooter.isActiveAndEnabled ||
             CurrentWeapon == null || CurrentWeapon.ItemId != shown ||
             !mount.TryCaptureShot(out WeaponShotOrigin origin) || origin.WeaponId != shown)
             return false;

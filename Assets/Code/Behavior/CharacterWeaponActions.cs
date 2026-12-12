@@ -4,6 +4,7 @@ using UnityEngine;
 // 将获准的装备操作与本帧视角、最终模型姿态和库存提交绑定到同一动作实例。
 internal sealed class CharacterWeaponActions
 {
+    private readonly Player owner;
     private readonly CharacterEquipment equipment;
     private readonly CharacterHealth health;
     private readonly CharacterWeaponMount mount;
@@ -15,29 +16,51 @@ internal sealed class CharacterWeaponActions
     private CharacterInputPipeline source;
 
     // 执行端持有场景依赖，行为只需要动作身份和输入。
-    internal CharacterWeaponActions(CharacterEquipment equipment, CharacterHealth health,
+    internal CharacterWeaponActions(Player owner, CharacterEquipment equipment, CharacterHealth health,
         CharacterWeaponMount mount, CharacterPoseState pose)
     {
+        this.owner = owner;
         this.equipment = equipment;
         this.health = health;
         this.mount = mount;
         this.pose = pose;
     }
 
-    // 每次外部调用后都可能发生换装、停用或输入撤回。
-    private bool CanExecute(WeaponActionState action) =>
-        action != null && health && health.AllowsWeapon && equipment && equipment.isActiveAndEnabled &&
+    internal bool CanAim => owner.Controls.AllowsWeapon && mount && mount.SupportsAim;
+
+    // 计划交接只核实原装备和输入，旧行为的占用限制由仲裁解决。
+    internal bool IsCurrent(WeaponActionState action) =>
+        action != null && owner.Controls.AllowsWeapon && equipment && equipment.isActiveAndEnabled &&
         equipment.CurrentWeapon == action;
 
-    // 在视角采样前执行一次获准的动作，取消回调可在执行中使本次记录失效。
-    internal void Apply(WeaponActionState action, in WeaponActionInput input, in WeaponActionPlan plan)
+    // 只有已获准的实际执行还要复核角色权限。
+    private bool CanExecute(WeaponActionState action) => owner.AllowsWeapon && IsCurrent(action);
+
+    // 从当前装备读取一次只读申请，尚未交付时不推进装备时钟或消费输入。
+    internal WeaponOrder Describe(in CharacterInputFrame input)
+    {
+        if (input.WeaponInputBlocked || !equipment || !equipment.isActiveAndEnabled) return default;
+        var weapon = equipment.CurrentWeapon;
+        if (weapon == null) return default;
+        bool canFire = CanAim && owner.HasActionPose;
+        var buttons = new WeaponActionInput(canFire && input.FirePressed, canFire && input.FireHeld,
+            input.ReloadPressed, input.WithdrawFire);
+        var plan = weapon.Describe(Time.timeAsDouble, buttons);
+        return plan.Parts == WeaponActionParts.None ? default :
+            new WeaponOrder(weapon, plan, buttons, input.WantsAim);
+    }
+
+    // 只推进上一轮批准的操作，当前输入可以撤回尚未提交的请求。
+    internal void Apply(in WeaponOrder order, bool withdraw)
     {
         source = null;
-        if (!CanExecute(action)) return;
-        applied = action;
+        if (!CanExecute(order.Weapon)) return;
+        var input = order.Input;
+        if (withdraw) input = new WeaponActionInput(false, false, input.ReloadPressed, true);
+        applied = order.Weapon;
         frame = Time.frameCount;
         now = Time.timeAsDouble;
-        action.Run(now, frame, input, plan);
+        applied.Run(now, frame, input, order.Plan);
     }
 
     // 姿态进度决定许可，模型成功接收本帧姿态后才允许请求观察射线。
@@ -57,17 +80,19 @@ internal sealed class CharacterWeaponActions
     }
 
     // 在动画和约束求值后消费一次本轮动作，事务回调换装时不把反馈传给新模型。
-    internal void Commit(WeaponActionState action)
+    internal void Commit()
     {
-        if (frame != Time.frameCount || action != applied || !CanExecute(action) ||
+        var action = applied;
+        if (frame != Time.frameCount || !CanExecute(action) ||
             !source || !source.AllowsShotCommit || !action.HasPendingShot(frame)) return;
-        var view = source;
+        var observer = source;
         source = null;
         int approvedFrame = frame;
         frame = -1;
         if (!equipment.TryFire(approvedFrame, sight, health, out WeaponShot shot)) return;
         if (CanExecute(action) && mount && action.ItemId == shot.WeaponId) mount.Kick();
-        if (view && view.isActiveAndEnabled) view.ApplyShotRecoil(shot);
+        var shoulder = observer && observer.isActiveAndEnabled ? observer.View.Shoulder : null;
+        if (shoulder && shoulder.isActiveAndEnabled) shoulder.AddShotRecoil(shot.RecoilPitch, shot.RecoilYaw);
     }
 
     // 交接时同时撤销尚未消费的视角和装备操作。

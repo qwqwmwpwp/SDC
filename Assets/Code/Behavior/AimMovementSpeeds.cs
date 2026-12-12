@@ -30,7 +30,11 @@ public sealed class AimMovementSpeeds
         value = speed > 0f && !float.IsInfinity(speed.Value) ? speed.Value : 0f
     };
 
-    // 行为按值提交本轮覆盖，未启用的字段保留基础速度。
-    internal MovementOverride Read() => new MovementOverride(
-        walk.enabled ? walk.value : (float?)null, run.enabled ? run.value : (float?)null);
+    // 只读取当前档位，显式为零和未启用分别处理。
+    internal bool TryRead(bool walking, out float speed)
+    {
+        var selected = walking ? walk : run;
+        speed = selected.value;
+        return selected.enabled;
+    }
 }

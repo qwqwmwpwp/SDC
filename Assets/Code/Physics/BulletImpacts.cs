@@ -22,7 +22,7 @@ internal struct BulletImpacts
         others[impact.Target] = damage;
     }
 
-    // 全发查询完成后分别登记影响，由每个目标在自身下次更新时结算。
+    // 全发查询完成后分别登记影响，由各目标在统一的帧末阶段结算。
     internal void Record()
     {
         first.Record();

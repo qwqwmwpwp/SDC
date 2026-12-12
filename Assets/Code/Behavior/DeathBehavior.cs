@@ -5,18 +5,12 @@ internal sealed class DeathBehavior : InjuryBehavior
 {
     private readonly InjuryMotionTiming[] timings;
     private bool startsLow, facingDown, startedDeath;
-    private bool requested;
-    private float startProgress;
-    internal override bool Requested => requested;
     internal override bool InProgress => startedDeath;
     internal override bool IsTerminal => true;
     private uint sequence;
     private double started;
-    private InjuryMotionTiming Timing => InjuryMotionTiming.Read(timings, BaseAnimation.Death, facingDown, startsLow);
+    private InjuryMotionTiming Timing => InjuryMotionTiming.Read(timings, BodyStage.Dying, facingDown, startsLow);
     private float Elapsed => (float)(Time.timeAsDouble - started);
-
-    private AnimationDemand Animation => AnimationDemand.Body(BaseAnimation.Death,
-        new BodyProgress(facingDown, startsLow, sequence, Elapsed, Timing.duration));
 
     // 绑定死亡片段与胶囊落地时机。
     internal DeathBehavior(InjuryMotionTiming[] timings) : base(BehaviorParts.FullBody)
@@ -24,30 +18,23 @@ internal sealed class DeathBehavior : InjuryBehavior
         this.timings = timings;
     }
 
-    // 记录致死时的实际姿态，尚未交接时不推进终止动作。
-    internal void Request(bool low, bool faceDown, float standingProgress)
-    {
-        if (startedDeath || requested) return;
-        requested = true;
-        startsLow = low;
-        facingDown = faceDown;
-        startProgress = standingProgress;
-    }
-
-    // 首次接管时从对应的倒地进度衔接，重新启用时保留原时钟。
-    internal override void Enter(in BehaviorDecision decision)
+    // 只在首次接管时应用致死姿态，停用恢复后继续原来的死亡时钟。
+    internal override void Enter(in BehaviorChanges changes)
     {
         if (startedDeath) return;
-        requested = false;
+        var injury = changes.Injury;
+        startsLow = injury.StartsLow;
+        facingDown = injury.FaceDown;
         startedDeath = true;
         sequence++;
-        started = Time.timeAsDouble - (startsLow ? 0f : startProgress * Timing.lowPoseTime);
+        started = Time.timeAsDouble - (startsLow ? 0f : injury.StartProgress * Timing.lowPoseTime);
     }
 
     // 死亡落地后保持低胶囊。
-    internal override BehaviorOutput Update()
+    internal override BehaviorOutput Update(in BehaviorFrame frame)
     {
         CapsuleDemand capsule = startsLow || Elapsed >= Timing.lowPoseTime ? CapsuleDemand.Lower : CapsuleDemand.Keep;
-        return new BehaviorOutput(Animation, capsule: capsule);
+        var progress = new BodyProgress(BodyStage.Dying, facingDown, startsLow, sequence, Elapsed, Timing.duration);
+        return new BehaviorOutput(body: progress, capsule: capsule);
     }
 }

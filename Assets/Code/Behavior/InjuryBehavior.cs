@@ -3,22 +3,16 @@ internal abstract class InjuryBehavior : BehaviorBase
 {
     private readonly BehaviorParts parts;
     internal abstract bool InProgress { get; }
-    internal virtual bool Requested => false;
+    internal BehaviorRequest Request => new BehaviorRequest(this, parts, !InProgress);
     internal sealed override bool InterruptsPose => true;
-    internal sealed override BehaviorParts RequiredParts => parts;
     internal sealed override bool BlocksEquipment => true;
 
     // 绑定反应需要原子占用的身体部位。
     protected InjuryBehavior(BehaviorParts parts) => this.parts = parts;
 
-    // 只有新申请或尚未结束的反应才能占用本轮槽位。
-    internal sealed override BehaviorDecision Evaluate()
-    {
-        bool running = InProgress;
-        if (!running && !Requested) return default;
-        // 起身刚结束的同一帧可能再次倒地，旧槽位仍在也要重新进入。
-        return new BehaviorDecision(this, parts, !running);
-    }
+    // 没有新受击时，只有已经生效且仍在持续的伤情参与判断。
+    internal sealed override BehaviorRequest Evaluate(in CharacterInputFrame input) =>
+        InProgress ? new BehaviorRequest(this, parts) : default;
 
     // 默认持续到自然完成，终止动作由槽位统一接管。
     internal override bool CanBeInterruptedBy(BehaviorBase candidate) => false;
@@ -28,32 +22,19 @@ internal abstract class InjuryBehavior : BehaviorBase
 internal sealed class StaggerBehavior : InjuryBehavior
 {
     private double until;
-    private float pendingDuration;
-    internal override bool Requested => pendingDuration > 0f;
     internal override bool InProgress => UnityEngine.Time.timeAsDouble < until;
 
     // 硬直保留下身的移动能力。
     internal StaggerBehavior() : base(BehaviorParts.UpperBody) { }
 
-    // 申请只保存持续秒数，等待交接的时间不计入硬直。
-    internal void Request(float duration) => pendingDuration = UnityEngine.Mathf.Max(pendingDuration, duration);
-
-    // 拒绝或撤销申请时保留已经执行过的硬直时钟。
-    internal void ClearRequest() => pendingDuration = 0f;
-
     // 持续中的硬直只接受击倒及终止动作。
     internal override bool CanBeInterruptedBy(BehaviorBase candidate) => candidate is KnockdownBehavior;
 
-    // 首次执行及重复命中均从获准后的执行帧开始计算持续时间。
-    internal override BehaviorOutput Update()
-    {
-        if (Requested)
-        {
-            until = System.Math.Max(until, UnityEngine.Time.timeAsDouble + pendingDuration);
-            ClearRequest();
-        }
-        return BehaviorOutput.Relaxed;
-    }
+    // 从获准执行的时刻计算硬直，重复受击只延长尚未结束的时限。
+    internal void Extend(float duration) => until = System.Math.Max(until, UnityEngine.Time.timeAsDouble + duration);
+
+    // 硬直只占用上身，计时由绝对结束时间决定。
+    internal override BehaviorOutput Update(in BehaviorFrame frame) => default;
 
     // 仅在全身动作实际接管后清除硬直，临时停用保留原时钟。
     internal void Clear() => until = 0d;

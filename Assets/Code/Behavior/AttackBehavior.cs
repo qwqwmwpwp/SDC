@@ -1,73 +1,62 @@
 using RPG4.Backpack.Equipment;
 
-// 分开保存已进入的动作身份和跨帧申请，装备事务及视角采样由执行端负责。
-internal sealed class AttackBehavior : BehaviorBase, IApplyBehavior, ICommitBehavior
+// 记录本次获准的装备、动作与一次性操作，后续采样不能覆盖这些值。
+internal readonly struct WeaponOrder
 {
-    private readonly AttackParameters parameters;
-    private readonly AimParameters aim;
+    internal readonly WeaponActionState Weapon;
+    internal readonly WeaponActionPlan Plan;
+    internal readonly WeaponActionInput Input;
+    internal readonly bool AimCamera;
+
+    // 锁定提出申请时的装备实例和主动瞄准意愿。
+    internal WeaponOrder(WeaponActionState weapon, WeaponActionPlan plan, WeaponActionInput input, bool aimCamera)
+    {
+        Weapon = weapon;
+        Plan = plan;
+        Input = input;
+        AimCamera = aimCamera;
+    }
+}
+
+// 只维护已经进入的装备动作，未交付的申请不改变运行状态。
+internal sealed class AttackBehavior : BehaviorBase
+{
     private readonly CharacterWeaponActions actions;
     private WeaponActionState active;
     private WeaponActionKind kind;
-    private WeaponActionPlan nextPlan;
-    private WeaponActionInput nextInput;
-    private bool nextAimCamera;
-
     internal bool IsAttacking => active != null && kind == WeaponActionKind.Attack;
 
-    // 交接前参数仍指向上次采集的身份，换装或输入源撤销都会清空它。
-    internal override bool RequestValid => parameters.Weapon != null;
+    // 绑定角色装备执行端。
+    internal AttackBehavior(CharacterWeaponActions actions) => this.actions = actions;
 
-    // 只绑定本轮动作输入、共用瞄准参数与本行为可调用的执行能力。
-    internal AttackBehavior(AttackParameters parameters, AimParameters aim, CharacterWeaponActions actions)
+    // 只读查询动作意愿，同一件装备从攻击切换到换弹时重新进入。
+    internal override BehaviorRequest Evaluate(in CharacterInputFrame input)
     {
-        this.parameters = parameters;
-        this.aim = aim;
-        this.actions = actions;
+        var order = actions.Describe(input);
+        if (order.Weapon == null) return default;
+        return new BehaviorRequest(this, (BehaviorParts)order.Plan.Parts,
+            active != order.Weapon || kind != order.Plan.Kind, order);
     }
 
-    // 在新输入覆盖前保存上轮的按键边沿和视角意愿，供获准的动作使用。
-    internal override BehaviorDecision Evaluate()
+    // 持续动作也必须匹配本次交付的装备身份及当前输入许可。
+    internal override bool IsValid(in BehaviorChanges changes) => actions.IsCurrent(changes.Order.Weapon);
+
+    // 绑定这次实际进入的装备及动作类型。
+    internal override void Enter(in BehaviorChanges changes)
     {
-        var selected = parameters.Weapon;
-        nextInput = parameters.Input;
-        nextAimCamera = aim.Requested;
-        nextPlan = selected?.Describe(UnityEngine.Time.timeAsDouble, nextInput) ?? default;
-        if (nextPlan.Parts == WeaponActionParts.None) return default;
-        return new BehaviorDecision(this, (BehaviorParts)nextPlan.Parts,
-            active != selected || kind != nextPlan.Kind);
+        active = changes.Order.Weapon;
+        kind = changes.Order.Plan.Kind;
     }
 
-    // 已经开始的动作可以由受伤反应打断。
+    // 普通瞄准不能打断已经运行的装备动作。
     internal override bool CanBeInterruptedBy(BehaviorBase candidate) => candidate is InjuryBehavior;
 
-    // 交接先于新一轮输入采集，锁定提出申请时的同一件装备。
-    internal override void Enter(in BehaviorDecision decision)
-    {
-        active = parameters.Weapon;
-        kind = nextPlan.Kind;
-    }
+    // 使用本轮视向，切换装备时立即放弃旧动作的姿态。
+    internal override BehaviorOutput Update(in BehaviorFrame frame) =>
+        (IsAttacking || frame.AimCamera) && actions.IsCurrent(active) && actions.CanAim
+            ? BehaviorOutput.Aim(frame.Facing, frame.AimCamera) : default;
 
-    // 姿态使用本轮视向，采集期间换装时旧操作不能再驱动新模型。
-    internal override BehaviorOutput Update()
-    {
-        if (active != parameters.Weapon || !aim.Available) return BehaviorOutput.Relaxed;
-        return IsAttacking || nextAimCamera ? BehaviorOutput.Aim(aim, nextAimCamera) : BehaviorOutput.Relaxed;
-    }
-
-    // 本轮获准的边沿只执行一次，新输入仍可显式撤回等待中的请求。
-    void IApplyBehavior.Apply()
-    {
-        if (active != parameters.Weapon) return;
-        var input = nextInput;
-        if (parameters.Input.WithdrawFire)
-            input = new WeaponActionInput(false, false, input.ReloadPressed, true);
-        actions.Apply(active, input, nextPlan);
-    }
-
-    // 帧末只消费与本动作身份一致的请求。
-    void ICommitBehavior.Commit() => actions.Commit(active);
-
-    // 同步通知可能停用角色，因此先清空本行为持有的身份。
+    // 先释放身份再撤销外部操作，以防回调重入。
     internal override void End()
     {
         var ending = active;

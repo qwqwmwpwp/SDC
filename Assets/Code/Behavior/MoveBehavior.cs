@@ -1,19 +1,16 @@
-// 下身默认行为只提供移动意愿，零输入自然回到静止。
+// 默认下身在本帧直接响应移动方向和速度档位，零输入即待机。
 public sealed class MoveBehavior : BehaviorBase
 {
-    private readonly MovementParameters movement;
+    internal BehaviorRequest Default => new BehaviorRequest(this, BehaviorParts.LowerBody);
 
-    internal override BehaviorParts RequiredParts => BehaviorParts.LowerBody;
+    // 下身空闲时始终可以继续移动。
+    internal override BehaviorRequest Evaluate(in CharacterInputFrame input) => Default;
 
-    // 每个实例只读取同一角色的下身移动参数。
-    internal MoveBehavior(MovementParameters movement) => this.movement = movement;
-
-    // 所有高优先级候选处理完后尝试补齐下身。
-    internal override BehaviorDecision Evaluate() =>
-        new BehaviorDecision(this, RequiredParts);
-
-    // 自由移动朝向输入方向，允许上身覆盖朝向、地面模式和速度。
-    internal override BehaviorOutput Update() =>
-        new BehaviorOutput(AnimationDemand.Move, new MotionDemand(movement.Direction,
-            movement.Direction, movement.Speed, movement.Walking, true, true));
+    // 保留模拟输入强度，并允许上身独立改变角色朝向和速度。
+    internal override BehaviorOutput Update(in BehaviorFrame frame)
+    {
+        float speed = frame.Walking ? frame.WalkSpeed : frame.RunSpeed;
+        return new BehaviorOutput(new MotionTarget(frame.Direction * speed, frame.Direction),
+            allowsFacing: true, allowsSpeed: true);
+    }
 }

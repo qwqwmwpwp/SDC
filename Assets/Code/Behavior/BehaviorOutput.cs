@@ -1,88 +1,63 @@
 using UnityEngine;
 
-// 可选的走跑速度覆盖，空值继承基础速度，零表示明确停止。
-internal readonly struct MovementOverride
-{
-    private readonly float? walk, run;
-
-    // 固定上身行为本帧提供的两档速度（米每秒）。
-    internal MovementOverride(float? walk, float? run)
-    {
-        this.walk = walk;
-        this.run = run;
-    }
-
-    // 在上下身完成输出后只解析当前使用的一档速度。
-    internal float Resolve(bool walking, float baseSpeed) => (walking ? walk : run) ?? baseSpeed;
-}
-
-// 位移由持有者给出，独立上身只能改写获准的朝向和地面步态。
-internal readonly struct MotionDemand
+// 仅在本轮执行期间传递实时方向、速度配置和已批准的镜头意愿。
+internal readonly struct BehaviorFrame
 {
     internal readonly Vector3 Direction, Facing;
-    internal readonly float Speed;
-    internal readonly bool Walking, AllowsFacing, AllowsLocomotion;
+    internal readonly bool Walking, AimCamera;
+    internal readonly float WalkSpeed, RunSpeed;
+    internal readonly AimMovementSpeeds AimSpeeds;
 
-    // 方向使用世界坐标并保留输入强度，速度使用米每秒。
-    internal MotionDemand(Vector3 direction, Vector3 facing, float speed = 0f, bool walking = false,
-        bool allowsFacing = false, bool allowsLocomotion = false)
+    // 按键边沿由计划持有，连续输入不能改变已交付的动作身份。
+    internal BehaviorFrame(in CharacterInputFrame input, float walk, float run, AimMovementSpeeds aim, bool aimCamera)
     {
-        Direction = direction;
-        Facing = facing;
-        Speed = speed;
-        Walking = walking;
-        AllowsFacing = allowsFacing;
-        AllowsLocomotion = allowsLocomotion;
-    }
-
-    // 上身未给出当前档位的速度时沿用下身原值。
-    internal MotionDemand WithUpper(in MotionDemand upper, in MovementOverride speeds)
-    {
-        Vector3 facing = AllowsFacing && upper.Facing.sqrMagnitude > 0f ? upper.Facing : Facing;
-        float speed = AllowsLocomotion ? speeds.Resolve(Walking, Speed) : Speed;
-        return new MotionDemand(Direction, facing, speed, Walking);
+        Direction = input.MoveDirection;
+        Facing = input.ViewForward;
+        Walking = input.WantsWalk;
+        WalkSpeed = walk;
+        RunSpeed = run;
+        AimSpeeds = aim;
+        AimCamera = aimCamera;
     }
 }
 
-// 全身行为决定胶囊保持原状、卧倒或站起，物理模块统一执行。
+// 物理模块根据全身动作的进度切换碰撞姿态。
 internal enum CapsuleDemand { Keep, Lower, Stand }
 
-// 合成运动、逻辑瞄准状态、动画和碰撞姿态，控制限制由已获准的槽位统一发布。
+// 汇总已生效的运动、动作进度与观察状态，不指定片段、动画层或约束。
 internal readonly struct BehaviorOutput
 {
-    internal readonly MotionDemand Motion;
-    private readonly MovementOverride speeds;
-    internal readonly AnimationDemand Animation;
-    internal readonly bool IsAiming, UsesAimCamera;
+    internal readonly MotionTarget Motion;
+    internal readonly BodyProgress Body;
     internal readonly CapsuleDemand Capsule;
-    internal static BehaviorOutput Ground => new BehaviorOutput(AnimationDemand.Move);
-    internal static BehaviorOutput Relaxed => new BehaviorOutput(AnimationDemand.Relaxed);
+    internal readonly bool IsAiming, UsesAimCamera;
+    private readonly bool allowsFacing, allowsSpeed;
 
-    // 自动使用瞄准姿势的动作可以独立保留普通镜头。
-    internal BehaviorOutput(AnimationDemand animation, MotionDemand motion = default,
-        MovementOverride speeds = default, bool aiming = false, bool aimCamera = false,
-        CapsuleDemand capsule = CapsuleDemand.Keep)
+    // 下身独立决定是否开放朝向和步速覆盖，全身动作默认独占运动。
+    internal BehaviorOutput(MotionTarget motion = default, BodyProgress body = default,
+        CapsuleDemand capsule = CapsuleDemand.Keep, bool aiming = false, bool aimCamera = false,
+        bool allowsFacing = false, bool allowsSpeed = false)
     {
-        Animation = animation;
         Motion = motion;
-        this.speeds = speeds;
+        Body = body;
+        Capsule = capsule;
         IsAiming = aiming;
         UsesAimCamera = aiming && aimCamera;
-        Capsule = capsule;
+        this.allowsFacing = allowsFacing;
+        this.allowsSpeed = allowsSpeed;
     }
 
-    // 逻辑瞄准和表现需求来自同一决策，只有主动瞄准才请求肩视镜头。
-    internal static BehaviorOutput Aim(AimParameters aim, bool aimCamera) =>
-        new BehaviorOutput(AnimationDemand.Aim, new MotionDemand(Vector3.zero, aim.Facing),
-            aim.Speeds, true, aimCamera);
+    // 主动瞄准和自动抬起共用上身姿态，镜头只跟随主动意愿。
+    internal static BehaviorOutput Aim(Vector3 facing, bool camera) =>
+        new BehaviorOutput(new MotionTarget(Vector3.zero, facing), aiming: true, aimCamera: camera);
 
-    // 根据下身授权合并运动和基础动画，局部姿态只保留双方允许的部分。
-    internal BehaviorOutput WithUpper(in BehaviorOutput upper)
+    // 上身仅可覆盖获准的朝向和走跑速度，保留下身产生的位移方向与输入强度。
+    internal BehaviorOutput WithUpper(in BehaviorOutput upper, in BehaviorFrame frame)
     {
-        BaseAnimation? mode = Motion.AllowsLocomotion ? upper.Animation.LocomotionOverride : null;
-        var animation = new AnimationDemand(mode ?? Animation.Base,
-            Animation.Pose & upper.Animation.Pose, Animation.Progress);
-        return new BehaviorOutput(animation, Motion.WithUpper(upper.Motion, upper.speeds),
-            aiming: upper.IsAiming, aimCamera: upper.UsesAimCamera, capsule: Capsule);
+        Vector3 facing = allowsFacing && upper.Motion.Facing.sqrMagnitude > 0f ? upper.Motion.Facing : Motion.Facing;
+        Vector3 velocity = Motion.Velocity;
+        if (allowsSpeed && upper.IsAiming && frame.AimSpeeds.TryRead(frame.Walking, out float speed))
+            velocity = frame.Direction * speed;
+        return new BehaviorOutput(new MotionTarget(velocity, facing), Body, Capsule, upper.IsAiming, upper.UsesAimCamera);
     }
 }

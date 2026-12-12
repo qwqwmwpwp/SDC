@@ -14,16 +14,16 @@ public struct InjuryMotionTiming
     public float duration, lowPoseTime;
 
     // 按阶段和姿态定位逻辑标定，卧地沿用倒下阶段的最后一帧。
-    internal static BodyTimingSlot Slot(BaseAnimation stage, bool faceDown, bool low = false)
+    internal static BodyTimingSlot Slot(BodyStage stage, bool faceDown, bool low = false)
     {
         switch (stage)
         {
-            case BaseAnimation.Knockdown:
-            case BaseAnimation.Grounded:
+            case BodyStage.Falling:
+            case BodyStage.Grounded:
                 return faceDown ? BodyTimingSlot.FallFront : BodyTimingSlot.FallBack;
-            case BaseAnimation.GetUp:
+            case BodyStage.GettingUp:
                 return faceDown ? BodyTimingSlot.RiseFront : BodyTimingSlot.RiseBack;
-            case BaseAnimation.Death:
+            case BodyStage.Dying:
                 if (low) return faceDown ? BodyTimingSlot.DeathProne : BodyTimingSlot.DeathSupine;
                 return faceDown ? BodyTimingSlot.DeathFront : BodyTimingSlot.DeathBack;
             default:
@@ -32,7 +32,7 @@ public struct InjuryMotionTiming
     }
 
     // 纯逻辑角色没有片段时仍能推进碰撞姿态与动作阶段。
-    internal static InjuryMotionTiming Read(InjuryMotionTiming[] timings, BaseAnimation stage, bool faceDown, bool low = false)
+    internal static InjuryMotionTiming Read(InjuryMotionTiming[] timings, BodyStage stage, bool faceDown, bool low = false)
     {
         int index = (int)Slot(stage, faceDown, low);
         if (timings != null && index < timings.Length && timings[index].duration > 0f) return timings[index];

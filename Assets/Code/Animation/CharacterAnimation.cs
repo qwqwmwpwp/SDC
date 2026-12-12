@@ -22,7 +22,7 @@ internal readonly struct AnimationFrame
     }
 }
 
-// 分发已决定的动画需求，各模块的播放结果只通过同一个播放器提交。
+// 将行为结果映射到基础动画和约束，各模块的播放结果只通过同一个播放器提交。
 internal sealed class CharacterAnimation
 {
     private readonly AnimationPlayback playback;
@@ -47,9 +47,12 @@ internal sealed class CharacterAnimation
     }
 
     // 接管需求差异与重绑同步，始终从角色的同一份逻辑进度采样上身。
-    internal void Apply(in AnimationDemand demand, in AnimationFrame frame, CharacterPoseState state,
-        ReactionDemand? reaction)
+    internal void Apply(in BehaviorOutput output, in AnimationFrame frame, CharacterPoseState state,
+        ReactionDemand? reaction, Vector3 position, bool local)
     {
+        var demand = new AnimationDemand(output);
+        if ((demand.Pose & PoseDemand.Feet) != 0)
+            pose.SelectFootSampling(position, local, local ? null : ObservationView.ReadPosition());
         if (reaction.HasValue) changes.React(reaction.Value);
         var dirty = changes.Compare(demand);
         if (state.Interrupted && pose.WeaponMount) pose.WeaponMount.ClearKick();
@@ -76,11 +79,10 @@ internal sealed class CharacterAnimation
     }
 
     // 末姿只有在动画图实际求值并结束混合后才能保留。
-    internal bool HoldsFinalPose(in AnimationDemand demand)
+    internal bool HoldsFinalPose(in BodyProgress progress)
     {
         if (!Presented) return false;
-        var progress = demand.Progress;
-        var slot = InjuryMotionTiming.Slot(demand.Base, progress.FaceDown, progress.StartsLow);
+        var slot = InjuryMotionTiming.Slot(progress.Stage, progress.FaceDown, progress.StartsLow);
         return playback.HoldsEnd(CharacterMotionLayers.BodyAt(slot), progress.Sequence);
     }
 
@@ -101,7 +103,7 @@ internal sealed class CharacterAnimation
                 return phase.Request(directional.Select(frame.Motion, frame.Speed, frame.Delta), frame.Fade, moving);
             default:
                 if (enter) phase.Reset();
-                return FullBodyAnimation.Request(demand.Base, demand.Progress, firstPose ? 0f : frame.Fade);
+                return FullBodyAnimation.Request(demand.Progress, firstPose ? 0f : frame.Fade);
         }
     }
 

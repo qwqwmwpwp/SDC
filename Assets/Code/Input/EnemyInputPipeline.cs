@@ -91,9 +91,12 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         UpdateAim(characterForward, seconds, ref frame);
 
         bool controlsWeapon = owner && owner.AllowsWeapon && weaponChangedFrame != Time.frameCount;
-        bool executing = controlsWeapon && owner.CurrentBehaviors.Upper is AttackBehavior attack && attack.IsAttacking;
+        bool executing = controlsWeapon && owner.IsAttacking;
         bool burstFinished = fire.Collect(controlsWeapon ? equipment : null, executing,
             state == State.Engage, visible, aligned, ref frame);
+        Ray? sight = aimPoint.HasValue && fire.AllowsShot
+            ? new Ray(transform.position + Vector3.up * EyeHeight, aimDirection) : (Ray?)null;
+        View = new ViewIntent(aimPoint, sight);
         frame.MoveDirection = state == State.Engage
             ? combatMovement.Move(route, transform.position, lastSeenFeet, characterForward, visible, burstFinished, seconds)
             : Move(seconds);
@@ -122,16 +125,6 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         aimPoint = eye + aimDirection * offset.magnitude;
         frame.ViewForward = Vector3.ProjectOnPlane(aimDirection, Vector3.up).normalized;
         aligned = Vector3.Angle(aimDirection, offset) <= (aligned ? Mathf.Max(fireAngle, stopFireAngle) : fireAngle);
-    }
-
-    // 可以继续向记忆位置举枪，仅在本轮仍获许可时交付射击射线。
-    public override void AfterBehaviorUpdate(Transform character, bool isAiming, bool needsAimPoint,
-        bool needsSightLine, ref Vector3? point, ref Ray? sightLine)
-    {
-        if (needsAimPoint)
-            point = aimPoint;
-        if (needsSightLine && aimPoint.HasValue && AllowsShotCommit)
-            sightLine = new Ray(character.position + Vector3.up * EyeHeight, aimDirection);
     }
 
     // 仅在视距、视锥与实体遮挡检查全部通过后发布新的目击位置。

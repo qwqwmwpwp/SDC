@@ -1,6 +1,6 @@
 using System;
 
-// 标记一个行为一次接管的全部身体部位。
+// 同一行为一次申请的全部身体部位。
 [Flags]
 public enum BehaviorParts
 {
@@ -9,42 +9,28 @@ public enum BehaviorParts
     FullBody = UpperBody | LowerBody
 }
 
-// 定义每轮一次的行为决策和交接回调，实例在角色存活期间复用。
+// 仲裁只读行为状态，进入、推进与退出只能由执行模块触发。
 public abstract class BehaviorBase
 {
-    // 固定需要的部位已经被预留时可以跳过评估，动态申请默认不作假设。
-    internal virtual BehaviorParts RequiredParts => 0;
-    internal virtual bool RequestValid => true;
     internal virtual bool BlocksEquipment => false;
     internal virtual bool IsTerminal => false;
     internal virtual bool InterruptsPose => false;
 
-    // 返回本轮希望持有的部位，空决策表示不进入或自然结束。
-    internal abstract BehaviorDecision Evaluate();
+    // 从当前状态和本轮意愿生成申请，空值表示无需进入或已经自然结束。
+    internal abstract BehaviorRequest Evaluate(in CharacterInputFrame input);
 
-    // 仅在其他行为与当前占用冲突时判断是否让位。
+    // 仅当仍在运行的行为与其他申请冲突时询问能否让位。
     internal virtual bool CanBeInterruptedBy(BehaviorBase candidate) => true;
 
-    // 只在首次取得槽位或动作替换时初始化运行状态。
-    internal virtual void Enter(in BehaviorDecision decision) { }
+    // 进入及续接均复核仍可能撤销的条件，不重新进行行为竞争。
+    internal virtual bool IsValid(in BehaviorChanges changes) => true;
 
-    // 推进一次内部状态，并返回本帧需求供统一合成。
-    internal virtual BehaviorOutput Update() => BehaviorOutput.Relaxed;
+    // 只在新动作实际接管时初始化运行状态。
+    internal virtual void Enter(in BehaviorChanges changes) { }
 
-    // 清理本次已进入的动作。
+    // 仅使用已批准的动作和实时连续参数推进一次。
+    internal abstract BehaviorOutput Update(in BehaviorFrame frame);
+
+    // 释放本次运行的状态，未进入的申请不会触发退出。
     internal virtual void End() { }
-}
-
-// 只有会产生外部操作的行为才接收结果发布后的应用阶段。
-internal interface IApplyBehavior
-{
-    // 推进已批准的操作，允许执行方同步撤回后续许可。
-    void Apply();
-}
-
-// 依赖本帧最终模型姿态的行为可单独申请帧末提交。
-internal interface ICommitBehavior
-{
-    // 在动画和约束求值后确认身份并消费本轮许可。
-    void Commit();
 }

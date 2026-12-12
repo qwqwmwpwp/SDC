@@ -1,4 +1,4 @@
-// 记录已经分配的行为实例，同一全身行为只接受一次生命周期回调。
+// 表达身体部位与行为的对应关系，全身行为在两个部位共享同一实例。
 public struct BehaviorSlots
 {
     public BehaviorBase Upper { get; private set; }
@@ -8,39 +8,26 @@ public struct BehaviorSlots
 
     internal bool BlocksEquipment => Upper?.BlocksEquipment == true || SeparateLower?.BlocksEquipment == true;
 
+    // 仅填入本次需要进入的部位，空位不覆盖正在持续的行为。
+    internal BehaviorSlots(BehaviorBase upper, BehaviorBase lower)
+    {
+        Upper = upper;
+        Lower = lower;
+    }
+
+    // 在释放冲突部位且通过执行复核后分配实际占用。
+    internal void Assign(BehaviorBase behavior, BehaviorParts parts)
+    {
+        if ((parts & BehaviorParts.UpperBody) != 0) Upper = behavior;
+        if ((parts & BehaviorParts.LowerBody) != 0) Lower = behavior;
+    }
+
     // 读取指定实例实际占用的全部部位。
     internal BehaviorParts PartsOf(BehaviorBase behavior)
     {
         if (behavior == null) return 0;
         return (Upper == behavior ? BehaviorParts.UpperBody : 0) |
                (Lower == behavior ? BehaviorParts.LowerBody : 0);
-    }
-
-    // 只在当前组合的副本上询问仍有效的占用者，全部同意后一起让位。
-    internal bool TryReleaseFor(in BehaviorDecision decision)
-    {
-        BehaviorBase upper = (decision.Parts & BehaviorParts.UpperBody) != 0 ? Upper : null;
-        BehaviorBase lower = (decision.Parts & BehaviorParts.LowerBody) != 0 ? Lower : null;
-        BehaviorBase candidate = decision.Behavior;
-        // 终止状态必须接管全身，普通申请由每个冲突者按自身阶段独立裁决。
-        if (!candidate.IsTerminal)
-        {
-            if (upper != null && upper != candidate && !upper.CanBeInterruptedBy(candidate)) return false;
-            if (lower != null && lower != upper && lower != candidate && !lower.CanBeInterruptedBy(candidate))
-                return false;
-        }
-
-        Release(upper);
-        Release(lower);
-        Release(candidate);
-        return true;
-    }
-
-    // 在已释放冲突部位的组合中写入一个行为。
-    internal void Assign(in BehaviorDecision decision)
-    {
-        if ((decision.Parts & BehaviorParts.UpperBody) != 0) Upper = decision.Behavior;
-        if ((decision.Parts & BehaviorParts.LowerBody) != 0) Lower = decision.Behavior;
     }
 
     // 全身行为离开任一部位时连同另一部位一起释放。

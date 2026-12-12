@@ -1,9 +1,39 @@
 using UnityEngine;
 
+// 输入源只登记观察意愿，镜头求值和目标解析由视角模块完成。
+internal readonly struct ViewIntent
+{
+    internal readonly bool Local;
+    internal readonly ShoulderCameraRig Shoulder;
+    internal readonly Vector2 Angles;
+    internal readonly Vector3? Point;
+    internal readonly Ray? Sight;
+    private readonly int frame;
+    internal bool IsCurrent => frame == Time.frameCount && (Local || Point.HasValue || Sight.HasValue);
+
+    // 玩家提供本轮预读的镜头角度，未绑定肩视角时沿用主摄像机。
+    internal ViewIntent(ShoulderCameraRig shoulder, Vector2 angles) : this()
+    {
+        frame = Time.frameCount;
+        Local = true;
+        Shoulder = shoulder;
+        Angles = angles;
+    }
+
+    // AI 提供观察目标和仍获准的世界观察线。
+    internal ViewIntent(Vector3? point, Ray? sight) : this()
+    {
+        frame = Time.frameCount;
+        Point = point;
+        Sight = sight;
+    }
+}
+
 // 本角色应用姿态后刷新观察来源，按需采集本帧的世界目标和操作射线。
 internal sealed class CharacterView
 {
     private readonly Transform root;
+    private ReticleTarget reticle;
     private readonly CharacterInputPipeline[] pipelines;
     private readonly CharacterWeaponMount mount;
     private readonly CharacterWeaponActions actions;
@@ -29,9 +59,21 @@ internal sealed class CharacterView
         foreach (var pipeline in pipelines)
         {
             if (!pipeline || !pipeline.isActiveAndEnabled) continue;
-            Ray? line = null;
-            pipeline.AfterBehaviorUpdate(root, aimCamera, needsPoint, needsSight, ref point, ref line);
-            if (!controls.Active) return;
+            var intent = pipeline.View;
+            if (!intent.IsCurrent) continue;
+            Ray? line = intent.Sight;
+            if (intent.Local)
+            {
+                var shoulder = intent.Shoulder;
+                if (shoulder && shoulder.isActiveAndEnabled) shoulder.RefreshView(aimCamera, intent.Angles);
+                if (!controls.Active) return;
+                if (!needsPoint && !needsSight) continue;
+                Camera camera = shoulder && shoulder.isActiveAndEnabled ? shoulder.OutputCamera : Camera.main;
+                if (needsPoint)
+                    point = camera ? (reticle ??= new ReticleTarget()).Resolve(camera, root) : (Vector3?)null;
+                if (needsSight && camera) line = camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            }
+            else if (needsPoint) point = intent.Point;
             if (needsSight && line.HasValue) actions.SetSight(pipeline, line.Value);
         }
         if (needsPoint && mount) mount.SetAimPoint(point);
