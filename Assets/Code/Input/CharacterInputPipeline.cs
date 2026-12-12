@@ -11,6 +11,7 @@ public struct CharacterInputFrame
     public bool WantsAim;
     public bool FirePressed;
     public bool FireHeld;
+    public bool WithdrawFire; // 撤回尚未提交的扳机请求，换弹与举枪仍可继续。
     public bool ReloadPressed;
     public bool WeaponInputBlocked; // 输入源占用武器控制，保留原始扳机以识别松开。
 }
@@ -27,4 +28,7 @@ public abstract class CharacterInputPipeline : MonoBehaviour
 
     // 允许拥有观察视角的管线接收本角色一次成功射击的后坐。
     public virtual void ApplyShotRecoil(WeaponShot shot) { }
+
+    // 在最终扣弹前复核提供这条射线的输入源是否仍然有效。
+    public virtual bool AllowsShotCommit => isActiveAndEnabled;
 }

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// 在所有弹丸命中固定后按目标派发，单目标发射无需创建集合。
+// 在所有弹丸命中固定后按目标派发，单弹单目标命中无需创建集合。
 internal struct BulletImpacts
 {
     private TargetDamage first;
@@ -31,29 +31,26 @@ internal struct BulletImpacts
             damage.Apply();
     }
 
-    // 累加同一发对一个目标的部位伤害，并记录最重的一处反馈。
+    // 保留这个目标的每一颗命中，常见的单弹命中直接存在结构体内。
     private struct TargetDamage
     {
-        private BulletImpact strongest;
-        private float total, peak;
-        internal CharacterHealth Target => strongest.Target;
+        private BulletImpact firstHit;
+        private List<BulletImpact> additionalHits;
+        internal CharacterHealth Target => firstHit.Target;
 
-        // 按该弹丸命中部位对应的倍率累计。
+        // 只在第二颗弹丸命中同一目标时分配追加列表。
         internal void Add(in BulletImpact impact)
         {
-            float damage = impact.Target.DamageFor(impact);
-            total += damage;
-            if (damage <= peak) return;
-            peak = damage;
-            strongest = impact;
+            if (!Target) firstHit = impact;
+            else (additionalHits ??= new List<BulletImpact>()).Add(impact);
         }
 
-        // 只向目标提交一次受伤反应，隔离目标回调中的异常。
+        // 将同一发的接触一次交给角色结算，隔离不同目标的回调。
         internal void Apply()
         {
-            if (!strongest.Target || total <= 0f) return;
-            try { strongest.Target.Receive(total, strongest); }
-            catch (Exception error) { Debug.LogException(error, strongest.Target); }
+            if (!Target) return;
+            try { Target.Receive(firstHit, additionalHits); }
+            catch (Exception error) { Debug.LogException(error, Target); }
         }
     }
 }

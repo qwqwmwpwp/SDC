@@ -31,6 +31,7 @@ namespace RPG4.Backpack.Equipment
         public float ReloadPhase { get; private set; }
         public double ReloadStartedAt => reloadStarted;
         public string LastReloadError { get; private set; }
+        public double NextShotTime => nextShotTime;
 
         // 绑定枪械的库存事务端。
         public FirearmActionState(RuntimeItem item, IFirearmInventory inventory)
@@ -59,7 +60,7 @@ namespace RPG4.Backpack.Equipment
                 || input.FireHeld && Definition.FireMode == WeaponFireMode.Automatic && inventory.CanFire(ItemId));
         }
 
-        // 推进换弹或锁存一发扳机请求，点射松键后仍保留至抵肩。
+        // 推进换弹或锁存待发请求，点射可保留至抵肩，显式停火会撤回旧请求。
         public override void Run(double now, int frame, WeaponActionInput input, WeaponActionPlan plan)
         {
             if (frame <= lastRunFrame || committing || plan.Parts != WeaponActionParts.UpperBody) return;
@@ -73,7 +74,7 @@ namespace RPG4.Backpack.Equipment
             }
             if (plan.Kind != WeaponActionKind.Attack || action == WeaponActionKind.Reload) return;
             if (!input.FireHeld || input.FirePressed) shotDuringHold = false;
-            if (WantsReload(input))
+            if (input.WithdrawFire || WantsReload(input))
             {
                 shotRequested = false;
                 return;
@@ -90,7 +91,7 @@ namespace RPG4.Backpack.Equipment
 
         // 按开火模式、射速时间点及此枪当前的持久弹药状态检查本发。
         private bool CanFire(double now, WeaponActionInput input)
-            => (input.FirePressed || input.FireHeld && Definition.FireMode == WeaponFireMode.Automatic)
+            => !input.WithdrawFire && (input.FirePressed || input.FireHeld && Definition.FireMode == WeaponFireMode.Automatic)
                 && now >= nextShotTime && inventory.CanFire(ItemId);
 
         // 角色在本帧抵肩后才将锁存请求转为一次可提交射击。

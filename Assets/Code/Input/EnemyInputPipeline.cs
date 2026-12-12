@@ -1,6 +1,7 @@
 using UnityEngine;
+using RPG4.LoadoutTemplate;
 
-// 把单个敌人的观察、遭遇记忆和巡逻路线转换为共用的角色输入。
+// 把敌人的目击记忆、走位和扳机决策转换为共用的角色输入。
 [DisallowMultipleComponent]
 public sealed class EnemyInputPipeline : CharacterInputPipeline
 {
@@ -15,8 +16,18 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     [SerializeField, Min(0.01f)] private float forgetSeconds = 2f;
     [SerializeField, Min(0f)] private float searchSeconds = 2f;
     [SerializeField, Min(1f)] private float aimDegreesPerSecond = 140f;
+    [SerializeField, Range(0f, 90f)] private float fireAngle = 5f;
+    [SerializeField, Range(0f, 90f)] private float stopFireAngle = 8f;
+    [SerializeField] private Vector2 stopReaction = new Vector2(0.15f, 0.30f);
+    [SerializeField] private EnemyCombatMovement combatMovement = new EnemyCombatMovement();
+    [SerializeField] private EnemyFireControl fire = new EnemyFireControl();
     private const float EyeHeight = 1.55f, TargetHeight = 1.15f;
     private EnemyRoute route;
+    private Player owner;
+    private CharacterEquipment equipment;
+    private int lastCollect = -1, weaponChangedFrame = -1;
+    private double stopFireAt = -1d;
+    private bool aligned;
     private RaycastHit[] hits = new RaycastHit[8];
     private State state;
     private int waypoint;
@@ -25,52 +36,106 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private Vector3 lastSeenFeet, lastSeenPoint, aimDirection;
     private Vector3? aimPoint;
 
-    // 在主线程创建本角色独享的导航查询。
-    private void Awake() => route = new EnemyRoute();
+    private bool TargetAvailable => observedPlayer && observedPlayer.isActiveAndEnabled && !observedPlayer.IsDead;
+    public override bool AllowsShotCommit => base.AllowsShotCommit && fire.AllowsShot && TargetAvailable;
 
-    // 推进一次目击与决策，登记本帧移动、观察和瞄准意愿。
+    // 在主线程绑定本角色的行为、装备和独享导航查询。
+    private void Awake()
+    {
+        route = new EnemyRoute();
+        owner = GetComponent<Player>();
+        equipment = GetComponent<CharacterEquipment>();
+    }
+
+    // 订阅本角色装备的身份和弹药变动。
+    private void OnEnable()
+    {
+        if (!equipment) return;
+        equipment.WeaponChanged += OnWeaponChanged;
+        if (equipment.Role) equipment.Role.Committed += OnInventoryChanged;
+    }
+
+    // 装备变更的当帧放弃旧枪动作，下一帧按新枪重新决定。
+    private void OnWeaponChanged()
+    {
+        weaponChangedFrame = Time.frameCount;
+        fire.Reset();
+    }
+
+    // 角色库存发布提交后重新允许检查补给。
+    private void OnInventoryChanged(LoadoutCommitRecord commit) => fire.InventoryChanged();
+
+    // 先更新本次目击和瞄向，再分别提交武器输入和世界移动方向。
     public override void Collect(Vector3 characterForward, ref CharacterInputFrame frame)
     {
         float seconds = Time.deltaTime;
-        if (observedPlayer && observedPlayer.IsDead)
+        bool resumed = lastCollect != Time.frameCount - 1;
+        lastCollect = Time.frameCount;
+        if (resumed)
         {
+            fire.Reset();
+            aligned = false;
+        }
+        bool available = TargetAvailable;
+        if (!available)
+        {
+            SetState(State.Patrol);
             confirmation = 0f;
             recognized = false;
         }
-        bool visible = Observe(characterForward);
+        bool visible = available && Observe(characterForward);
         UpdateContact(visible, seconds);
         frame.WantsWalk = true;
-        frame.WantsAim = recognized;
-        frame.MoveDirection = Move(seconds);
         frame.ViewForward = characterForward;
-        aimPoint = null;
-        if (frame.WantsAim)
-        {
-            Vector3 eye = transform.position + Vector3.up * EyeHeight;
-            Vector3 offset = lastSeenPoint - eye;
-            if (aimDirection.sqrMagnitude < 0.001f) aimDirection = characterForward;
-            aimDirection = Vector3.RotateTowards(aimDirection, offset.normalized,
-                aimDegreesPerSecond * Mathf.Deg2Rad * seconds, 0f);
-            frame.ViewForward = Vector3.ProjectOnPlane(aimDirection, Vector3.up).normalized;
-            aimPoint = eye + aimDirection * Mathf.Max(0.1f, offset.magnitude);
-        }
-        else aimDirection = characterForward;
+        frame.WantsAim = available && (state == State.Engage || state == State.Investigate && recognized);
+        UpdateAim(characterForward, seconds, ref frame);
+
+        bool controlsWeapon = owner && owner.AllowsWeapon && weaponChangedFrame != Time.frameCount;
+        bool burstFinished = fire.Collect(controlsWeapon ? equipment : null, state == State.Engage,
+            visible, aligned, ref frame);
+        frame.MoveDirection = state == State.Engage
+            ? combatMovement.Move(route, transform.position, lastSeenFeet, characterForward, visible, burstFinished, seconds)
+            : Move(seconds);
     }
 
-    // 只交付本帧已决定的世界目标，保持记忆与瞄向各更新一次。
+    // 用同一受限角速度更新姿态和观察射线，以不同的进入、退出误差稳定开火许可。
+    private void UpdateAim(Vector3 forward, float seconds, ref CharacterInputFrame frame)
+    {
+        aimPoint = null;
+        if (!frame.WantsAim)
+        {
+            aimDirection = forward;
+            aligned = false;
+            return;
+        }
+        Vector3 eye = transform.position + Vector3.up * EyeHeight;
+        Vector3 offset = lastSeenPoint - eye;
+        if (offset.sqrMagnitude < 0.0001f)
+        {
+            aligned = false;
+            return;
+        }
+        if (aimDirection.sqrMagnitude < 0.001f) aimDirection = forward;
+        aimDirection = Vector3.RotateTowards(aimDirection, offset.normalized,
+            aimDegreesPerSecond * Mathf.Deg2Rad * seconds, 0f);
+        aimPoint = eye + aimDirection * offset.magnitude;
+        frame.ViewForward = Vector3.ProjectOnPlane(aimDirection, Vector3.up).normalized;
+        aligned = Vector3.Angle(aimDirection, offset) <= (aligned ? Mathf.Max(fireAngle, stopFireAngle) : fireAngle);
+    }
+
+    // 可以继续向记忆位置举枪，仅在本轮仍获许可时交付射击射线。
     public override void AfterBehaviorUpdate(Transform character, bool isAiming, bool needsAimPoint,
         bool needsSightLine, ref Vector3? point, ref Ray? sightLine)
     {
         if (needsAimPoint)
             point = aimPoint;
-        if (needsSightLine)
-            sightLine = aimPoint.HasValue ? new Ray(character.position + Vector3.up * EyeHeight, aimDirection) : (Ray?)null;
+        if (needsSightLine && aimPoint.HasValue && AllowsShotCommit)
+            sightLine = new Ray(character.position + Vector3.up * EyeHeight, aimDirection);
     }
 
     // 仅在视距、视锥与实体遮挡检查全部通过后发布新的目击位置。
     private bool Observe(Vector3 forward)
     {
-        if (!observedPlayer || !observedPlayer.isActiveAndEnabled || observedPlayer.IsDead) return false;
         Transform target = observedPlayer.transform;
         Vector3 feet = target.position;
         Vector3 point = observedPlayer.ObservedPoint(feet + Vector3.up * TargetHeight);
@@ -97,11 +162,12 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         return true;
     }
 
-    // 按可见时长积累确认，遮挡期间冻结位置并衰减确认记忆。
+    // 每次消失只采样一次停火延迟，位置立即冻结，识别记忆按独立时钟衰减。
     private void UpdateContact(bool visible, float seconds)
     {
         if (visible)
         {
+            stopFireAt = -1d;
             confirmation = recognized ? 1f : Mathf.Min(1f, confirmation + seconds / confirmSeconds);
             recognized = confirmation >= 1f;
             SetState(recognized ? State.Engage : State.Alert);
@@ -110,15 +176,24 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         {
             confirmation = Mathf.Max(0f, confirmation - seconds / forgetSeconds);
             if (confirmation == 0f) recognized = false;
-            if (state == State.Engage || (state == State.Alert && confirmation == 0f))
+            if (state == State.Engage)
+            {
+                double now = Time.timeAsDouble;
+                if (stopFireAt < 0d)
+                {
+                    float earliest = Mathf.Max(0f, stopReaction.x);
+                    stopFireAt = now + Random.Range(earliest, Mathf.Max(earliest, stopReaction.y));
+                }
+                if (now >= stopFireAt) SetState(State.Investigate);
+            }
+            if (state == State.Alert && confirmation == 0f)
                 SetState(State.Investigate);
         }
     }
 
-    // 接敌时停步跟瞄，调查到达后原地观察，再回到被打断的巡逻路线。
+    // 沿巡逻和调查路线移动，调查到达后观察，再回到被打断的巡逻路线。
     private Vector3 Move(float seconds)
     {
-        if (state == State.Engage) return Vector3.zero;
         if (state == State.Patrol)
         {
             if (patrolPoints.Length == 0) return Vector3.zero;
@@ -150,12 +225,23 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         if (state == value) return;
         state = value;
         searched = 0f;
+        combatMovement.Reset();
         route.Reset();
     }
 
     // 停用输入管线时撤回瞄准并清除本次遭遇的记忆。
     private void OnDisable()
     {
+        if (equipment)
+        {
+            equipment.WeaponChanged -= OnWeaponChanged;
+            if (equipment.Role) equipment.Role.Committed -= OnInventoryChanged;
+        }
+        fire.Reset();
+        combatMovement.Reset();
+        aligned = false;
+        stopFireAt = -1d;
+        lastCollect = -1;
         state = State.Patrol;
         recognized = false;
         confirmation = searched = 0f;

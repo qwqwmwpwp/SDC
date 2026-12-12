@@ -96,7 +96,7 @@ internal sealed class AttackBehavior : BehaviorBase
         {
             firstUpdate = false;
             input = new WeaponActionInput(active.Input.FirePressed || input.FirePressed, input.FireHeld,
-                active.Input.ReloadPressed || input.ReloadPressed);
+                active.Input.ReloadPressed || input.ReloadPressed, input.WithdrawFire);
         }
         active.Weapon.Run(Time.timeAsDouble, Time.frameCount, input, active.Plan);
     }

@@ -1,11 +1,16 @@
 using UnityEngine;
 using UnityEngine.Serialization;
 
-// 配置一个角色模板的生命、受击部位倍率和重受击条件。
+// 配置角色模板的总生命、部位容量、生命伤害倍率和受击反应门槛。
 [CreateAssetMenu(menuName = "SDC/角色战斗属性")]
 public sealed class CharacterCombatStats : ScriptableObject
 {
     [Min(1f)] public float maxHealth = 100f;
+    [Min(1f)] public float headCapacity = 40f;
+    [Min(1f)] public float chestCapacity = 85f;
+    [Min(1f)] public float abdomenCapacity = 70f;
+    [Min(1f)] public float armCapacity = 60f;
+    [Min(1f)] public float legCapacity = 65f;
     [Min(0f)] public float torso = 1f;
     [Min(0f)] public float head = 2f;
     [FormerlySerializedAs("armsAndHands"), Min(0f)] public float arms = 0.65f;
@@ -19,7 +24,18 @@ public sealed class CharacterCombatStats : ScriptableObject
     // 配置击倒门槛必须高于硬直，以保留可单独调节的两档反应。
     private void OnValidate() => knockdownDamage = Mathf.Max(staggerDamage + 0.01f, knockdownDamage);
 
-    // 按部位将子弹携带的基础伤害换算为这一颗实际造成的伤害。
+    // 读取单个部位的受损上限，同类左右肢体共用配置。
+    internal float Capacity(HitRegion region) => region switch
+    {
+        HitRegion.Head => headCapacity,
+        HitRegion.Chest => chestCapacity,
+        HitRegion.Abdomen => abdomenCapacity,
+        HitRegion.LeftArm or HitRegion.RightArm => armCapacity,
+        HitRegion.LeftLeg or HitRegion.RightLeg => legCapacity,
+        _ => throw new System.ArgumentOutOfRangeException(nameof(region))
+    };
+
+    // 按命中部位把弹丸的基础伤害换算为总生命伤害。
     internal float Damage(float baseDamage, HitRegion region)
     {
         float multiplier;

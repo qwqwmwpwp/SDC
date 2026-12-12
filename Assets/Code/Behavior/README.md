@@ -12,7 +12,7 @@
 | [BehaviorBase（行为基类）](BehaviorBase.cs) | 定义占用部位、进入与退出条件、运行回调。同文件的 `BehaviorExitRequest`（退出请求）告诉当前行为是谁申请接管。 |
 | [IdleBehavior（默认待机）](IdleBehavior.cs) | 只占用下半身，随时可以进入，接受打断并持续待机。当前生命周期回调为空。 |
 
-现有玩家预制体已挂载 `Player`，其 `Awake()`（初始化）向调度器注册默认待机、上半身瞄准和下半身移动。首帧更新完成后，上半身为空，下半身处于待机。外部系统可在角色行为更新后读取 `Player.CurrentBehaviors`（当前行为组合）。这个属性返回当时的槽位副本，需要最新状态时重新读取。[玩家预制体](../../PrefabsAndData/player.prefab)
+现有玩家预制体已挂载 `Player`，其 `Awake()`（初始化）向调度器注册默认待机、上半身瞄准和下半身移动。首帧更新完成后，上半身为空，下半身处于待机。外部系统可在角色行为更新后读取 `Player.CurrentBehaviors`（当前行为组合）。这个属性返回当时的槽位副本，需要最新状态时重新读取。[玩家预制体](../../PrefabsAndData/Characters/player.prefab)
 
 ## 一帧内的执行顺序
 

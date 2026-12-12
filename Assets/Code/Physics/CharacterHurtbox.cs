@@ -1,9 +1,9 @@
 using UnityEngine;
 
-// 标记头、躯干与左右臂腿，沿用预制体已序列化的部位编号。
+// 标记七个受伤部位，胸沿用原躯干编号，腹部使用新编号。
 public enum HitRegion
 {
-    Torso = 0, Head = 1, LeftArm = 2, RightArm = 3, LeftLeg = 6, RightLeg = 7
+    Chest = 0, Head = 1, LeftArm = 2, RightArm = 3, LeftLeg = 6, RightLeg = 7, Abdomen = 8
 }
 
 // 只提供受击部位与所属角色，由子弹查询，不响应身体之间的接触。

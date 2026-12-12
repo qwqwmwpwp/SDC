@@ -5,20 +5,7 @@ using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
-    [Serializable]
-    public sealed class ContainerTestItem
-    {
-        public string id;
-        public string displayName;
-        public Vector2Int origin;
-        public Vector2Int size = Vector2Int.one;
-        public int count = 1;
-        public Sprite icon;
-        public LoadoutItemDefinition definition;
-        public BackpackTag itemType;
-        public BackpackTag equipmentType;
-    }
-
+    // 指定容器初始化时放入的物品定义、格子坐标和数量。
     [Serializable]
     public sealed class ContainerInitialContent
     {
@@ -41,11 +28,8 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private Sprite containerIcon;
         [SerializeField] private LoadoutItemDefinition containerItemDefinition;
         [SerializeField] private LoadoutSlotRule containerSlotRule;
-        [Header("正式初始内容（默认空；实例编号由权威端创建）")]
+        [Header("容器初始物品（默认空）")]
         [SerializeField] private ContainerInitialContent[] contents = Array.Empty<ContainerInitialContent>();
-        [Header("仅本地测试物品")]
-        [SerializeField] private bool seedTestItems;
-        [SerializeField] private ContainerTestItem[] testItems = Array.Empty<ContainerTestItem>();
         private BackpackContainerData container;
         private LoadoutSlotEndpoint bodyEndpoint;
         private LoadoutSlotRule fallbackRule;
@@ -106,20 +90,9 @@ namespace RPG4.LoadoutTemplate
             foreach (ContainerInitialContent content in contents ?? Array.Empty<ContainerInitialContent>())
             {
                 if (content == null || content.definition == null || content.count < 1)
-                    return Fail("正式初始内容需要物品定义和正整数数量。", out error);
+                    return Fail("容器初始物品需要物品定义和正整数数量。", out error);
                 initialItems.Add(content.definition.Create(runtimeId + "/content/" + initialItems.Count,
                     content.origin, content.count));
-            }
-            if (seedTestItems)
-            {
-                foreach (ContainerTestItem seed in testItems ?? Array.Empty<ContainerTestItem>())
-                {
-                    if (seed == null || string.IsNullOrWhiteSpace(seed.id)) return Fail("测试物品的局部编号不能为空。", out error);
-                    initialItems.Add(seed.definition != null
-                        ? seed.definition.Create(runtimeId + "/" + seed.id, seed.origin, seed.count)
-                        : new ItemDisplayData(runtimeId + "/" + seed.id, seed.origin, seed.size, seed.icon,
-                            seed.count, seed.displayName, itemType: seed.itemType, equipmentType: seed.equipmentType));
-                }
             }
             if (!BackpackContainerData.TryCreate(runtimeId, containerType, containerItemDefinition != null
                 ? containerItemDefinition.Icon : containerIcon, shape, initialItems, out BackpackContainerData created, out error)) return false;

@@ -13,14 +13,19 @@ namespace RPG4.Backpack.Equipment
     // 保留当次输入的边沿和持续状态，供审批与实际进入分别使用。
     public readonly struct WeaponActionInput
     {
-        public readonly bool FirePressed, FireHeld, ReloadPressed;
+        public readonly bool FirePressed, FireHeld, ReloadPressed, WithdrawFire;
 
-        // 固定本次武器输入采样。
+        // 普通按键采样保留已经锁存的点射。
         public WeaponActionInput(bool firePressed, bool fireHeld, bool reloadPressed)
+            : this(firePressed, fireHeld, reloadPressed, false) { }
+
+        // 固定本次武器输入采样和输入源明确撤回待发射击的决定。
+        public WeaponActionInput(bool firePressed, bool fireHeld, bool reloadPressed, bool withdrawFire)
         {
             FirePressed = firePressed;
             FireHeld = fireHeld;
             ReloadPressed = reloadPressed;
+            WithdrawFire = withdrawFire;
         }
     }
 

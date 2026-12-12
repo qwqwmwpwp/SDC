@@ -1366,6 +1366,7 @@ GameObject:
   - component: {fileID: 752210001}
   - component: {fileID: 752210002}
   - component: {fileID: 752210003}
+  - component: {fileID: 752210010}
   m_Layer: 5
   m_Name: HUDCanvas
   m_TagString: Untagged
@@ -1386,6 +1387,7 @@ RectTransform:
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 752210005}
+  - {fileID: 752210021}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
@@ -1492,6 +1494,107 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 4f37586b66b94df9a06248720396706a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+--- !u!114 &752210010
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 752210000}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d003cbb25fcf49d090473f537344b983, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  backpack: {fileID: 752210007}
+  meter: {fileID: 752210022}
+--- !u!1001 &752210020
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 752210001}
+    m_Modifications:
+    - target: {fileID: 10001, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_Name
+      value: HealthHUD
+      objectReference: {fileID: 0}
+    - target: {fileID: 10002, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_AnchorMax.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 10002, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_AnchorMax.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 10002, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_AnchorMin.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 10002, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_AnchorMin.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 10002, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_SizeDelta.x
+      value: 212
+      objectReference: {fileID: 0}
+    - target: {fileID: 10002, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_AnchoredPosition.x
+      value: 154
+      objectReference: {fileID: 0}
+    - target: {fileID: 10002, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_AnchoredPosition.y
+      value: 67
+      objectReference: {fileID: 0}
+    - target: {fileID: 10006, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_AnchoredPosition.x
+      value: -68
+      objectReference: {fileID: 0}
+    - target: {fileID: 10008, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_text
+      value: "\u751F\u547D"
+      objectReference: {fileID: 0}
+    - target: {fileID: 10010, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_SizeDelta.x
+      value: 112
+      objectReference: {fileID: 0}
+    - target: {fileID: 10010, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_AnchoredPosition.x
+      value: 37
+      objectReference: {fileID: 0}
+    - target: {fileID: 10014, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_SizeDelta.x
+      value: 188
+      objectReference: {fileID: 0}
+    - target: {fileID: 10018, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+      propertyPath: m_SizeDelta.x
+      value: 188
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 480ddae6ef78432e80feb9344cb86639, type: 3}
+--- !u!224 &752210021 stripped
+RectTransform:
+  m_CorrespondingSourceObject: {fileID: 10002, guid: 480ddae6ef78432e80feb9344cb86639,
+    type: 3}
+  m_PrefabInstance: {fileID: 752210020}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &752210022 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 10100, guid: 480ddae6ef78432e80feb9344cb86639,
+    type: 3}
+  m_PrefabInstance: {fileID: 752210020}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0db123b1d2004c648bde6b4bab519041, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
 --- !u!1 &832575517

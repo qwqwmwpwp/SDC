@@ -33,7 +33,7 @@ namespace RPG4.LoadoutTemplate
         // 显示角色装备并恢复六个槽位的交互。
         private void ShowEquipment() => SelectPage(false);
 
-        // 显示静态健康页并保留当前背包会话。
+        // 显示角色健康页并保留当前背包会话。
         private void ShowHealth() => SelectPage(true);
 
         // 切换内容前撤销仍在预览的拖动，恢复物品外观和落点。

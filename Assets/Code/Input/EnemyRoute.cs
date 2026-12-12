@@ -18,6 +18,21 @@ internal sealed class EnemyRoute
         retried = false;
     }
 
+    // 在同一片导航面上截取可直达的短位移，贴墙时允许使用阻挡前的余量。
+    internal bool TryLocalStep(Vector3 position, Vector3 offset, out Vector3 destination)
+    {
+        destination = position;
+        if (!NavMesh.SamplePosition(position, out var start, 1.2f, NavMesh.AllAreas)) return false;
+        Vector3 end = start.position + offset;
+        if (NavMesh.Raycast(start.position, end, out var hit, NavMesh.AllAreas))
+            end = hit.position - offset.normalized * 0.25f;
+        if (!NavMesh.SamplePosition(end, out var sample, 0.65f, NavMesh.AllAreas) ||
+            NavMesh.Raycast(start.position, sample.position, out _, NavMesh.AllAreas) ||
+            Vector3.Dot(sample.position - position, offset.normalized) < 0.75f) return false;
+        destination = sample.position;
+        return true;
+    }
+
     // 到达终点、部分路径末端或持续受阻时返回零输入，并允许决策层结束调查。
     internal Vector3 Move(Vector3 position, Vector3 destination, float seconds, out bool stopped)
     {

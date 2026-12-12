@@ -134,7 +134,8 @@ public class Player : MonoBehaviour
     private void LateUpdate()
     {
         int frame = Time.frameCount;
-        if (!AllowsWeapon || sightFrame != frame || !sightLine.HasValue || !attack.HasPendingShot) return;
+        if (!AllowsWeapon || sightFrame != frame || !sightLine.HasValue || !attack.HasPendingShot ||
+            !shotView || !shotView.AllowsShotCommit) return;
         CharacterInputPipeline view = shotView;
         sightFrame = -1;
         if (!equipment.TryFire(frame, sightLine.Value, health, out WeaponShot shot)) return;
