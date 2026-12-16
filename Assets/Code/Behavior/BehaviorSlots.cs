@@ -3,16 +3,24 @@ public struct BehaviorSlots
 {
     public BehaviorBase Upper { get; private set; }
     public BehaviorBase Lower { get; private set; }
-    internal BehaviorBase SeparateLower => Lower != Upper ? Lower : null;
-    internal bool FullBody => Upper != null && Upper == Lower;
+    internal readonly BehaviorBase SeparateLower => Lower != Upper ? Lower : null;
+    internal readonly bool FullBody => Upper != null && Upper == Lower;
 
-    internal bool BlocksEquipment => Upper?.BlocksEquipment == true || SeparateLower?.BlocksEquipment == true;
+    internal readonly bool BlocksEquipment => Upper?.BlocksEquipment == true || SeparateLower?.BlocksEquipment == true;
 
-    // 仅填入本次需要进入的部位，空位不覆盖正在持续的行为。
+    // 全身目标在两个部位保存同一实例，空位表示目标不占用该部位。
     internal BehaviorSlots(BehaviorBase upper, BehaviorBase lower)
     {
         Upper = upper;
         Lower = lower;
+    }
+
+    // 全身与分部占用互换时，即使一个槽位仍指向原实例，两个部位也要一起交接。
+    internal readonly BehaviorParts ChangesTo(in BehaviorSlots target)
+    {
+        if (FullBody != target.FullBody) return BehaviorParts.FullBody;
+        return (Upper != target.Upper ? BehaviorParts.UpperBody : 0) |
+               (Lower != target.Lower ? BehaviorParts.LowerBody : 0);
     }
 
     // 在释放冲突部位且通过执行复核后分配实际占用。
@@ -23,7 +31,7 @@ public struct BehaviorSlots
     }
 
     // 读取指定实例实际占用的全部部位。
-    internal BehaviorParts PartsOf(BehaviorBase behavior)
+    internal readonly BehaviorParts PartsOf(BehaviorBase behavior)
     {
         if (behavior == null) return 0;
         return (Upper == behavior ? BehaviorParts.UpperBody : 0) |

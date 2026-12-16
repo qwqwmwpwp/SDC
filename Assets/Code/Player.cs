@@ -6,9 +6,6 @@ using UnityEngine;
 [DefaultExecutionOrder(-5)]
 public class Player : MonoBehaviour
 {
-    // 死亡动作结束并确认末姿后，仅保留被动物理。
-    private enum RunState { Active, Dying, Dormant }
-
     [SerializeField] private Animator modelAnimator;
     [UnityEngine.Serialization.FormerlySerializedAs("animationSet")]
     [SerializeField] private CharacterAnimationSet gaitSettings;
@@ -33,34 +30,29 @@ public class Player : MonoBehaviour
     [SerializeField, Min(0f), Tooltip("从直行混入单侧完整转向姿态的秒数，0 表示立即切换。")]
     private float turnBlendTime = 0.12f;
 
-    // Ready 即使没有变化也表示判断已完成，首次启用和中断恢复需重新建立占用。
-    private enum FramePhase { None, Running, Submitted, Ready }
-
+    private readonly CharacterPlanHandoff handoff = new CharacterPlanHandoff();
     private BehaviorPlanner planner;
-    private BehaviorExecutor executor;
-    private BehaviorChanges changes;
+    private BehaviorStateMachine stateMachine;
     private AttackBehavior attack;
-    private CharacterEquipment equipment;
+    private CharacterInputControl controls;
     private CharacterWeaponActions actions;
     private CharacterHealth health;
     private CharacterPhysics characterPhysics;
     private CharacterPosture posture;
     private CharacterAnimation characterAnimation;
-    private CharacterInjuries injuries;
+    private StaggerBehavior stagger;
+    private KnockdownBehavior knockdown;
+    private DeathBehavior death;
     private CharacterView view;
     private readonly CharacterPoseState poseState = new CharacterPoseState();
-    private BehaviorOutput output;
-    private RunState state;
-    private FramePhase phase;
+    private readonly MoveRules moveRules = new MoveRules();
+    private BehaviorOutput output; // 最后一次执行完成的结果，运动规则和目标一起交给固定步。
+    private bool dormant;
 
-    internal CharacterInputControl Controls { get; private set; }
     internal CharacterObservation Observation { get; private set; }
-    internal bool HasActionPose => characterAnimation != null;
     internal bool IsAttacking => attack != null && attack.IsAttacking;
-    internal bool AllowsWeapon => isActiveAndEnabled && health && health.isActiveAndEnabled &&
-        !health.IsDead && !health.DeathRequested && !CurrentBehaviors.BlocksEquipment &&
-        Controls != null && Controls.AllowsWeapon;
-    public BehaviorSlots CurrentBehaviors => executor?.Current ?? default;
+    internal bool AllowsWeapon => actions?.AllowsWeapon == true;
+    public BehaviorSlots CurrentBehaviors => stateMachine?.Current ?? default;
     internal bool UsesAimCamera { get; private set; }
     public bool IsDead => health && health.IsDead;
     public CharacterRigPose RigPose => rigPose;
@@ -69,7 +61,7 @@ public class Player : MonoBehaviour
     // 外部调速只修改本实例的原有序列化字段，下轮参数采集时生效。
     public float WalkSpeed { get => walkSpeed; set => walkSpeed = ValidSpeed(value); }
     public float RunSpeed { get => runSpeed; set => runSpeed = ValidSpeed(value); }
-    // 刚体在下一次固定步读取加速度和每秒转向角度。
+    // 运动规则在下一次固定步读取加速度和每秒转向角度。
     public float Acceleration { get => acceleration; set => acceleration = ValidSpeed(value); }
     public float TurnRate { get => turnRate; set => turnRate = ValidSpeed(value); }
 
@@ -79,111 +71,120 @@ public class Player : MonoBehaviour
     // 单独更新瞄准速度，某一档传入空值即可恢复继承基础速度。
     public void SetAimMovementSpeeds(float? walk, float? run) => aimMovementSpeeds.Set(walk, run);
 
-    // 各角色独立持有判断与执行模块，两者共用一组行为实例。
+    // 输入源只撤销操作，不对外暴露角色内部的采集与启停接口。
+    internal void CancelWeaponInput() => controls?.CancelWeaponInput();
+
+    // 每个角色的判断器和状态机共用一组行为实例，注册顺序决定申请先后。
     private void Awake()
     {
         GetComponent<CharacterPlanPhase>().Bind(this);
         health = GetComponent<CharacterHealth>();
-        equipment = GetComponent<CharacterEquipment>();
         characterPhysics = new CharacterPhysics(GetComponent<Rigidbody>());
         posture = new CharacterPosture(GetComponent<CapsuleCollider>());
-        injuries = new CharacterInjuries(injuryTimings);
-        Controls = new CharacterInputControl(inputPipelines);
-        actions = new CharacterWeaponActions(this, equipment, health, WeaponMount, poseState);
-        view = new CharacterView(transform, inputPipelines, WeaponMount, actions, Controls);
-        var movement = new MoveBehavior();
+        stagger = new StaggerBehavior(health.Stats);
+        knockdown = new KnockdownBehavior(health.Stats, injuryTimings, moveRules.Brake, posture.CanStand);
+        controls = new CharacterInputControl(inputPipelines);
+        var movement = new MoveBehavior(moveRules.Drive);
+        stateMachine = new BehaviorStateMachine(movement);
+        actions = new CharacterWeaponActions(controls, stateMachine, GetComponent<CharacterEquipment>(),
+            health, WeaponMount, poseState);
+        view = new CharacterView(transform, inputPipelines, WeaponMount, actions);
         attack = new AttackBehavior(actions);
-        planner = new BehaviorPlanner(movement, injuries.Death, injuries.Knockdown,
-            injuries.Stagger, attack, new AimBehavior(actions));
-        executor = new BehaviorExecutor(movement);
+        planner = new BehaviorPlanner(movement, knockdown, stagger, attack, new AimBehavior(actions));
     }
 
-    // 重新绑定表现并发布初始观察点，保留尚未结算的伤害和持续伤情。
+    // 重新绑定表现并发布初始观察点，死亡角色只恢复动作和末姿。
     private void OnEnable()
     {
-        state = RunState.Active;
-        Controls.Enable();
-        if (equipment) equipment.WeaponChanged += Controls.CancelWeaponInput;
+        dormant = false;
+        if (!health.IsDead) controls.Enable();
         if (modelAnimator && gaitSettings)
             characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, gaitDurations, gaitStartPhase,
                 gaitRightContactPhase, runStops, runTurns, rigPose);
         else if (modelAnimator)
             Debug.LogError("模型缺少步态标定资源。", this);
-        Observation = CharacterObservation.Capture(transform, WeaponMount, injuries.Knockdown);
+        actions.Enable(characterAnimation != null);
+        Observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
     }
 
-    // 常规帧只消费上轮变化，死亡接管后仅推进终止动作。
+    // 死亡优先于任何普通计划。首次启用或恢复时只按现有状态判断，不重放旧输入。
     private void Update()
     {
-        if (state == RunState.Dormant) return;
-        bool restore = phase != FramePhase.Ready;
-        phase = FramePhase.Running;
+        if (dormant) return;
+        var token = handoff.BeginFrame(out var plan);
         try
         {
-            if (state == RunState.Dying) UpdateDeath(false);
-            else UpdateActive(restore);
+            if (health.IsDead)
+            {
+                UpdateDeath(token);
+                return;
+            }
+
+            // 正常计划必有下身行为，空计划表示尚未完成过上一轮判断。
+            if (plan.Target.Lower == null) plan = DecidePlan(default);
+            if (token.IsRunning) UpdateActive(token, plan);
         }
         catch
         {
-            phase = FramePhase.None;
+            handoff.Invalidate();
             throw;
         }
     }
 
-    // 恢复时只读取已经生效的伤情，交付后发生的主动死亡可在交接前接管。
-    private void UpdateActive(bool restore)
+    // 先交付上轮计划，再采集连续输入。同步停用后不能覆盖已经清理的状态。
+    private void UpdateActive(FrameToken token, in BehaviorPlan plan)
     {
-        if (restore || health.DeathRequested)
-        {
-            ResolveAndDecide();
-            if (phase != FramePhase.Running) return;
-        }
+        stateMachine.ApplyPlan(plan);
+        if (!token.IsRunning) return;
+        var reaction = DeliverImpact(plan);
+        var equipment = actions.Prepare(plan.Equipment, stateMachine.Current);
+        controls.Collect(characterPhysics.Forward, token);
+        if (!token.IsRunning) return;
+        actions.ApplySelection(equipment, token);
+        if (!token.IsRunning) return;
 
-        executor.Begin(changes);
-        if (phase != FramePhase.Running) return;
-        var reaction = injuries.PrepareFrame(CurrentBehaviors.Upper, posture, changes.Injury);
-        if (CurrentBehaviors.Upper?.IsTerminal == true)
-        {
-            changes = default;
-            UpdateDeath(true);
-            return;
-        }
+        var frame = new BehaviorFrame(controls.Frame, walkSpeed, runSpeed, aimMovementSpeeds);
+        var result = stateMachine.Update(frame);
+        if (!token.IsRunning) return;
+        posture.Apply(result.Capsule);
+        actions.Apply(equipment);
+        if (!token.IsRunning) return;
 
-        // 采集会覆盖旧输入，必须先丢弃交付后已撤销的选槽请求。
-        var selection = Controls.AllowsWeapon ? changes.Selection : null;
-        var order = CurrentBehaviors.PartsOf(attack) != 0 ? changes.Order : default;
-        changes = default;
-        Controls.Collect(characterPhysics.Forward);
-        if (phase != FramePhase.Running) return;
-        if (selection.HasValue && AllowsWeapon && equipment)
-            equipment.TrySelectWeapon(selection.Value, out _);
-        if (phase != FramePhase.Running) return;
-
-        if (!equipment || !equipment.isActiveAndEnabled || equipment.CurrentWeapon == null)
-            Controls.WaitForRelease();
-        var frame = new BehaviorFrame(Controls.Frame, walkSpeed, runSpeed, aimMovementSpeeds, order.AimCamera);
-        output = executor.Execute(frame);
-        if (phase != FramePhase.Running) return;
-        posture.Apply(output.Capsule);
-        if (order.Weapon != null) actions.Apply(order, Controls.Frame.WithdrawFire);
-        if (phase != FramePhase.Running) return;
+        output = result;
         UsesAimCamera = output.UsesAimCamera;
-        characterPhysics.Target = output.Motion;
-        Present(Controls.TakePoseInterrupt() || executor.InterruptedPose, reaction);
-        if (phase == FramePhase.Running) view.Refresh(UsesAimCamera, characterAnimation?.Presented == true);
+        Present(controls.TakePoseInterrupt() || stateMachine.InterruptedPose, reaction);
+        if (token.IsRunning) view.Refresh(UsesAimCamera, characterAnimation?.Presented == true, token);
     }
 
-    // 首次死亡时撤销控制和运动，后续沿用原时钟与碰撞姿态。
-    private void UpdateDeath(bool entering)
+    // 轻伤不占槽位。硬直必须实际获准才给出重反应，击倒期间忽略新的局部冲击。
+    private ReactionDemand? DeliverImpact(in BehaviorPlan plan)
     {
+        var upper = stateMachine.Current.Upper;
+        if (upper == knockdown)
+        {
+            if (plan.Restart == BehaviorParts.FullBody) stagger.Clear();
+            return null;
+        }
+        ref readonly var impact = ref plan.Impact;
+        if (impact.Damage <= 0f || knockdown.TriggeredBy(impact)) return null;
+        bool heavy = stagger.TriggeredBy(impact);
+        if (heavy && upper != stagger) return null;
+        return new ReactionDemand(impact, heavy);
+    }
+
+    // 接管仍由状态机退出旧行为。停用恢复时复用同一个死亡动作和时钟。
+    private void UpdateDeath(FrameToken token)
+    {
+        bool entering = stateMachine.Current.Upper is not DeathBehavior;
         if (entering)
         {
-            state = RunState.Dying;
-            Controls.Stop();
+            death ??= new DeathBehavior(injuryTimings, moveRules.Brake, health.DeathDirection, output.Animation.Progress);
+            controls.Stop();
             UsesAimCamera = false;
-            characterPhysics.Target = default;
+            stateMachine.ApplyPlan(new BehaviorPlan(death));
+            if (!token.IsRunning) return;
         }
-        output = executor.Execute(default);
+        output = stateMachine.Update(default);
         posture.Apply(output.Capsule);
         Present(entering, null);
     }
@@ -191,77 +192,71 @@ public class Player : MonoBehaviour
     // 逻辑姿态在没有模型时仍推进，表现层按同一份结果选取动作。
     private void Present(bool interrupt, ReactionDemand? reaction)
     {
-        poseState.Advance(output.IsAiming, interrupt, Time.deltaTime);
+        poseState.Advance(output.Animation.Upper, interrupt, Time.deltaTime);
         if (characterAnimation == null) return;
         var frame = new AnimationFrame(characterPhysics.ReadMotion(), output.Motion.Velocity,
             characterPhysics.Forward, Time.deltaTime, poseFadeTime, turnBlendTime, resistance);
-        characterAnimation.Apply(output, frame, poseState, reaction, transform.position, Controls.Frame.HasLocalControl);
+        characterAnimation.Apply(output.Animation, frame, poseState, reaction, transform.position,
+            controls.Frame.HasLocalControl);
     }
 
     // 在模型求值后提交本轮操作，其他角色此时仍可能产生影响本角色的事件。
     private void LateUpdate()
     {
-        if (phase != FramePhase.Running) return;
-        if (state == RunState.Dying)
+        var token = handoff.CurrentFrame;
+        if (!token.IsRunning) return;
+        if (stateMachine.Current.Upper is DeathBehavior)
         {
-            phase = FramePhase.None;
+            handoff.Invalidate();
             TryRest();
             return;
         }
 
-        Observation = CharacterObservation.Capture(transform, WeaponMount, injuries.Knockdown);
-        actions.Commit();
-        if (phase == FramePhase.Running) phase = FramePhase.Submitted;
+        Observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
+        actions.Commit(token);
+        handoff.MarkSubmitted(token);
     }
 
-    // 所有角色完成操作提交后才结算并交付，停用回调会取消本轮交接。
+    // 各角色提交后统一判断一次。已死亡角色由下次更新直接接管。
     internal void FinishFrame()
     {
-        if (phase != FramePhase.Submitted) return;
-        ResolveAndDecide();
-        if (phase == FramePhase.Submitted) phase = FramePhase.Ready;
+        if (!handoff.NeedsPlan || health.IsDead) return;
+        handoff.Finish(DecidePlan(controls.Frame));
     }
 
-    // 生命只结算一次。重判使用本次伤情和实际占用，不再消费生命队列。
-    private void ResolveAndDecide()
-    {
-        var atStart = phase;
-        bool changed = health.TryResolve(out var change);
-        var injury = changed ? injuries.Resolve(change) : changes.Injury;
-
-        // 普通通知可能撤销输入。致死通知则必须等衔接参数保存后再发，以免停用时丢失。
-        if (changed && !change.Dead) health.PublishChange();
-        if (phase != atStart) return;
-        var input = phase == FramePhase.Submitted && !health.IsDead ? Controls.Frame : default;
-        changes = planner.Decide(CurrentBehaviors, input, injury);
-        if (changed && change.Dead) health.PublishChange();
-    }
+    // 正常帧和恢复帧都只取一次受击，未获准的反应不留到下一轮。
+    private BehaviorPlan DecidePlan(in CharacterInputFrame input) =>
+        planner.Decide(stateMachine.Current, new BehaviorInput(input, health.TakeImpact()));
 
     // 逻辑时间、碰撞姿态和已求值的最后一帧必须同时满足。
     private void TryRest()
     {
-        var progress = output.Body;
-        if (progress.Elapsed < progress.Duration || !posture.IsLowered) return;
-        if (modelAnimator && (characterAnimation == null || !characterAnimation.HoldsFinalPose(progress))) return;
-        state = RunState.Dormant;
+        if (!output.Animation.Progress.Completed || !posture.IsLowered) return;
+        if (modelAnimator && (characterAnimation == null ||
+            !characterAnimation.HoldsFinalPose(output.Animation.Progress))) return;
+        dormant = true;
     }
 
-    // 主动死亡立即撤销操作许可，在最近一次结算或交接时接管。
+    // 主动死亡立即生效，最迟在下一次行为交接时接管身体。
     public void Die()
     {
         if (!health) health = GetComponent<CharacterHealth>();
-        health.RequestDeath();
+        health.Die(Vector3.back);
     }
 
-    // 只在固定步将最新的持续目标作用到刚体。
+    // 每个固定步重新读取支撑和实速，沿用最近一次提交的目标与规则，不消费帧末计划。
     private void FixedUpdate()
     {
-        if (state == RunState.Dormant)
+        if (dormant)
         {
             characterPhysics.StepPassive(Time.fixedDeltaTime, groundSupport);
             return;
         }
-        characterPhysics.Step(Time.fixedDeltaTime, acceleration, resistance, groundSupport, turnRate);
+        var step = characterPhysics.PrepareStep(Time.fixedDeltaTime, groundSupport);
+        // 首次行为交接前也按原来的零目标制动。
+        var rule = output.Rule ?? moveRules.Brake;
+        var change = rule(step, output.Motion, acceleration, resistance, turnRate);
+        characterPhysics.ApplyStep(step, change);
     }
 
     // 登记新接触，供下一物理步预测刚体运动。
@@ -281,22 +276,18 @@ public class Player : MonoBehaviour
     // 在角色离开表面时移除该碰撞体的约束。
     private void OnCollisionExit(Collision collision) => characterPhysics?.RemoveContacts(collision.collider);
 
-    // 只保留尚未进入的不可逆死亡交接，已经生效的持续伤情仍使用原时钟。
+    // 撤销普通计划和运动目标，保留停用前的身体进度供死亡接管。
     private void OnDisable()
     {
-        phase = FramePhase.None;
-        if (changes.Injury.Target?.IsTerminal != true) changes = default;
-        if (equipment && Controls != null) equipment.WeaponChanged -= Controls.CancelWeaponInput;
-        Controls?.Stop();
-        executor?.Stop();
+        handoff.Invalidate();
+        controls?.Stop();
+        actions?.Disable();
+        stateMachine?.Stop();
         UsesAimCamera = false;
-        output = default;
+        output = new BehaviorOutput(output.Animation);
         poseState.Reset();
-        if (characterPhysics != null)
-        {
-            characterPhysics.Target = default;
-            characterPhysics.ResetMotion();
-        }
+        moveRules.Reset();
+        characterPhysics?.ResetMotion();
         characterAnimation?.Reset();
         characterAnimation = null;
     }

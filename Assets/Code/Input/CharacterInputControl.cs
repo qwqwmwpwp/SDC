@@ -17,14 +17,19 @@ internal sealed class CharacterInputControl
     internal void Enable() => Active = true;
 
     // 每次从空白帧开始，保留撤销期间的原始按住状态以识别真正的松开。
-    internal void Collect(Vector3 forward)
+    internal void Collect(Vector3 forward, FrameToken token)
     {
         if (!Active) return;
         input = default;
         foreach (var pipeline in pipelines)
         {
-            if (pipeline && pipeline.isActiveAndEnabled) pipeline.Collect(forward, ref input);
-            if (!Active) return;
+            if (!pipeline || !pipeline.isActiveAndEnabled) continue;
+            // 逐条合并，后续管线可读取前序输入。停用时丢弃旧调用的写入，保留同步撤销。
+            var next = input;
+            pipeline.Collect(forward, ref next);
+            if (!Active || !token.IsRunning) return;
+            next.WeaponInputBlocked |= input.WeaponInputBlocked;
+            input = next;
         }
 
         if (input.WeaponInputBlocked) waitForRelease = input.FireHeld;

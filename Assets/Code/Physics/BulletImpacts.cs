@@ -22,13 +22,13 @@ internal struct BulletImpacts
         others[impact.Target] = damage;
     }
 
-    // 全发查询完成后分别登记影响，由各目标在统一的帧末阶段结算。
-    internal void Record()
+    // 全发查询完成后，逐个目标立即结算这一发的全部接触。
+    internal void ApplyDamage()
     {
-        first.Record();
+        first.ApplyDamage();
         if (others == null) return;
         foreach (TargetDamage damage in others.Values)
-            damage.Record();
+            damage.ApplyDamage();
     }
 
     // 保留这个目标的每一颗命中，常见的单弹命中直接存在结构体内。
@@ -46,10 +46,10 @@ internal struct BulletImpacts
         }
 
         // 将同一发的接触一次交给角色结算，隔离不同目标的回调。
-        internal void Record()
+        internal void ApplyDamage()
         {
             if (!Target) return;
-            try { Target.RecordHit(firstHit, additionalHits); }
+            try { Target.ApplyDamage(firstHit, additionalHits); }
             catch (Exception error) { Debug.LogException(error, Target); }
         }
     }

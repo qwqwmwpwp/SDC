@@ -29,7 +29,7 @@ public sealed class CharacterRigPose
     internal void Hit(in ReactionDemand reaction)
     {
         region = reaction.Region;
-        hitStarted = reaction.Started;
+        hitStarted = Time.timeAsDouble;
         hitLength = reaction.Heavy ? 0.3f : 0.16f;
         loosenGrip = reaction.Heavy;
         Vector3 direction = reaction.Direction;

@@ -25,7 +25,50 @@ public readonly struct MotionSnapshot
     }
 }
 
-// 管理角色的主动移动、地面制动和沿坡重力。
+// 固定步的只读运动条件，沿面速度已剔除本步回收的落地残速。
+internal readonly struct MotionStep
+{
+    internal readonly float Seconds;
+    internal readonly Vector3 Forward, SupportChange;
+    internal readonly bool CanStand, Recovering;
+    private readonly Vector3 plane, active, actual;
+    internal Vector3 ActiveVelocity => Vector3.ProjectOnPlane(active, plane);
+    internal Vector3 SurfaceVelocity => Vector3.ProjectOnPlane(actual, plane);
+
+    // 主动速度与刚体实速分别保存，供运动规则按当前控制方式选取计算起点。
+    internal MotionStep(float seconds, Vector3 forward, Vector3 plane, Vector3 active, Vector3 velocity,
+        bool canStand, Vector3 landingRecovery, Vector3 supportChange)
+    {
+        Seconds = seconds;
+        Forward = forward;
+        this.plane = plane;
+        this.active = active;
+        actual = velocity - landingRecovery;
+        CanStand = canStand;
+        Recovering = landingRecovery.sqrMagnitude > 0f;
+        SupportChange = supportChange;
+    }
+
+    // 将目标投影到支撑面并保留目标速率，无支撑时使用水平面。
+    internal Vector3 AlongSurface(Vector3 target) => Vector3.ProjectOnPlane(target, plane).normalized * target.magnitude;
+}
+
+// 描述本步主动速度记录、施加给刚体的速度增量与绕世界竖轴的转速。
+internal readonly struct MotionChange
+{
+    internal readonly Vector3 Velocity, Delta;
+    internal readonly float TurnRate; // 度/秒。
+
+    // 增量相对规则实际采用的起点计算，避免覆盖刚体的其他速度分量。
+    internal MotionChange(Vector3 previous, Vector3 velocity, float turnRate)
+    {
+        Velocity = velocity;
+        Delta = velocity - previous;
+        TurnRate = turnRate;
+    }
+}
+
+// 负责刚体接触、承重与重力校正，统一应用已生效行为计算的运动变化。
 public sealed class CharacterPhysics
 {
     private readonly Rigidbody body;
@@ -33,11 +76,8 @@ public sealed class CharacterPhysics
     private Vector3 movementVelocity; // 主动移动的速度记录，松手站稳时同步为制动后的实际切向速度。
     private Vector3 gravityVelocity; // 尚未被支撑抵消的重力增量，用于着地交接。
     private Vector3 standingNormal; // 最近物理步确认可以站稳的支撑法线。
-    private int recentTurnSide;
-    private float turnMemorySeconds;
     private Vector3 preStepVelocity;
     private float pendingStepSeconds, travelTurnRate;
-    public MotionTarget Target { private get; set; }
     public Vector3 Forward => body.rotation * Vector3.forward;
 
     // 绑定竖直角色根节点上的刚体。
@@ -65,41 +105,33 @@ public sealed class CharacterPhysics
     public void ResetMotion()
     {
         contacts.Clear();
-        recentTurnSide = 0;
-        turnMemorySeconds = 0f;
         movementVelocity = Vector3.zero;
         gravityVelocity = Vector3.zero;
         standingNormal = Vector3.zero;
         pendingStepSeconds = travelTurnRate = 0f;
     }
 
-    // 按移动目标与承重状态选择制动速度，将本步移动和支撑的速度变化一次提交给刚体。
-    public void Step(float seconds, float acceleration, float resistance, float groundSupport, float turnRate)
+    // 先校正被碰撞挡住的速度，求出本步支撑条件与需要一并施加的重力补偿。
+    internal MotionStep PrepareStep(float seconds, float groundSupport)
     {
         preStepVelocity = body.velocity;
         pendingStepSeconds = seconds;
         Vector3 gravityStep = body.useGravity ? Physics.gravity * seconds : Vector3.zero;
-        Vector3 support = ReadSupport(body.velocity + gravityStep);
+        Vector3 support = ReadSupport(preStepVelocity + gravityStep);
         Vector3 supportChange = ResolveGravity(gravityStep, support, groundSupport * seconds,
             out bool canStand, out Vector3 landingRecovery);
         standingNormal = canStand ? support : Vector3.zero;
         Vector3 plane = support == Vector3.zero ? Vector3.up : support;
-        Vector3 target = Target.Velocity;
-        bool brakeOnGround = canStand && target == Vector3.zero;
+        return new MotionStep(seconds, Forward, plane, movementVelocity, preStepVelocity,
+            canStand, landingRecovery, supportChange);
+    }
 
-        // 松手时读取上一步物理解算的实际速度；若本步正回收落地残速，只同步速度，下一步再制动。
-        Vector3 source = brakeOnGround ? body.velocity - landingRecovery : movementVelocity;
-        Vector3 previous = Vector3.ProjectOnPlane(source, plane);
-        float brakeStep = brakeOnGround && landingRecovery.sqrMagnitude > 0f ? 0f : resistance * seconds;
-        movementVelocity = Vector3.MoveTowards(previous, Vector3.zero, brakeStep);
-        if (target != Vector3.zero)
-        {
-            Vector3 direction = Vector3.ProjectOnPlane(target, plane).normalized;
-            movementVelocity = Vector3.MoveTowards(movementVelocity, direction * target.magnitude, acceleration * seconds);
-        }
-
-        body.AddForce(movementVelocity - previous + supportChange, ForceMode.VelocityChange);
-        Turn(seconds, turnRate);
+    // 每个固定步只提交一次主动和支撑增量，角速度在刚体入口统一换算为弧度。
+    internal void ApplyStep(in MotionStep step, in MotionChange change)
+    {
+        movementVelocity = change.Velocity;
+        body.AddForce(change.Delta + step.SupportChange, ForceMode.VelocityChange);
+        body.angularVelocity = Vector3.up * (change.TurnRate * Mathf.Deg2Rad);
     }
 
     // 终止动作静止后让刚体自然休眠，外力唤醒时只保留地面支撑。
@@ -172,26 +204,6 @@ public sealed class CharacterPhysics
         landingRecovery = direction * Mathf.Clamp(remaining, 0f, gravityVelocity.magnitude);
         gravityVelocity = Vector3.zero;
         return -held - landingRecovery;
-    }
-
-    // 按最新目标限速转身，仅在正后方附近用近期转向消除左右歧义。
-    private void Turn(float seconds, float turnRate)
-    {
-        turnMemorySeconds = Mathf.Max(0f, turnMemorySeconds - seconds);
-        float angle = Target.Facing.sqrMagnitude > 0f ? Vector3.SignedAngle(Forward, Target.Facing, Vector3.up) : 0f;
-        if (Mathf.Abs(angle) >= 177f)
-        {
-            int side = turnMemorySeconds > 0f ? recentTurnSide : 1;
-            if (Mathf.Sign(angle) != side)
-                angle += side * 360f;
-        }
-        float yaw = Mathf.Clamp(angle / seconds, -turnRate, turnRate);
-        if (Mathf.Abs(yaw) > 20f)
-        {
-            recentTurnSide = yaw < 0f ? -1 : 1;
-            turnMemorySeconds = 0.5f;
-        }
-        body.angularVelocity = Vector3.up * (yaw * Mathf.Deg2Rad);
     }
 
     // 从最近一次物理步前后的水平速度读取路线转速，静止起步及原路反向均无弧线。

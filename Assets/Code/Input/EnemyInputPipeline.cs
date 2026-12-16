@@ -231,7 +231,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
             equipment.WeaponChanged -= OnWeaponChanged;
             if (equipment.Role) equipment.Role.Committed -= OnInventoryChanged;
         }
-        if (owner) owner.Controls?.CancelWeaponInput();
+        if (owner) owner.CancelWeaponInput();
         fire.Reset();
         combatMovement.Reset();
         aligned = false;

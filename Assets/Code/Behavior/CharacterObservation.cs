@@ -14,14 +14,14 @@ internal readonly struct CharacterObservation
     }
 
     // 冻结站姿或已获准的倒地观察点，胸部缺失时按倒地进度平滑降低。
-    internal static CharacterObservation Capture(Transform root, CharacterWeaponMount mount, KnockdownBehavior knockdown)
+    internal static CharacterObservation Capture(Transform root, CharacterWeaponMount mount, float? fallFraction)
     {
         Vector3 feet = root.position;
         Vector3 point = feet + Vector3.up * 1.15f;
-        if (knockdown.InProgress)
+        if (fallFraction.HasValue)
         {
             Transform chest = mount ? mount.Chest : null;
-            point = chest ? chest.position : Vector3.Lerp(point, feet + root.up * 0.3f, knockdown.FallFraction);
+            point = chest ? chest.position : Vector3.Lerp(point, feet + root.up * 0.3f, fallFraction.Value);
         }
         return new CharacterObservation(feet, point);
     }

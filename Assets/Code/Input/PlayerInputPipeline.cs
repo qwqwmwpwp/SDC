@@ -54,7 +54,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     // 窗口占用操作时阻止本帧尚未完成的提交。
     private void CancelWeaponInput()
     {
-        if (character) character.Controls?.CancelWeaponInput();
+        if (character) character.CancelWeaponInput();
     }
 
     // 停用输入源时只撤回未提交的执行许可。

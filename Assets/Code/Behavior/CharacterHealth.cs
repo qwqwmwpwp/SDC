@@ -2,39 +2,23 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// 冻结本次结算对身体反应有意义的结果，不向外暴露可变的累计区。
-internal readonly struct HealthChange
-{
-    internal readonly InjuryImpact Strongest;
-    internal readonly CharacterCombatStats Stats;
-    internal readonly bool Dead, Forced;
-
-    // 总生命决定死亡，最强事件独立决定非致死反应。
-    internal HealthChange(CharacterEffects effects, CharacterCombatStats stats, bool dead)
-    {
-        Strongest = effects.Strongest;
-        Stats = stats;
-        Dead = dead;
-        Forced = effects.ForcedDeath;
-    }
-}
-
-// 独立保存本角色尚未结算的影响、总生命和七部位受损。
+// 每次伤害独立结算总生命和七部位完好度，只有身体反应等待行为判断。
 [DisallowMultipleComponent, DefaultExecutionOrder(-6)]
 public sealed class CharacterHealth : MonoBehaviour
 {
     [SerializeField] private CharacterCombatStats stats;
     [SerializeField] private int faction = 1;
-    private readonly CharacterEffects pending = new CharacterEffects();
-    internal bool DeathRequested => pending.ForcedDeath;
+    private readonly float[] damageByRegion = new float[(int)HitRegion.Abdomen + 1]; // 沿用预制体的稀疏部位编号。
+    private InjuryImpact strongest;
+    internal CharacterCombatStats Stats => stats;
     internal bool IsDead { get; private set; }
-    private readonly float[] damageByRegion = new float[(int)HitRegion.Abdomen + 1]; // 按预制体的稀疏部位编号索引。
+    internal Vector3 DeathDirection { get; private set; }
     public int Faction => faction;
     public float CurrentHealth { get; private set; }
     public float MaxHealth => stats.maxHealth;
     public event Action Changed;
 
-    // 初始化实例生命，后续停用和启用保留已发生的伤害。
+    // 外部可以在首次启用前主动结束生命，初始化时保留这个结果。
     private void Awake()
     {
         if (!stats)
@@ -43,48 +27,81 @@ public sealed class CharacterHealth : MonoBehaviour
             enabled = false;
             return;
         }
-        CurrentHealth = IsDead ? 0f : stats.maxHealth;
+        if (!IsDead) CurrentHealth = stats.maxHealth;
     }
 
-    // 读取部位的剩余完好度和上限，局部受损独立于总生命。
+    // 部位完好度与总生命独立。
     public float GetIntegrity(HitRegion region, out float capacity)
     {
         capacity = stats.Capacity(region);
         return capacity - damageByRegion[(int)region];
     }
 
-    // 先把整个事件写入待结算区，本轮生命值和行为保持不变。
-    internal void RecordHit(in BulletImpact first, List<BulletImpact> additional)
+    // 同一发对本角色只结算和通知一次，伤害最大的一处接触代表本次反应。
+    internal void ApplyDamage(in BulletImpact first, List<BulletImpact> additional)
     {
-        if (!isActiveAndEnabled || IsDead || CurrentHealth <= 0f) return;
-        pending.Record(transform, stats, first, additional);
+        if (!isActiveAndEnabled || CurrentHealth <= 0f) return;
+        var representative = first;
+        float peak = DamageRegion(first);
+        float total = peak;
+        if (additional != null)
+        {
+            foreach (var hit in additional)
+            {
+                float damage = DamageRegion(hit);
+                total += damage;
+                if (damage <= peak) continue;
+                peak = damage;
+                representative = hit;
+            }
+        }
+
+        if (total >= CurrentHealth)
+        {
+            Die(transform.InverseTransformDirection(representative.Direction));
+            return;
+        }
+
+        CurrentHealth -= total;
+        // 较弱事件只影响数值，省去其局部坐标换算。
+        if (total > 0f && total >= strongest.Damage)
+        {
+            var impact = new InjuryImpact(transform, representative, total);
+            if (impact.TakesPriorityOver(strongest)) strongest = impact;
+        }
+        NotifyChanged();
     }
 
-    // 即使角色暂时停用，也保留主动死亡请求直到它再次更新。
-    internal void RequestDeath()
+    // 部位扣原始伤害，总生命扣应用部位倍率后的伤害。
+    private float DamageRegion(in BulletImpact hit)
+    {
+        float value = Mathf.Max(0f, hit.BaseDamage);
+        int index = (int)hit.Region;
+        damageByRegion[index] = Mathf.Min(stats.Capacity(hit.Region), damageByRegion[index] + value);
+        return stats.Damage(value, hit.Region);
+    }
+
+    // 首次死亡固定方向并撤销普通受击，回调中再次调用或停用角色也不会丢失死亡。
+    internal void Die(Vector3 localDirection)
     {
         if (IsDead) return;
-        pending.RequestDeath();
+        CurrentHealth = 0f;
+        IsDead = true;
+        DeathDirection = localDirection;
+        strongest = default;
+        NotifyChanged();
     }
 
-    // 全部角色完成操作后结算一次，清空累计区后才允许通知中的新伤害入队。
-    internal bool TryResolve(out HealthChange change)
+    // 两轮判断间只取最强的单次事件，消费反应不再改动生命。
+    internal InjuryImpact TakeImpact()
     {
-        change = default;
-        if (!pending.HasHits && !pending.ForcedDeath) return false;
-        try
-        {
-            pending.ApplyRegions(damageByRegion, stats);
-            CurrentHealth = pending.ForcedDeath ? 0f : Mathf.Max(0f, CurrentHealth - (float)pending.Damage);
-            IsDead = CurrentHealth == 0f;
-            change = new HealthChange(pending, stats, IsDead);
-            return true;
-        }
-        finally { pending.Clear(); }
+        var impact = strongest;
+        strongest = default;
+        return impact;
     }
 
-    // 伤情已登记后再通知界面，避免停用回调使死亡请求丢失。
-    internal void PublishChange()
+    // 通知前已完成所有写入，监听者可同步触发下一次伤害。
+    private void NotifyChanged()
     {
         try { Changed?.Invoke(); }
         catch (Exception error) { Debug.LogException(error, this); }

@@ -37,24 +37,23 @@ internal sealed class CharacterView
     private readonly CharacterInputPipeline[] pipelines;
     private readonly CharacterWeaponMount mount;
     private readonly CharacterWeaponActions actions;
-    private readonly CharacterInputControl controls;
 
     // 操作者可以来自玩家或 AI，视角刷新遵守原有输入管线顺序。
     internal CharacterView(Transform root, CharacterInputPipeline[] pipelines, CharacterWeaponMount mount,
-        CharacterWeaponActions actions, CharacterInputControl controls)
+        CharacterWeaponActions actions)
     {
         this.root = root;
         this.pipelines = pipelines;
         this.mount = mount;
         this.actions = actions;
-        this.controls = controls;
     }
 
     // 每个管线最多刷新一次，只有有效结果才能替换先前的射线来源。
-    internal void Refresh(bool aimCamera, bool presented)
+    internal void Refresh(bool aimCamera, bool presented, FrameToken token)
     {
         bool needsPoint = mount && mount.NeedsAimPoint;
         bool needsSight = actions.PrepareSight(presented);
+        if (!token.IsRunning) return;
         Vector3? point = null;
         foreach (var pipeline in pipelines)
         {
@@ -66,7 +65,7 @@ internal sealed class CharacterView
             {
                 var shoulder = intent.Shoulder;
                 if (shoulder && shoulder.isActiveAndEnabled) shoulder.RefreshView(aimCamera, intent.Angles);
-                if (!controls.Active) return;
+                if (!token.IsRunning) return;
                 if (!needsPoint && !needsSight) continue;
                 Camera camera = shoulder && shoulder.isActiveAndEnabled ? shoulder.OutputCamera : Camera.main;
                 if (needsPoint)

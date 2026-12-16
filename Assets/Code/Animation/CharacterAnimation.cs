@@ -22,7 +22,7 @@ internal readonly struct AnimationFrame
     }
 }
 
-// 将行为结果映射到基础动画和约束，各模块的播放结果只通过同一个播放器提交。
+// 按已组合的动画需求分发基础动作和约束，各模块通过同一个播放器提交。
 internal sealed class CharacterAnimation
 {
     private readonly AnimationPlayback playback;
@@ -47,14 +47,13 @@ internal sealed class CharacterAnimation
     }
 
     // 接管需求差异与重绑同步，始终从角色的同一份逻辑进度采样上身。
-    internal void Apply(in BehaviorOutput output, in AnimationFrame frame, CharacterPoseState state,
+    internal void Apply(in AnimationDemand demand, in AnimationFrame frame, CharacterPoseState state,
         ReactionDemand? reaction, Vector3 position, bool local)
     {
-        var demand = new AnimationDemand(output);
-        if ((demand.Pose & PoseDemand.Feet) != 0)
-            pose.SelectFootSampling(position, local, local ? null : ObservationView.ReadPosition());
         if (reaction.HasValue) changes.React(reaction.Value);
-        var dirty = changes.Compare(demand);
+        var dirty = changes.Compare(demand, out var constraints);
+        if ((constraints & PoseDemand.Feet) != 0)
+            pose.SelectFootSampling(position, local, local ? null : ObservationView.ReadPosition());
         if (state.Interrupted && pose.WeaponMount) pose.WeaponMount.ClearKick();
         if (!playback.Bind(out bool firstPose))
         {
@@ -66,7 +65,7 @@ internal sealed class CharacterAnimation
             phase.Reset();
             dirty = AnimationChanges.All;
         }
-        if ((dirty & AnimationChanges.Pose) != 0) pose.Set(demand.Pose);
+        if ((dirty & AnimationChanges.Pose) != 0) pose.Set(constraints);
         if (changes.Reaction.HasValue) pose.Hit(changes.Reaction.Value);
 
         var body = SelectBase(demand, frame, (dirty & AnimationChanges.Base) != 0, firstPose);
@@ -97,13 +96,15 @@ internal sealed class CharacterAnimation
                 if (enter) free.Enter();
                 var observation = phase.Observe(free.NeedsFoot(moving));
                 return phase.Request(free.Select(observation, frame), frame.Fade, moving);
-            case BaseAnimation.AimLocomotion:
+            case BaseAnimation.DirectionalLocomotion:
                 if (enter) directional.Enter();
                 phase.Observe(false);
                 return phase.Request(directional.Select(frame.Motion, frame.Speed, frame.Delta), frame.Fade, moving);
-            default:
+            case BaseAnimation.FullBody:
                 if (enter) phase.Reset();
                 return FullBodyAnimation.Request(demand.Progress, firstPose ? 0f : frame.Fade);
+            default:
+                throw new System.ArgumentOutOfRangeException(nameof(demand.Base));
         }
     }
 
