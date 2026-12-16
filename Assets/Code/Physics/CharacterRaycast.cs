@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-// 为准星和子弹查询最近的实体或身体受击区，排除移动胶囊及普通触发器。
+// 为准星和子弹查询最近的实体或身体受击区，排除移动胶囊、尸体物理外形及普通触发器。
 internal sealed class CharacterRaycast
 {
     private static int mask, hurtLayer;
@@ -11,7 +11,7 @@ internal sealed class CharacterRaycast
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void ReadLayers()
     {
-        mask = Physics.DefaultRaycastLayers & ~LayerMask.GetMask("CharacterMotor");
+        mask = Physics.DefaultRaycastLayers & ~LayerMask.GetMask("CharacterMotor", "CharacterRagdoll");
         hurtLayer = LayerMask.NameToLayer("CharacterHurtbox");
     }
 

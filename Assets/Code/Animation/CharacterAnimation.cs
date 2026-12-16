@@ -31,6 +31,7 @@ internal sealed class CharacterAnimation
     private readonly GaitPhase phase;
     private readonly CharacterRigPose pose;
     private readonly CharacterAnimationDemand changes = new CharacterAnimationDemand();
+    private DeathAnimation death;
     private int submittedFrame = -1;
     internal bool Presented => submittedFrame == Time.frameCount && playback.CanSubmit;
 
@@ -77,12 +78,23 @@ internal sealed class CharacterAnimation
         submittedFrame = Time.frameCount;
     }
 
-    // 末姿只有在动画图实际求值并结束混合后才能保留。
-    internal bool HoldsFinalPose(in BodyProgress progress)
+    // 一次接收死亡前的身体观测，不把片段、时钟或朝向选择传回行为。
+    internal void BeginDeath(Vector3 direction, BodyStage previous, bool supported, Vector3 velocity, float fade)
     {
-        if (!Presented) return false;
-        var slot = InjuryMotionTiming.Slot(progress.Stage, progress.FaceDown, progress.StartsLow);
-        return playback.HoldsEnd(CharacterMotionLayers.BodyAt(slot), progress.Sequence);
+        pose.Interrupt(PoseDemand.None);
+        death = new DeathAnimation(playback, direction, previous, supported, velocity, fade);
+    }
+
+    internal bool CanReleaseBones(bool supported) => death == null || death.CanRelease(supported);
+
+    // 禁止重绑后再次驱动尸体，也不经 Reset 回到待机姿势。
+    internal static void ReleaseBones(Animator animator)
+    {
+        if (!animator) return;
+        animator.keepAnimatorStateOnDisable = true;
+        animator.enabled = false;
+        if (animator.TryGetComponent<UnityEngine.Animations.Rigging.RigBuilder>(out var rig))
+            rig.enabled = false;
     }
 
     // 仅把运动观测交给当前选定的地面模块，全身片段按行为提供的时钟定位。

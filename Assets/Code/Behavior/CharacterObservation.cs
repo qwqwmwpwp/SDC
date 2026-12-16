@@ -13,6 +13,9 @@ internal readonly struct CharacterObservation
         Target = target;
     }
 
+    // 尸体可能离开原角色位置，按需读取骨盆而不移动父节点。
+    internal static CharacterObservation AtPelvis(Vector3 position) => new CharacterObservation(position, position);
+
     // 冻结站姿或已获准的倒地观察点，胸部缺失时按倒地进度平滑降低。
     internal static CharacterObservation Capture(Transform root, CharacterWeaponMount mount, float? fallFraction)
     {

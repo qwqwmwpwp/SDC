@@ -64,7 +64,7 @@ internal sealed class AnimationPlayback
         for (int i = 0; i < hashes.Length; i++)
         {
             var motion = (CharacterMotion)i;
-            if (!animator.HasState(CharacterMotionLayers.Layer(motion), hashes[i]))
+            if (CharacterMotionLayers.Required(motion) && !animator.HasState(CharacterMotionLayers.Layer(motion), hashes[i]))
             {
                 Debug.LogError($"角色动画缺少状态 {motion}。", animator);
                 return false;
@@ -121,13 +121,14 @@ internal sealed class AnimationPlayback
     internal bool CanSubmit => Ready && animator && animator.isActiveAndEnabled &&
         animator.isInitialized && animator.runtimeAnimatorController == controller;
 
-    // 仅在终止动作逻辑结束后确认本次非循环片段已经真正到达末帧。
-    internal bool HoldsEnd(CharacterMotion motion, uint sequence)
+    // 起势是可选的同名导入片段。控制器即使保留了空状态，也不能把角色留在空动画上。
+    internal bool HasDeathIntro(CharacterMotion motion)
     {
-        if (!CanSubmit || previous[Base] != motion || sequences[Base] != sequence ||
-            animator.IsInTransition(Base)) return false;
-        var state = animator.GetCurrentAnimatorStateInfo(Base);
-        return state.fullPathHash == hashes[(int)motion] && state.normalizedTime >= 1f;
+        if (!CanSubmit || !animator.HasState(Base, hashes[(int)motion])) return false;
+        string name = motion.ToString();
+        foreach (var clip in controller.animationClips)
+            if (clip && clip.name == name) return true;
+        return false;
     }
 
     // 停用和重绑时清空外部采样值，恢复默认基础姿势。

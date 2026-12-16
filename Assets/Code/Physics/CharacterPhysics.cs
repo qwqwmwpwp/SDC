@@ -72,6 +72,26 @@ internal readonly struct MotionChange
 public sealed class CharacterPhysics
 {
     private readonly Rigidbody body;
+    private readonly CharacterRagdoll ragdoll;
+    internal bool MotorReleased { get; private set; }
+    internal bool RagdollActive => MotorReleased && ragdoll?.Ready == true;
+    internal Vector3 Position => RagdollActive ? ragdoll.Position : body.transform.position;
+    internal Vector3 Velocity => body.velocity;
+
+    // 死亡起势期间不再执行移动规则，直接查看最新接触，避免把陡坡或墙面当作脚下支撑。
+    internal bool Supported
+    {
+        get
+        {
+            foreach (var contact in contacts)
+                if (contact.otherCollider && contact.otherCollider.enabled &&
+                    contact.otherCollider.gameObject.activeInHierarchy && contact.normal.y > 0.5f &&
+                    contact.point.y < body.worldCenterOfMass.y && Vector3.Dot(body.velocity, contact.normal) < 0.5f)
+                    return true;
+            return false;
+        }
+    }
+
     private readonly List<ContactPoint> contacts = new List<ContactPoint>(8);
     private Vector3 movementVelocity; // 主动移动的速度记录，松手站稳时同步为制动后的实际切向速度。
     private Vector3 gravityVelocity; // 尚未被支撑抵消的重力增量，用于着地交接。
@@ -82,6 +102,28 @@ public sealed class CharacterPhysics
 
     // 绑定竖直角色根节点上的刚体。
     public CharacterPhysics(Rigidbody body) => this.body = body;
+
+    internal CharacterPhysics(Rigidbody body, CharacterRagdoll ragdoll) : this(body)
+    {
+        this.ragdoll = ragdoll;
+        ragdoll.Bind(body.transform);
+    }
+
+    internal void SamplePose(bool releasing) => ragdoll?.Sample(body, releasing);
+
+    // 交接前保持主刚体的实际运动。无有效骨架时保留主碰撞，避免角色穿出场景。
+    internal void ReleaseMotor()
+    {
+        if (MotorReleased) return;
+        MotorReleased = true;
+        ResetMotion();
+        if (ragdoll == null || !ragdoll.Ready) return;
+        if (body.TryGetComponent<CapsuleCollider>(out var capsule)) capsule.enabled = false;
+        body.interpolation = RigidbodyInterpolation.None;
+        body.isKinematic = true;
+        body.useGravity = false;
+        ragdoll.Activate();
+    }
 
     // 用本步的碰撞点替换同一外部碰撞体的旧接触。
     public void UpdateContacts(Collision collision)
@@ -132,16 +174,6 @@ public sealed class CharacterPhysics
         movementVelocity = change.Velocity;
         body.AddForce(change.Delta + step.SupportChange, ForceMode.VelocityChange);
         body.angularVelocity = Vector3.up * (change.TurnRate * Mathf.Deg2Rad);
-    }
-
-    // 终止动作静止后让刚体自然休眠，外力唤醒时只保留地面支撑。
-    internal void StepPassive(float seconds, float groundSupport)
-    {
-        if (body.IsSleeping() || !body.useGravity) return;
-        Vector3 gravityStep = Physics.gravity * seconds;
-        Vector3 support = ReadSupport(body.velocity + gravityStep);
-        Vector3 change = ResolveGravity(gravityStep, support, groundSupport * seconds, out _, out _);
-        if (change != Vector3.zero) body.AddForce(change, ForceMode.VelocityChange);
     }
 
     // 根据接触校正已被碰撞挡住的移动分量，并从脚下承重接触中选取支撑面。

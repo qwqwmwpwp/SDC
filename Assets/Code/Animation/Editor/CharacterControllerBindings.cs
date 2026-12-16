@@ -197,10 +197,11 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             for (int j = 0; j < CharacterMotionLayers.MotionCount; j++)
             {
                 var motion = (CharacterMotion)j;
-                if (CharacterMotionLayers.Layer(motion) != i)
+                if (CharacterMotionLayers.Layer(motion) != i || CharacterMotionLayers.IsRecordingOnly(motion))
                     continue;
-                expectedCount++;
                 var state = children.FirstOrDefault(child => child.state && child.state.name == motion.ToString()).state;
+                if (!state && CharacterMotionLayers.IsDeathIntro(motion)) continue;
+                expectedCount++;
                 string problem = ResolveState(state, motion, durations, stops, turns, injuries, ref referencePath);
                 if (problem != null)
                     return $"动画状态 {name}.{motion}：{problem}";
@@ -219,6 +220,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
     {
         if (!state || state.transitions.Length != 0)
             return "应有同名状态且不配置切换连线。";
+        if (!state.motion && CharacterMotionLayers.IsDeathIntro(motion)) return null;
         var clip = state.motion as AnimationClip;
         bool stop = CharacterMotionLayers.IsStop(motion);
         bool turn = CharacterMotionLayers.IsTurn(motion);
@@ -243,12 +245,13 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         }
         if (!CoversClip(left, clip.length) || !CoversClip(right, clip.length))
             return "基础层片段需要覆盖完整时长的双脚支撑曲线。";
-        if (CharacterMotionLayers.IsBodyMotion(motion))
+        if (CharacterMotionLayers.IsBodyMotion(motion) || CharacterMotionLayers.IsDeathIntro(motion))
         {
             string source = AssetDatabase.GetAssetPath(clip);
             if (!(AssetImporter.GetAtPath(source) is InjuryMotionImporter) || clip.name != motion.ToString() ||
                 clip.isLooping || !IsConstant(left, 0f) || !IsConstant(right, 0f))
                 return "请选择同名的非循环全身受击片段并释放双脚支撑。";
+            if (CharacterMotionLayers.IsDeathIntro(motion)) return null;
             float low = InjuryMotionImporter.LowPoseTime(source);
             if (!(low >= 0f && low <= clip.length)) return "低姿分界超出了片段时长。";
             injuries[CharacterMotionLayers.BodyIndex(motion)] =

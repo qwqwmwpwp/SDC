@@ -41,10 +41,15 @@ internal readonly struct BehaviorOutput
     internal readonly AnimationDemand Animation;
     internal readonly CapsuleDemand Capsule;
     internal readonly bool UsesAimCamera;
+    internal readonly bool IsDeath;
+
+    // 终止行为没有移动目标、碰撞姿势或动画进度。
+    internal static readonly BehaviorOutput Death = new BehaviorOutput(isDeath: true);
+    private BehaviorOutput(bool isDeath) : this() => IsDeath = isDeath;
 
     // 下身或全身提交可持续到下一轮的运动目标、规则和动作需求。
     internal BehaviorOutput(AnimationDemand animation, MotionTarget motion = default, MotionRule rule = null,
-        CapsuleDemand capsule = CapsuleDemand.Keep, bool usesAimCamera = false)
+        CapsuleDemand capsule = CapsuleDemand.Keep, bool usesAimCamera = false) : this()
     {
         Motion = motion;
         Rule = rule;

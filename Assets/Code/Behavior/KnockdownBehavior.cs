@@ -74,7 +74,7 @@ internal sealed class KnockdownBehavior : InjuryBehavior
             stage == BodyStage.Grounded || Elapsed >= Fall.lowPoseTime ? CapsuleDemand.Lower : CapsuleDemand.Keep;
         float duration = stage == BodyStage.GettingUp ? Rise.duration : Fall.duration;
         float time = stage == BodyStage.Grounded ? duration : Elapsed;
-        var progress = new BodyProgress(stage, faceDown, false, sequence, time, duration);
+        var progress = new BodyProgress(stage, faceDown, sequence, time, duration);
         var animation = new AnimationDemand(BaseAnimation.FullBody, progress: progress);
         return new BehaviorOutput(animation, rule: brake, capsule: capsule);
     }

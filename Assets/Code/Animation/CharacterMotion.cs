@@ -40,9 +40,7 @@ public static class CharacterMotionLayers
     private static readonly CharacterMotion[] Body =
     {
         CharacterMotion.KnockdownBack, CharacterMotion.KnockdownFront,
-        CharacterMotion.GetUpBack, CharacterMotion.GetUpFront,
-        CharacterMotion.DeathBack, CharacterMotion.DeathFront,
-        CharacterMotion.DeathSupine, CharacterMotion.DeathProne
+        CharacterMotion.GetUpBack, CharacterMotion.GetUpFront
     };
     private static readonly int[] GaitSlots = IndexGaits();
     public static int GaitCount => Gaits.Length;
@@ -79,7 +77,16 @@ public static class CharacterMotionLayers
     // 从控制器状态定位行为使用的标定槽。
     public static int BodyIndex(CharacterMotion motion) => Array.IndexOf(Body, motion);
 
-    // 查询是否使用全身动作标定。
+    // 旧卧地死亡编号只供录像解析。前后死亡起势均可省略。
+    public static bool IsRecordingOnly(CharacterMotion motion) =>
+        motion == CharacterMotion.DeathSupine || motion == CharacterMotion.DeathProne;
+
+    public static bool IsDeathIntro(CharacterMotion motion) =>
+        motion == CharacterMotion.DeathBack || motion == CharacterMotion.DeathFront;
+
+    public static bool Required(CharacterMotion motion) => !IsRecordingOnly(motion) && !IsDeathIntro(motion);
+
+    // 查询是否使用击倒和起身标定。
     public static bool IsBodyMotion(CharacterMotion motion) => BodyIndex(motion) >= 0;
 
     // 识别使用距离采样的制动片段。

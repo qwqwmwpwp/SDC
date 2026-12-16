@@ -63,7 +63,7 @@ internal sealed class AnimationStudyClip
             var motion = (CharacterMotion)i;
             int layer = CharacterMotionLayers.Layer(motion);
             clip.states[i] = animator.GetLayerName(layer) + "." + motion;
-            if (!animator.HasState(layer, Animator.StringToHash(clip.states[i])))
+            if (CharacterMotionLayers.Required(motion) && !animator.HasState(layer, Animator.StringToHash(clip.states[i])))
                 throw new InvalidOperationException("模型控制器缺少状态 " + clip.states[i]);
         }
         return clip;

@@ -11,7 +11,6 @@ internal sealed class CharacterPosture
     private readonly int direction;
     private Collider[] overlaps = new Collider[8];
     private bool low;
-    internal bool IsLowered => low || !capsule;
 
     // 保存角色预制体的站姿尺寸和脚底高度。
     internal CharacterPosture(CapsuleCollider capsule)

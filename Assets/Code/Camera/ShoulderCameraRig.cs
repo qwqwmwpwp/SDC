@@ -31,6 +31,8 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     private Quaternion baseOutputRotation;
     private int lastRefreshFrame = -1;
     private bool ownsView;
+    private bool followingPelvis;
+    private Vector3 pelvisOffset;
     private CinemachineBrain.UpdateMethod previousUpdate;
     private CinemachineBrain.BrainUpdateMethod previousBlend;
     internal Camera OutputCamera => brain && brain.isActiveAndEnabled ? brain.OutputCamera : null;
@@ -131,7 +133,12 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     // 以同一过渡权重更新距离和肩偏移，观察方向始终采用玩家的世界角度。
     private void ApplyPose()
     {
-        transform.SetPositionAndRotation(player.transform.position + Vector3.up * followHeight,
+        // 交接时保留上一帧镜头目标与骨盆的距离，尸体滚动、坠落时跟随位移而不跟随翻转。
+        Vector3 position = player.BodyPosition;
+        if (player.RagdollActive && !followingPelvis)
+            pelvisOffset = transform.position - position;
+        followingPelvis = player.RagdollActive;
+        transform.SetPositionAndRotation(position + (followingPelvis ? pelvisOffset : Vector3.up * followHeight),
             Quaternion.Euler(pitch, yaw, 0f));
         float blend = Mathf.SmoothStep(0f, 1f, aimWeight);
         follow.CameraDistance = Mathf.Lerp(freeDistance, aimDistance, blend);
