@@ -36,7 +36,8 @@ public class Player : MonoBehaviour
     private BehaviorStateMachine stateMachine;
     private AttackBehavior attack;
     private CharacterInputControl controls;
-    private CharacterWeaponActions actions;
+    private CharacterEquipment equipment;
+    private CharacterWeaponExecution execution;
     private CharacterHealth health;
     private CharacterPhysics characterPhysics;
     private CharacterPosture posture;
@@ -55,7 +56,7 @@ public class Player : MonoBehaviour
     internal CharacterObservation Observation => RagdollActive
         ? CharacterObservation.AtPelvis(BodyPosition) : observation;
     internal bool IsAttacking => attack != null && attack.IsAttacking;
-    internal bool AllowsWeapon => actions?.AllowsWeapon == true;
+    internal bool AllowsWeapon => execution?.AllowsWeapon == true;
     public BehaviorSlots CurrentBehaviors => stateMachine?.Current ?? default;
     internal bool UsesAimCamera { get; private set; }
     public bool IsDead => health && health.IsDead;
@@ -75,8 +76,12 @@ public class Player : MonoBehaviour
     // 单独更新瞄准速度，某一档传入空值即可恢复继承基础速度。
     public void SetAimMovementSpeeds(float? walk, float? run) => aimMovementSpeeds.Set(walk, run);
 
-    // 输入源只撤销操作，不对外暴露角色内部的采集与启停接口。
-    internal void CancelWeaponInput() => controls?.CancelWeaponInput();
+    // 换装和输入源撤销都可能发生在行为执行期间或帧末。
+    internal void CancelWeaponInput()
+    {
+        controls?.CancelWeaponInput();
+        stateMachine?.ReleaseInvalid();
+    }
 
     // 每个角色的判断器和状态机共用一组行为实例，注册顺序决定申请先后。
     private void Awake()
@@ -90,11 +95,11 @@ public class Player : MonoBehaviour
         controls = new CharacterInputControl(inputPipelines);
         var movement = new MoveBehavior(moveRules.Drive);
         stateMachine = new BehaviorStateMachine(movement);
-        actions = new CharacterWeaponActions(controls, stateMachine, GetComponent<CharacterEquipment>(),
-            health, WeaponMount, poseState);
-        view = new CharacterView(transform, inputPipelines, WeaponMount, actions);
-        attack = new AttackBehavior(actions);
-        planner = new BehaviorPlanner(movement, knockdown, stagger, attack, new AimBehavior(actions));
+        equipment = GetComponent<CharacterEquipment>();
+        execution = new CharacterWeaponExecution(controls, stateMachine, equipment, health, WeaponMount, poseState);
+        view = new CharacterView(transform, inputPipelines, WeaponMount, execution);
+        attack = new AttackBehavior(equipment, controls, execution);
+        planner = new BehaviorPlanner(movement, knockdown, stagger, attack, new AimBehavior(execution));
     }
 
     // 已交接的角色只恢复行为占用，不能重建动画图或再次赋予初速度。
@@ -111,7 +116,8 @@ public class Player : MonoBehaviour
                 gaitRightContactPhase, runStops, runTurns, rigPose);
         else if (modelAnimator)
             Debug.LogError("模型缺少步态标定资源。", this);
-        actions.Enable(characterAnimation != null);
+        execution.Enable(characterAnimation != null);
+        if (equipment) equipment.WeaponChanged += CancelWeaponInput;
         observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
     }
 
@@ -145,18 +151,21 @@ public class Player : MonoBehaviour
         stateMachine.ApplyPlan(plan);
         if (!token.IsRunning) return;
         var reaction = DeliverImpact(plan);
-        var equipment = actions.Prepare(plan.Equipment, stateMachine.Current);
+        // 采集会重置上一轮撤销标记，先丢弃已撤销的选槽输入。
+        var selection = controls.AllowsWeapon ? plan.Selection : null;
         controls.Collect(characterPhysics.Forward, token);
         if (!token.IsRunning) return;
-        actions.ApplySelection(equipment, token);
+        if (selection.HasValue && AllowsWeapon && equipment)
+            equipment.TrySelectWeapon(selection.Value, out _);
+        // 选槽事务可能同步停用角色。空手时按住的输入不能传给后续装备。
         if (!token.IsRunning) return;
+        if (controls.Active && (!equipment || !equipment.isActiveAndEnabled || equipment.CurrentWeapon == null))
+            controls.WaitForRelease();
 
         var frame = new BehaviorFrame(controls.Frame, walkSpeed, runSpeed, aimMovementSpeeds);
         var result = stateMachine.Update(frame);
         if (!token.IsRunning) return;
         posture.Apply(result.Capsule);
-        actions.Apply(equipment);
-        if (!token.IsRunning) return;
 
         output = result;
         UsesAimCamera = output.UsesAimCamera;
@@ -191,9 +200,10 @@ public class Player : MonoBehaviour
         if (!token.IsRunning) return;
         output = stateMachine.Update(default);
         poseState.Reset();
-        actions.Disable();
+        if (equipment) equipment.WeaponChanged -= CancelWeaponInput;
+        execution.Disable();
         // 释放手持显示和订阅，库存数据仍由原角色持有。
-        if (TryGetComponent<CharacterEquipment>(out var equipment)) equipment.enabled = false;
+        if (equipment) equipment.enabled = false;
         if (!token.IsRunning) return;
         characterAnimation?.BeginDeath(health.DeathDirection, previous, characterPhysics.Supported,
             characterPhysics.Velocity, poseFadeTime);
@@ -236,7 +246,7 @@ public class Player : MonoBehaviour
             return;
         }
         observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
-        actions.Commit(token);
+        execution.Commit(token);
         handoff.MarkSubmitted(token);
     }
 
@@ -292,7 +302,8 @@ public class Player : MonoBehaviour
     {
         handoff.Invalidate();
         controls?.Stop();
-        actions?.Disable();
+        if (equipment) equipment.WeaponChanged -= CancelWeaponInput;
+        execution?.Disable();
         stateMachine?.Stop();
         UsesAimCamera = false;
         if (!output.IsDeath) output = new BehaviorOutput(output.Animation);

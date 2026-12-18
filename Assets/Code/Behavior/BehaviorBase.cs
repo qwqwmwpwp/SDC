@@ -24,6 +24,9 @@ public abstract class BehaviorBase
     // 进入及续接均复核仍可能撤销的条件，不重新进行行为竞争。
     internal virtual bool IsValid(in BehaviorPlan plan) => true;
 
+    // 交接后仍可能失去执行条件。失效时由状态机释放占用，不在当帧重新竞争。
+    internal virtual bool CanContinue() => true;
+
     // 只在新动作实际接管时初始化运行状态。
     internal virtual void Enter(in BehaviorPlan plan) { }
 

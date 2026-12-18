@@ -7,7 +7,7 @@ internal sealed class BehaviorStateMachine
     internal BehaviorSlots Current => current;
     internal bool InterruptedPose { get; private set; }
 
-    // 默认下身只用于已交付的申请失效后补位。
+    // 默认下身在交接或执行过程中失去下身行为时补位。
     internal BehaviorStateMachine(MoveBehavior movement) => this.movement = movement;
 
     // 交接开始时冻结切换范围。持续行为若在复核时失效，本轮不能再尝试进入它。
@@ -20,9 +20,9 @@ internal sealed class BehaviorStateMachine
         bool changeUpper = (changed & BehaviorParts.UpperBody) != 0;
         bool changeLower = (changed & BehaviorParts.LowerBody) != 0;
 
-        var lower = current.SeparateLower;
         if (changeUpper) Exit(current.Upper);
-        if (changeLower) Exit(lower);
+        // 上身退出回调可能已撤销下身，始终读取仍在占用的实例。
+        if (changeLower) Exit(current.SeparateLower);
 
         // 退出可能触发同步撤销，未发生行为变化的部位也要复核。
         Retain(current.Upper, plan);
@@ -59,15 +59,37 @@ internal sealed class BehaviorStateMachine
         behavior.Enter(plan);
     }
 
-    // 全身行为只推进一次。分开占用时先交付上身要求，再拼合两个部位的最终结果。
+    // 外部撤销可能晚于 Update。立即释放失效的占用，退出回调可再次触发撤销。
+    internal void ReleaseInvalid()
+    {
+        KeepValid(current.Upper);
+        KeepValid(current.SeparateLower);
+    }
+
+    private BehaviorBase KeepValid(BehaviorBase behavior)
+    {
+        if (behavior == null || behavior.CanContinue()) return behavior;
+        Exit(behavior);
+        return null;
+    }
+
+    // 全身行为只推进一次。同步撤销会释放槽位，返回后丢弃已退出行为的输出。
     internal BehaviorOutput Update(in BehaviorFrame frame)
     {
-        var upper = current.Upper?.Update(frame) ?? default;
-        if (stopped || current.FullBody || current.Lower == null) return upper;
-        if (current.Upper == null) return current.Lower.Update(frame);
+        var upper = KeepValid(current.Upper)?.Update(frame) ?? default;
+        if (stopped) return default;
+        if (current.FullBody) return upper;
+        if (current.Upper == null) upper = default;
 
         var lowerFrame = new BehaviorFrame(frame, upper.Request);
-        var lower = current.Lower.Update(lowerFrame);
+        var lower = KeepValid(current.Lower)?.Update(lowerFrame) ?? default;
+        if (stopped) return default;
+        if (current.Lower == null)
+        {
+            Enter(movement, BehaviorParts.LowerBody, default);
+            lower = movement.Update(lowerFrame);
+        }
+        if (current.Upper == null) return lower;
         var animation = new AnimationDemand(lower.Animation.Base, upper.Animation.Upper, lower.Animation.Progress);
         return new BehaviorOutput(animation, lower.Motion, lower.Rule, lower.Capsule, upper.UsesAimCamera);
     }

@@ -35,39 +35,13 @@ internal readonly struct BehaviorRequest
     }
 }
 
-// 操作跟随获准的行为，选槽独立交付。计划阶段只记录意愿，不触碰装备实例。
-internal readonly struct EquipmentPlan
-{
-    internal readonly BehaviorBase Owner;
-    internal readonly WeaponOrder Order;
-    internal readonly LoadoutSlotId? Selection;
-
-    private EquipmentPlan(in BehaviorRequest request, LoadoutSlotId? selection)
-    {
-        Owner = request.Order.Weapon != null ? request.Behavior : null;
-        Order = request.Order;
-        Selection = selection;
-    }
-
-    // 只从最终获准的申请中取操作，续接时同样保留本轮参数。
-    internal static EquipmentPlan From(in BehaviorRequest upper, in BehaviorRequest lower, in CharacterInputFrame input)
-    {
-        bool blocked = input.WeaponInputBlocked || upper.Behavior?.BlocksEquipment == true ||
-            lower.Behavior?.BlocksEquipment == true;
-        return new EquipmentPlan(upper.Order.Weapon != null ? upper : lower, blocked ? null : input.Selection);
-    }
-
-    // 交接时申请可能失效。丢弃未取得部位的操作，仍可独立选槽。
-    internal EquipmentPlan ForCurrent(in BehaviorSlots current) =>
-        Owner != null && current.PartsOf(Owner) == 0 ? new EquipmentPlan(default, Selection) : this;
-}
-
 // 只保存目标及获准的参数。具体进出哪些行为，交接时由状态机对照实际占用决定。
 internal readonly struct BehaviorPlan
 {
     internal readonly BehaviorSlots Target;
     internal readonly BehaviorParts Restart;
-    internal readonly EquipmentPlan Equipment;
+    internal readonly WeaponOrder Order;
+    internal readonly LoadoutSlotId? Selection;
     internal readonly InjuryImpact Impact;
 
     // 直接接管仍走状态机的退出和进入，不继承上一轮的操作或受击。
@@ -77,7 +51,9 @@ internal readonly struct BehaviorPlan
     {
         Target = new BehaviorSlots(upper.Behavior, lower.Behavior);
         Restart = (upper.Restart ? upper.Parts : 0) | (lower.Restart ? lower.Parts : 0);
-        Equipment = EquipmentPlan.From(upper, lower, input.Controls);
+        Order = upper.Order.Weapon != null ? upper.Order : lower.Order;
+        // 空手也可以选槽，只有输入被撤销或行为禁止装备时才丢弃选择。
+        Selection = input.Controls.WeaponInputBlocked || Target.BlocksEquipment ? null : input.Controls.Selection;
         Impact = input.Impact;
     }
 }

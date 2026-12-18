@@ -23,6 +23,7 @@ public sealed class CharacterEquipment : MonoBehaviour
     private readonly Dictionary<ItemId, FirearmActionState> coolingWeapons = new Dictionary<ItemId, FirearmActionState>();
     private readonly List<ItemId> expired = new List<ItemId>();
     public RoleLoadoutController Role => role;
+    // 角色当前武器槽只暴露实际手持的动作实例。空手时为 null，同一物品重绑定时保留实例。
     public WeaponActionState CurrentWeapon { get; private set; }
     public event Action WeaponChanged;
 

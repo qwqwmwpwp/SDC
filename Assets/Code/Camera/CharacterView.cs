@@ -36,23 +36,23 @@ internal sealed class CharacterView
     private ReticleTarget reticle;
     private readonly CharacterInputPipeline[] pipelines;
     private readonly CharacterWeaponMount mount;
-    private readonly CharacterWeaponActions actions;
+    private readonly CharacterWeaponExecution execution;
 
     // 操作者可以来自玩家或 AI，视角刷新遵守原有输入管线顺序。
     internal CharacterView(Transform root, CharacterInputPipeline[] pipelines, CharacterWeaponMount mount,
-        CharacterWeaponActions actions)
+        CharacterWeaponExecution execution)
     {
         this.root = root;
         this.pipelines = pipelines;
         this.mount = mount;
-        this.actions = actions;
+        this.execution = execution;
     }
 
     // 每个管线最多刷新一次，只有有效结果才能替换先前的射线来源。
     internal void Refresh(bool aimCamera, bool presented, FrameToken token)
     {
         bool needsPoint = mount && mount.NeedsAimPoint;
-        bool needsSight = actions.PrepareSight(presented);
+        bool needsSight = execution.PrepareSight(presented);
         if (!token.IsRunning) return;
         Vector3? point = null;
         foreach (var pipeline in pipelines)
@@ -73,7 +73,7 @@ internal sealed class CharacterView
                 if (needsSight && camera) line = camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             }
             else if (needsPoint) point = intent.Point;
-            if (needsSight && line.HasValue) actions.SetSight(pipeline, line.Value);
+            if (needsSight && line.HasValue) execution.SetSight(pipeline, line.Value);
         }
         if (needsPoint && mount) mount.SetAimPoint(point);
     }

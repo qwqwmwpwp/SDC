@@ -30,14 +30,6 @@ public struct BehaviorSlots
         if ((parts & BehaviorParts.LowerBody) != 0) Lower = behavior;
     }
 
-    // 读取指定实例实际占用的全部部位。
-    internal readonly BehaviorParts PartsOf(BehaviorBase behavior)
-    {
-        if (behavior == null) return 0;
-        return (Upper == behavior ? BehaviorParts.UpperBody : 0) |
-               (Lower == behavior ? BehaviorParts.LowerBody : 0);
-    }
-
     // 全身行为离开任一部位时连同另一部位一起释放。
     internal void Release(BehaviorBase behavior)
     {
