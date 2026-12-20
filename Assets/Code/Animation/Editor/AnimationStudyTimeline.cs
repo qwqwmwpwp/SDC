@@ -11,37 +11,31 @@ internal sealed class AnimationStudyTimeline : IDisposable
     private readonly AnimationStudyClip clip;
     private readonly AnimationStudyPreview preview;
     private readonly List<(int frame, string text)> changes = new();
-    private readonly StudyPose origin;
-    private readonly Quaternion inverseHeading;
+    private static readonly Comparer<(int frame, string text)> ByFrame =
+        Comparer<(int frame, string text)>.Create((a, b) => a.frame.CompareTo(b.frame));
     private readonly Bounds bounds;
     private readonly Vector3[] track, projected;
-    private int frame, latestChange = -1;
+    private int latestChange = -1;
     private bool playing;
     private double playTime, lastTick;
     private float rate = 1f, yaw = 150f, zoom = 1f;
+    private int Frame => preview.Frame;
     private int LastFrame => clip.frames.Count - 1;
 
     internal AnimationStudyTimeline(AnimationStudyClip clip)
     {
-        if (clip == null || clip.frames.Count == 0) throw new ArgumentException("录像中没有可显示的帧。");
         this.clip = clip;
-        origin = clip.frames[0].pose[0];
-        inverseHeading = clip.InverseHeading;
         IndexChanges();
-
         // 路线图可以抽稀，活动位置和朝向始终来自当前源帧。
         track = new Vector3[Math.Min(clip.frames.Count, 1024)];
         projected = new Vector3[track.Length];
+        preview = new AnimationStudyPreview(clip);
         var area = new Bounds(Vector3.zero, Vector3.zero);
-        foreach (var sample in clip.frames) area.Encapsulate(Offset(sample));
+        foreach (var sample in clip.frames) area.Encapsulate(preview.Offset(sample));
         bounds = area;
         for (int i = 0; i < track.Length; i++)
-            track[i] = Offset(clip.frames[(int)((long)i * LastFrame / Math.Max(1, track.Length - 1))]);
-
-        preview = new AnimationStudyPreview(clip);
+            track[i] = preview.Offset(clip.frames[(int)((long)i * LastFrame / Math.Max(1, track.Length - 1))]);
     }
-
-    private Vector3 Offset(StudyFrame sample) => inverseHeading * (sample.pose[0].position - origin.position);
 
     // 用外部观察到的状态和片段判断切换，同一帧变化的多个层共用一个导航位置。
     private void IndexChanges()
@@ -80,7 +74,6 @@ internal sealed class AnimationStudyTimeline : IDisposable
     {
         string best = null;
         float peak = 0f, previous = 0f;
-        if (motions == null) return null;
         foreach (var motion in motions)
         {
             if (motion.name == prior) previous = Mathf.Max(previous, motion.weight);
@@ -107,8 +100,6 @@ internal sealed class AnimationStudyTimeline : IDisposable
         return before.current != after.current ? "状态变化" : null;
     }
 
-    internal void Pause() => playing = false;
-
     internal bool Tick()
     {
         if (!playing) return false;
@@ -116,38 +107,32 @@ internal sealed class AnimationStudyTimeline : IDisposable
         playTime += (now - lastTick) * rate;
         lastTick = now;
         // 低帧率预览直接跳到最近已到时的样本，保留源录像的非均匀时间间隔。
-        int next = frame;
+        int next = Frame;
         while (next < LastFrame && clip.frames[next + 1].time <= playTime) next++;
-        if (next == frame) return false;
-        Seek(next);
-        if (frame == LastFrame) Pause();
+        if (next == Frame) return false;
+        Seek(next, true);
         return true;
     }
 
-    private void Seek(int index)
+    private void Seek(int index, bool resume = false)
     {
-        frame = Mathf.Clamp(index, 0, LastFrame);
-        preview.Seek(frame);
-        int low = 0, high = changes.Count;
-        while (low < high)
-        {
-            int mid = low + (high - low) / 2;
-            if (changes[mid].frame <= frame) low = mid + 1;
-            else high = mid;
-        }
-        latestChange = low - 1;
+        index = Mathf.Clamp(index, 0, LastFrame);
+        playing = resume && index < LastFrame;
+        preview.Seek(index);
+        int found = changes.BinarySearch((index, null), ByFrame);
+        latestChange = found >= 0 ? found : ~found - 1;
     }
 
-    private void Scrub(int index)
+    private void JumpButton(string label, int index, params GUILayoutOption[] options)
     {
-        Pause();
-        Seek(index);
+        using var disabled = new EditorGUI.DisabledScope(index < 0 || index > LastFrame);
+        if (GUILayout.Button(label, options)) Seek(index);
     }
 
     internal void Draw()
     {
         DrawPlayback();
-        var sample = clip.frames[frame];
+        var sample = clip.frames[Frame];
         using (new EditorGUILayout.HorizontalScope())
         {
             GUILayout.Label("视角", GUILayout.Width(32f));
@@ -169,51 +154,43 @@ internal sealed class AnimationStudyTimeline : IDisposable
             using (new EditorGUI.DisabledScope(LastFrame == 0))
                 if (GUILayout.Button(playing ? "暂停" : "播放", GUILayout.Width(52f)))
                 {
-                    if (playing) Pause();
-                    else
-                    {
-                        if (frame == LastFrame) Seek(0);
-                        playTime = clip.frames[frame].time;
-                        lastTick = EditorApplication.timeSinceStartup;
-                        playing = true;
-                    }
+                    if (Frame == LastFrame) Seek(0);
+                    playing = !playing;
+                    playTime = clip.frames[Frame].time;
+                    lastTick = EditorApplication.timeSinceStartup;
                 }
-            using (new EditorGUI.DisabledScope(frame == 0))
-                if (GUILayout.Button("上一帧", GUILayout.Width(60f))) Scrub(frame - 1);
-            using (new EditorGUI.DisabledScope(frame == LastFrame))
-                if (GUILayout.Button("下一帧", GUILayout.Width(60f))) Scrub(frame + 1);
+            JumpButton("上一帧", Frame - 1, GUILayout.Width(60f));
+            JumpButton("下一帧", Frame + 1, GUILayout.Width(60f));
             rate = GUILayout.HorizontalSlider(rate, 0.1f, 2f);
             if (GUILayout.Button(new GUIContent($"{rate:F2}×", "恢复正常速度"), GUILayout.Width(58f))) rate = 1f;
         }
         if (LastFrame > 0)
         {
-            int value = EditorGUILayout.IntSlider("采样帧", frame + 1, 1, clip.frames.Count);
-            if (value != frame + 1) Scrub(value - 1);
+            int value = EditorGUILayout.IntSlider("采样帧", Frame + 1, 1, clip.frames.Count);
+            if (value != Frame + 1) Seek(value - 1);
         }
-        var sample = clip.frames[frame];
+        var sample = clip.frames[Frame];
         EditorGUILayout.LabelField($"源帧 {sample.sourceFrame}     {sample.time:F3} / {clip.Duration:F3} 秒");
         if (changes.Count == 0) return;
         using (new EditorGUILayout.HorizontalScope())
         {
             int previous = latestChange;
-            if (previous >= 0 && changes[previous].frame == frame) previous--;
+            if (previous >= 0 && changes[previous].frame == Frame) previous--;
             int next = latestChange + 1;
-            using (new EditorGUI.DisabledScope(previous < 0))
-                if (GUILayout.Button("上一处切换")) Scrub(changes[previous].frame);
-            GUILayout.Label($"{latestChange + 1} / {changes.Count}", EditorStyles.centeredGreyMiniLabel, GUILayout.Width(80f));
-            using (new EditorGUI.DisabledScope(next >= changes.Count))
-                if (GUILayout.Button("下一处切换")) Scrub(changes[next].frame);
+            JumpButton("上一处切换", previous >= 0 ? changes[previous].frame : -1);
+            GUILayout.Label($"{next} / {changes.Count}", EditorStyles.centeredGreyMiniLabel, GUILayout.Width(80f));
+            JumpButton("下一处切换", next < changes.Count ? changes[next].frame : -1);
         }
         var change = changes[Math.Max(0, latestChange)];
-        string when = latestChange < 0 ? "首次切换" : change.frame == frame ? "当前切换" : "最近切换";
+        string when = latestChange < 0 ? "首次切换" : change.frame == Frame ? "当前切换" : "最近切换";
         EditorGUILayout.LabelField($"{when} · 源帧 {clip.frames[change.frame].sourceFrame}    {change.text}", EditorStyles.wordWrappedLabel);
     }
 
     private void DrawMovement(StudyFrame sample)
     {
-        var root = sample.pose[0];
-        var offset = Offset(sample);
-        Vector3 forward = inverseHeading * root.rotation * Vector3.forward;
+        var root = sample.root;
+        var offset = preview.Offset(sample);
+        Vector3 forward = preview.Axes * root.rotation * Vector3.forward;
         float yawDelta = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
         EditorGUILayout.LabelField($"世界位置 {root.position:F3}    欧拉角 {root.rotation.eulerAngles:F1}°", EditorStyles.wordWrappedLabel);
         EditorGUILayout.LabelField($"相对首帧位移 {offset:F3} m    朝向 {yawDelta:F1}°", EditorStyles.wordWrappedLabel);
@@ -242,6 +219,7 @@ internal sealed class AnimationStudyTimeline : IDisposable
     private void DrawLayers(StudyFrame sample)
     {
         var names = clip.rigs[sample.rig].layers;
+        var clips = new StringBuilder();
         for (int i = 0; i < names.Length; i++)
         {
             var layer = sample.layers[i];
@@ -249,8 +227,8 @@ internal sealed class AnimationStudyTimeline : IDisposable
             string state = $"状态 #{layer.current:X8}   状态时间 {layer.phase:F3} 周期";
             if (layer.transition) state += $"  →  #{layer.next:X8}   {layer.nextPhase:F3} 周期   过渡 {layer.progress:P1}";
             EditorGUILayout.LabelField(state, EditorStyles.wordWrappedMiniLabel);
-            if (layer.clips == null || layer.clips.Length == 0) continue;
-            var clips = new StringBuilder();
+            if (layer.clips.Length == 0) continue;
+            clips.Clear();
             foreach (var motion in layer.clips)
             {
                 if (clips.Length > 0) clips.Append("    ·    ");

@@ -2,12 +2,12 @@
 
 SDC 目前已经把第三人称移动、肩射、敌人巡逻与交战、武器装备、背包和部位损伤接到同一套角色系统上。玩家和敌人的区别主要在于谁提供输入。调整敌人的瞄准判断可从 AI 入手，调整开火、受击或移动规则则会影响共用这套逻辑的角色。
 
-**核对范围**　2026-12-18，Unity 2022.3.62f3，`main` 分支，基于 `e3936af` 和当时的工作区。以下描述来自源码与资源检查。手感和物理表现需要单独的运行证据。设计取舍见 [设计决策](Decisions.md)。
+**核对范围**　Unity 2022.3.62f3，`main` 分支。移动与动画部分核对至 `352e5ab` 及后续工作区改动。其他系统沿用 `e3936af` 时的记录。设计取舍见 [设计决策](Decisions.md)。
 
 ## 当前进度
 
-- **已提交**　`6a153ca` 加入模型，`700640e` 实现死亡布娃娃，`e3936af` 更新攻击流程。排查旧问题时先分清它发生在哪个版本。
-- **工作区中的移动改动**　核对时，自由与定向移动共用 [移动动画目录](../Assets/Code/Animation/Locomotion/) 下新增的 `LocomotionAnimation` 和 `GaitBlend`。动画控制器、标定资源和两份玩家预制体也有改动。仅检出上述提交无法还原这套表现。
+- **已提交**　`6a153ca` 加入模型，`700640e` 实现死亡布娃娃，`e3936af` 更新攻击流程，`b624246` 更新 IK，`352e5ab` 引入五层动画播放、脚步轨迹匹配和独立姿势回放。
+- **后续工作区改动**　调整了低速换向、全身动作接管和支撑脚趋势计算，合并重复的播放与约束状态。录像改用临时文件缓存骨骼帧。运行时、编辑器和独立回放工具已通过离线编译，实际表现与开销仍待验证。
 
 ## 从场景找到角色
 
@@ -24,7 +24,7 @@ SDC 目前已经把第三人称移动、肩射、敌人巡逻与交战、武器�
 以 [Player.cs](../Assets/Code/Player.cs) 为入口。普通行为的判断和执行分属相邻两次角色更新，物理按固定步独立推进。槽位竞争、打断规则和新行为的接入方式见 [角色行为系统](../Assets/Code/Behavior/README.md)。
 
 1. **交接和执行**　`Update` 优先处理死亡。正常情况下，[状态机](../Assets/Code/Behavior/BehaviorStateMachine.cs) 应用上一轮计划，再采集连续输入、处理选槽并更新行为。首次启用或恢复时，缺少有效下身计划才补做判断。
-2. **表现和镜头**　`Present` 推进逻辑姿态，将动画需求、运动目标、物理观测和预计制动距离交给 [CharacterAnimation](../Assets/Code/Animation/CharacterAnimation.cs)。随后 [CharacterView](../Assets/Code/Camera/CharacterView.cs) 刷新观察信息。逻辑姿态能推进，不代表模型已经呈现了可射击的姿势。
+2. **表现和镜头**　`Present` 推进逻辑上身姿态，把全身动作进度、运动目标、物理观测、预计制动距离和受击信息交给 [CharacterAnimation](../Assets/Code/Animation/CharacterAnimation.cs)。随后 [CharacterView](../Assets/Code/Camera/CharacterView.cs) 刷新观察信息。武器提交仍需等模型求值。
 3. **提交和下一轮判断**　`Player.LateUpdate` 在模型求值后复核武器操作。[CharacterPlanPhase](../Assets/Code/Behavior/CharacterPlanPhase.cs) 在各角色提交后调用 `FinishFrame`，由 [CharacterPlanHandoff](../Assets/Code/Behavior/CharacterPlanHandoff.cs) 保留下轮计划。同步停用、换装或死亡都可能让先前的操作失效。
 
 **独立的物理步**　`FixedUpdate` 读取最近的运动目标。[MoveRules](../Assets/Code/Behavior/MoveRules.cs) 计算转向和速度变化，[CharacterPhysics](../Assets/Code/Physics/CharacterPhysics.cs) 处理接触、支撑与刚体驱动。一个画面帧可能对应零个或多个物理步。
@@ -35,6 +35,7 @@ SDC 目前已经把第三人称移动、肩射、敌人巡逻与交战、武器�
 | --- | --- | --- |
 | 玩家与敌人表现不同 | [玩家输入](../Assets/Code/Input/PlayerInputPipeline.cs)、[敌人输入](../Assets/Code/Input/EnemyInputPipeline.cs) | [输入合并与撤销](../Assets/Code/Input/CharacterInputControl.cs)，判断差异是否已出现在行为执行前 |
 | 能移动但脚步、停步或掉头不自然 | [移动目标](../Assets/Code/Behavior/MoveBehavior.cs) 与实际速度、支撑状态 | [步态相位](../Assets/Code/Animation/Locomotion/GaitPhase.cs)、特殊动作交接、[播放提交](../Assets/Code/Animation/Playback/AnimationPlayback.cs) 与控制器绑定 |
+| 需要复查切换前后的姿势和路线 | [动画流转研究](Animation.md#用录像检查切换) 中逐帧查看根节点和支撑脚 | 区分层权重、片段权重和外部采样时间。输入时刻另行对齐 |
 | 已按下开火却没有射击 | [攻击行为](../Assets/Code/Behavior/AttackBehavior.cs) 是否获准，[武器执行](../Assets/Code/Behavior/CharacterWeaponExecution.cs) 是否拿到本帧有效视线 | [装备](../Assets/Code/Inventory/CharacterEquipment.cs) 中的武器实例和 [库存扣弹](../Assets/Code/Inventory/LoadoutTemplate/RoleLoadoutController.Firearm.cs) 是否一致 |
 | 弹丸命中和扣血不符 | [发射与散布](../Assets/Code/Inventory/WeaponEmitter.cs)、[瞬时弹道](../Assets/Code/Physics/HitscanBullet.cs) | [按目标汇总命中](../Assets/Code/Physics/BulletImpacts.cs) 后，[生命组件](../Assets/Code/Behavior/CharacterHealth.cs) 分别计算部位原始损伤和总生命倍率伤害 |
 | 背包显示与实际手持不符 | [本地背包](../Assets/Code/Inventory/LocalRoleBackpack.cs) 与 [角色库存](../Assets/Code/Inventory/LoadoutTemplate/RoleLoadoutController.cs) | 空槽回退后的实际武器、库存提交时机与 [武器 HUD](../Assets/Code/UI/LocalWeaponHud.cs) 刷新 |
@@ -44,6 +45,8 @@ SDC 目前已经把第三人称移动、肩射、敌人巡逻与交战、武器�
 
 以下是针对相关改动的观察点，可按问题选用。现有静态核对无法判断这些表现是否达标。
 
-- **移动**　在连续跑动中转弯、反向、松键及切换瞄准，比较位移、朝向和支撑脚。若出现抖动，先区分刚体速度跳变与动画相位停顿。
+- **转向距离**　同一平地、初速和物理步长下比较 45°、90° 与 180°，默认满速 5 米/秒，固定步长 0.02 秒。验证掉头前冲时，以首次采用反向目标的物理步起点为原点，取制动期间刚体水平位移沿原速度方向的最大正投影。录像中的根节点可能经过插值，精确测量用物理步记录。
+- **动作交接**　对照不同画面帧率下的跑停再起步、掉头中改向或瞄准、反向后斜贴墙和刚起步时被击倒。逐帧看支撑脚是否回抽、是否闪回待机、低速时步幅能否收小。
+- **回放与开销**　对照现场与重开录像后的同一源帧，检查根节点、IK 后的双脚和换绑后的裙摆。多角色运行时的动画开销与编辑器录制、停录保存的开销分开测量。
 - **战斗**　在抬枪过程中换装、撤销输入或受到致死伤害，核对实际射击、扣弹、命中和武器显示能否对应同一次操作。
 - **死亡与模型**　对照两个玩家预制体，观察奔跑中死亡、坡面失去支撑和起身中死亡时的速度继承与穿插。照小兔还要看连续急转时发辫是否突然甩动。

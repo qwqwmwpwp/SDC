@@ -15,11 +15,16 @@
 | 源文件 | 导入内容 |
 | --- | --- |
 | [GaitCycles](GaspFix/GaitCycles/) 下的 `.gaitcycle` | 将循环姿势和双脚支撑曲线映射到共用步态相位 |
-| 同目录的 `.supportclip` | 为待机、跑停和掉头片段生成支撑数据 |
+| 同目录的 `.supportclip` | 为待机、跑停和掉头生成双脚支撑曲线，同时提供跑停距离或掉头转角标定 |
 | [Injuries](GaspFix/Injuries/) 下的 `.bodymotion` | 根据关键姿势生成击倒、起身和死亡片段 |
 | [RifleRaise.riflepose](GaspFix/RifleRaise.riflepose) | 根据抵肩姿势与手臂、躯干轨迹生成抬枪片段 |
 
 步态和支撑片段通过 `sourceGuid` 与 `sourceClipId` 定位源动画。替换 FBX 后若只有部分动作异常，除检查 `.meta` 外，还要检查相应的子资源编号是否仍能解析。控制器与角色预制体的绑定见 [角色配置](../PrefabsAndData/README.md)。
+
+重新裁切片段时，按裁切后的时间轴核对以下数据。
+
+- [跑停示例](GaspFix/GaitCycles/RunStopLeftFoot.supportclip) 的 `remainingMeters` 按源片段帧率采样，单位为米，逐项递减到零。零距离之后要留出收势时间。
+- [掉头示例](GaspFix/GaitCycles/RunTurnLeftLeftFoot.supportclip) 的 `turnTiming.angleTimes` 依次记录转过总角程 25%、50%、75% 时的归一化时刻。检查实际转角采样区间的左右脚支撑，接步由曲线与轨迹决定，无需另填出口脚标记。
 
 ## 更新素材
 

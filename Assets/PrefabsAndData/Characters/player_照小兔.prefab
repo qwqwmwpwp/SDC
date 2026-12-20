@@ -1043,13 +1043,9 @@ MonoBehaviour:
     - 0
   runTurns:
   - angleTimes: {x: 0.6085706, y: 0.7027027, z: 0.7968349}
-    exitLeft: 1
   - angleTimes: {x: 0.3006842, y: 0.4399996, z: 0.5793156}
-    exitLeft: 0
   - angleTimes: {x: 0.4553372, y: 0.5606061, z: 0.665875}
-    exitLeft: 0
   - angleTimes: {x: 0.6040383, y: 0.724138, z: 0.8442376}
-    exitLeft: 1
   rigPose:
     weaponMount: {fileID: 7300620007}
     grounding: {fileID: 7300610001}

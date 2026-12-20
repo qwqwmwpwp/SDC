@@ -4,6 +4,7 @@ using UnityEngine;
 // 由相邻物理状态生成只读表现快照，插值结果不参与刚体驱动。
 public readonly struct MotionSnapshot
 {
+    internal const float RestSpeed = 0.05f; // 站稳与动画起步共用的速度边界，米/秒。
     public readonly Vector3 Forward;
     public readonly float SideSpeed;
     public readonly float ForwardSpeed;
@@ -274,7 +275,7 @@ public sealed class CharacterPhysics
         bool canStand = standingNormal != Vector3.zero && contacts.Count > 0;
         float speed = canStand ? Vector3.ProjectOnPlane(velocity, standingNormal).magnitude : 0f;
         bool blocked = false;
-        if (canStand && speed < 0.05f)
+        if (canStand && speed <= MotionSnapshot.RestSpeed)
         {
             Vector3 tangent = Vector3.ProjectOnPlane(forward, standingNormal).normalized;
             foreach (var contact in contacts)

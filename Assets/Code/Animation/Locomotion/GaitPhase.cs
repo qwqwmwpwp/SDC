@@ -6,15 +6,18 @@ internal sealed class GaitPhase
     private readonly float left, right;
     private readonly FootSupportChannels feet;
     private readonly CharacterAnimationSet settings;
+    private readonly AnimationPlayback playback;
     private Vector2 support, trend;
     private bool observed, leftStance;
+    private float previousDelta;
 
-    internal GaitPhase(float left, float right, FootSupportChannels feet, CharacterAnimationSet settings)
+    internal GaitPhase(float left, float right, FootSupportChannels feet, CharacterAnimationSet settings, AnimationPlayback playback)
     {
         this.left = left;
         this.right = right;
         this.feet = feet;
         this.settings = settings;
+        this.playback = playback;
         Reset();
     }
 
@@ -25,11 +28,13 @@ internal sealed class GaitPhase
         support = trend = default;
     }
 
-    internal void Observe()
+    internal void Observe(float delta)
     {
         if (!feet) return;
         var current = new Vector2(feet.leftSupport, feet.rightSupport);
-        trend = observed ? current - support : Vector2.zero;
+        // Update 读到的是上次 Animator 求值后的支撑。按那一帧的间隔换算成每秒变化量。
+        trend = observed && previousDelta > 0f ? (current - support) / previousDelta : Vector2.zero;
+        previousDelta = delta;
         support = current;
         observed = true;
         if (Mathf.Abs(support.x - support.y) > 0.1f) leftStance = support.x > support.y;
@@ -52,10 +57,14 @@ internal sealed class GaitPhase
             {
                 pose.x = actual.Value.x;
                 pose.y = actual.Value.y;
-                if (Mathf.Abs(trend.x) > 0.01f) change.x = trend.x;
-                if (Mathf.Abs(trend.y) > 0.01f) change.y = trend.y;
             }
+            change.x = Direction(trend.x, change.x);
+            change.y = Direction(trend.y, change.y);
         }
+
+        // 实测变化小于每秒 0.6 时沿用标定趋势，方向加罚只比较符号。
+        private static float Direction(float rate, float slope) =>
+            Mathf.Abs(rate) > 0.6f ? Mathf.Sign(rate) : Mathf.Abs(slope) > 0.01f ? Mathf.Sign(slope) : 0f;
 
         private static Vector4 Sample(Vector4[] track, float t)
         {
@@ -76,8 +85,8 @@ internal sealed class GaitPhase
             var delta = Sample(track, time) - pose;
             var slope = Slope(track, time);
             float score = delta.x * delta.x + delta.y * delta.y;
-            if (change.x * slope.x < -0.001f) score += 0.35f;
-            if (change.y * slope.y < -0.001f) score += 0.35f;
+            if (change.x * slope.x < -0.01f) score += 0.35f;
+            if (change.y * slope.y < -0.01f) score += 0.35f;
             if (hasTrack)
             {
                 score += 2f * (delta.z * delta.z + delta.w * delta.w);
@@ -87,23 +96,19 @@ internal sealed class GaitPhase
         }
     }
 
-    internal Match Capture(in MovementPose previous, AnimationPlayback playback)
+    // 没有对应状态时跳过候选。仅缺轨迹时仍可按支撑脚选片。
+    internal bool CanPlay(CharacterMotion motion, out Vector4[] track)
     {
-        CharacterMotion motion = CharacterMotion.Idle;
-        float time = 0f;
-        float weight = previous.GaitWeight;
-        if (previous.Stop.Weight > weight)
-        {
-            motion = previous.Stop.Motion;
-            time = previous.Stop.Time;
-            weight = previous.Stop.Weight;
-        }
-        if (previous.Turn.Weight > weight)
-        {
-            motion = previous.Turn.Motion;
-            time = previous.Turn.Time;
-        }
-        if (motion == CharacterMotion.Idle && previous.GaitWeight > 0f)
+        track = settings.FootTrack(motion);
+        return playback.Available(motion);
+    }
+
+    internal Match Capture(in MovementPose previous)
+    {
+        var action = previous.Turn.Weight > previous.Stop.Weight ? previous.Turn : previous.Stop;
+        var motion = action.Weight > 0f ? action.Motion : CharacterMotion.Idle;
+        float time = action.Weight > 0f ? action.Time : 0f;
+        if (previous.GaitWeight > 0f && previous.GaitWeight >= action.Weight)
         {
             motion = previous.Gait.Representative;
             time = playback.GaitPhase;
@@ -114,12 +119,13 @@ internal sealed class GaitPhase
     }
 
     // 只在步态重新显露或起步时定位一次。特殊动作交接匹配整圈，静止起步优先接地点。
-    internal float Entry(in MovementPose previous, in GaitBlend next, AnimationPlayback playback)
+    internal float Entry(in MovementPose previous, in GaitBlend next)
     {
-        var match = Capture(previous, playback);
-        float contact = match.Left ? left : right;
+        float contact = leftStance ? left : right;
+        if (previous.Stop.Weight + previous.Turn.Weight <= 0f) return contact;
         var track = settings.FootTrack(next.Representative);
-        if (track == null || previous.Stop.Weight + previous.Turn.Weight <= 0f) return contact;
+        if (track == null) return contact;
+        var match = Capture(previous);
         float best = float.PositiveInfinity, entry = contact;
         for (int i = 0; i < track.Length - 1; i++)
         {

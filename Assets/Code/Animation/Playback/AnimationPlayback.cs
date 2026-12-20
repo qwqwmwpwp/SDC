@@ -1,48 +1,43 @@
 using UnityEngine;
 
-// 保存一次读取的基础层混合信息，供死亡起势交接使用。
-internal readonly struct BaseLayerSample
-{
-    internal readonly CharacterMotion Source, Destination;
-    internal readonly float Time, NextTime;
-    internal readonly bool Fading;
-
-    // 对应最近求值的当前片段与正在淡入的片段。
-    internal BaseLayerSample(CharacterMotion source, float time, CharacterMotion destination,
-        float nextTime, bool fading)
-    {
-        Source = source;
-        Time = time;
-        Destination = destination;
-        NextTime = nextTime;
-        Fading = fading;
-    }
-}
-
 // 唯一写入角色 Animator 的入口，按层提交参数和实际状态切换。
 internal sealed class AnimationPlayback
 {
     private const int Base = CharacterMotionLayers.Base, Upper = CharacterMotionLayers.Upper;
+    private const int Gait = CharacterMotionLayers.Gait, Stop = CharacterMotionLayers.Stop, Turn = CharacterMotionLayers.Turn;
     private static readonly int MoveX = Animator.StringToHash(CharacterMotionLayers.MoveX);
     private static readonly int MoveZ = Animator.StringToHash(CharacterMotionLayers.MoveZ);
     private static readonly int RunWeight = Animator.StringToHash(CharacterMotionLayers.RunWeight);
     private static readonly int ArcWeight = Animator.StringToHash(CharacterMotionLayers.ArcWeight);
     private static readonly int GaitSpeed = Animator.StringToHash(CharacterMotionLayers.GaitSpeed);
+    private static readonly int StopTime = Animator.StringToHash(CharacterMotionLayers.StopTime);
+    private static readonly int TurnTime = Animator.StringToHash(CharacterMotionLayers.TurnTime);
+    private static readonly int RaiseTime = Animator.StringToHash(RifleRaiseMotion.TimeParameter);
+    private static readonly int[] hashes = new int[CharacterMotionLayers.MotionCount];
     private readonly Animator animator;
-    private readonly int[] hashes = new int[CharacterMotionLayers.MotionCount];
-    private readonly CharacterMotion[] previous = new CharacterMotion[CharacterMotionLayers.Count];
-    private readonly uint[] sequences = new uint[CharacterMotionLayers.Count];
-    private readonly float[] weights = new float[CharacterMotionLayers.Count];
     private RuntimeAnimatorController controller;
-    private bool checkedLayout;
-    internal bool Ready { get; private set; }
+    private bool? valid; // 未检查、校验失败和已就绪，失效后重新绑定。
+    private bool Active => animator && animator.isActiveAndEnabled && animator.isInitialized;
+    private readonly LayerState[] layers = new LayerState[CharacterMotionLayers.Count];
+    private float moveX, moveZ, runWeight, arcWeight, gaitSpeed;
 
-    // 只缓存本角色需要的控制器路径，角色位移仍由物理推进。
+    private struct LayerState
+    {
+        public CharacterMotion motion;
+        public float time, weight;
+    }
+
+    // 所有角色共享同一套状态路径，混合树子片段无需查找 Animator 状态。
+    static AnimationPlayback()
+    {
+        for (int i = 0; i < hashes.Length; i++)
+            if (!CharacterMotionLayers.IsNonState((CharacterMotion)i))
+                hashes[i] = CharacterMotionLayers.StateHash((CharacterMotion)i);
+    }
+
     internal AnimationPlayback(Animator animator)
     {
         this.animator = animator;
-        for (int i = 0; i < hashes.Length; i++)
-            hashes[i] = CharacterMotionLayers.StateHash((CharacterMotion)i);
         animator.applyRootMotion = false;
     }
 
@@ -50,21 +45,20 @@ internal sealed class AnimationPlayback
     internal bool Bind(out bool firstPose)
     {
         firstPose = false;
-        if (!animator || !animator.isActiveAndEnabled || !animator.isInitialized)
+        if (!Active)
         {
-            checkedLayout = Ready = false;
+            valid = null;
             return false;
         }
-        if (checkedLayout && controller == animator.runtimeAnimatorController) return Ready;
+        if (valid.HasValue && controller == animator.runtimeAnimatorController) return valid.Value;
         controller = animator.runtimeAnimatorController;
-        checkedLayout = true;
-        Ready = false;
+        valid = false;
         if (!controller || animator.layerCount != CharacterMotionLayers.Count)
         {
             Debug.LogError("角色动画控制器层数不匹配。", animator);
             return false;
         }
-        for (int layer = 0; layer < previous.Length; layer++)
+        for (int layer = 0; layer < layers.Length; layer++)
         {
             if (animator.GetLayerName(layer) == CharacterMotionLayers.Name(layer)) continue;
             Debug.LogError($"角色动画第 {layer} 层应为 {CharacterMotionLayers.Name(layer)}。", animator);
@@ -73,13 +67,14 @@ internal sealed class AnimationPlayback
         for (int i = 0; i < hashes.Length; i++)
         {
             var motion = (CharacterMotion)i;
-            if (CharacterMotionLayers.Required(motion) && !animator.HasState(CharacterMotionLayers.Layer(motion), hashes[i]))
+            if (CharacterMotionLayers.Required(motion) && !Available(motion))
             {
                 Debug.LogError($"角色动画缺少状态 {motion}。", animator);
                 return false;
             }
         }
-        firstPose = Ready = true;
+        valid = true;
+        firstPose = true;
         Reset();
         return true;
     }
@@ -87,24 +82,52 @@ internal sealed class AnimationPlayback
     internal bool Available(CharacterMotion motion) =>
         animator.HasState(CharacterMotionLayers.Layer(motion), hashes[(int)motion]);
 
-    internal float GaitPhase => Mathf.Repeat(animator.GetCurrentAnimatorStateInfo(CharacterMotionLayers.Gait).normalizedTime, 1f);
+    internal float GaitPhase => Mathf.Repeat(animator.GetCurrentAnimatorStateInfo(Gait).normalizedTime, 1f);
+
+    // 淡入从片段内的秒数开始，直接定位则使用归一化相位。
+    internal void PlayBase(CharacterMotion motion, float fade = 0f, float elapsed = 0f, float duration = 0f)
+    {
+        int hash = hashes[(int)motion];
+        if (fade > 0f) animator.CrossFadeInFixedTime(hash, fade, Base, elapsed);
+        else animator.Play(hash, Base, duration > 0f ? Mathf.Clamp01(elapsed / duration) : 0f);
+    }
 
     // 层从下往上覆盖。按剩余份额反算局部权重，保证各动作最终占比与模块提交的相同。
     internal void Submit(in MovementPose pose)
     {
         float belowTurn = 1f - pose.Turn.Weight;
         float belowStop = belowTurn - pose.Stop.Weight;
-        SetWeight(CharacterMotionLayers.Gait, Relative(pose.GaitWeight, belowStop));
-        SetWeight(CharacterMotionLayers.Stop, Relative(pose.Stop.Weight, belowTurn));
-        SetWeight(CharacterMotionLayers.Turn, pose.Turn.Weight);
+        SetWeight(Gait, Relative(pose.GaitWeight, belowStop));
+        SetWeight(Stop, Relative(pose.Stop.Weight, belowTurn));
+        SetWeight(Turn, pose.Turn.Weight);
         if (pose.GaitWeight > 0f)
         {
-            SetGait(pose.Gait);
+            SetFloat(MoveX, pose.Gait.Direction.x, ref moveX);
+            SetFloat(MoveZ, pose.Gait.Direction.y, ref moveZ);
+            SetFloat(RunWeight, pose.Gait.Run, ref runWeight);
+            SetFloat(ArcWeight, pose.Gait.Arc, ref arcWeight);
+            SetFloat(GaitSpeed, pose.Gait.Speed, ref gaitSpeed);
             if (pose.Entry.HasValue)
-                Submit(new AnimationPlaybackRequest(CharacterMotion.Locomotion, entry: pose.Entry.Value), true);
+                animator.Play(hashes[(int)CharacterMotion.Locomotion], Gait, pose.Entry.Value);
         }
-        if (pose.Stop.Weight > 0f) Submit(pose.Stop.Request);
-        if (pose.Turn.Weight > 0f) Submit(pose.Turn.Request);
+        if (pose.Stop.Weight > 0f) Sample(Stop, pose.Stop.Motion, StopTime, pose.Stop.Time);
+        if (pose.Turn.Weight > 0f) Sample(Turn, pose.Turn.Motion, TurnTime, pose.Turn.Time);
+    }
+
+    internal void SubmitUpper(CharacterMotion motion, float phase, float weight)
+    {
+        SetWeight(Upper, weight);
+        Sample(Upper, motion, RaiseTime, phase);
+    }
+
+    // 外部采样的层只在片段变化时切换状态，同片段重播由采样时间直接定位。
+    private void Sample(int layer, CharacterMotion motion, int parameter, float time)
+    {
+        ref var state = ref layers[layer];
+        SetFloat(parameter, time, ref state.time);
+        if (state.motion == motion) return;
+        animator.Play(hashes[(int)motion], layer, 0f);
+        state.motion = motion;
     }
 
     private static float Relative(float weight, float remaining) =>
@@ -112,77 +135,30 @@ internal sealed class AnimationPlayback
 
     private void SetWeight(int layer, float weight)
     {
-        if (weights[layer] == weight) return;
+        if (layers[layer].weight == weight) return;
         animator.SetLayerWeight(layer, weight);
-        weights[layer] = weight;
+        layers[layer].weight = weight;
     }
 
-    // 全身动作直接接管时，不能让不可见的待机姿势通过基础层的长过渡重新露出。
-    internal bool ClearMovement()
+    private void SetFloat(int parameter, float value, ref float cached)
     {
-        bool covered = false;
-        for (int i = CharacterMotionLayers.Gait; i <= CharacterMotionLayers.Turn; i++)
-        {
-            covered |= weights[i] > 0f;
-            SetWeight(i, 0f);
-        }
-        return covered;
+        if (cached == value) return;
+        animator.SetFloat(parameter, value);
+        cached = value;
     }
 
-    // 只更新混合树参数，保持循环相位和上身速度独立。
-    private void SetGait(in GaitBlend blend)
+    internal void ClearUpper() => SetWeight(Upper, 0f);
+
+    // 过渡中只关心接管骨骼的目标状态。
+    internal bool PlayingBefore(CharacterMotion motion, float phase)
     {
-        animator.SetFloat(MoveX, blend.Direction.x);
-        animator.SetFloat(MoveZ, blend.Direction.y);
-        animator.SetFloat(RunWeight, blend.Run);
-        animator.SetFloat(ArcWeight, blend.Arc);
-        animator.SetFloat(GaitSpeed, blend.Speed);
-    }
-
-    // 死亡交接时才读取基础层状态。
-    internal BaseLayerSample ReadBase()
-    {
-        var source = animator.GetCurrentAnimatorStateInfo(Base);
-        bool fading = animator.IsInTransition(Base);
-        var next = fading ? animator.GetNextAnimatorStateInfo(Base) : default;
-        return new BaseLayerSample(MotionOf(source.fullPathHash), source.normalizedTime,
-            fading ? MotionOf(next.fullPathHash) : default, next.normalizedTime, fading);
-    }
-
-    // 未识别的控制器状态没有公共相位。
-    private CharacterMotion MotionOf(int hash) => (CharacterMotion)System.Array.IndexOf(hashes, hash);
-
-    // 硬中断即使发生在动画求值后也可撤销权重，无需记录未实际切换的片段。
-    internal void SetParameters(in AnimationPlaybackRequest request) =>
-        SetParameters(request, CharacterMotionLayers.Layer(request.Motion));
-
-    private void SetParameters(in AnimationPlaybackRequest request, int layer)
-    {
-        if (request.TimeParameter.HasValue)
-            animator.SetFloat(request.TimeParameter.Value, request.Sample);
-        if (layer == Upper) SetWeight(Upper, request.Weight);
-    }
-
-    // 连续参数不重启片段，同名动作的不同实例允许重新播放。
-    internal void Submit(in AnimationPlaybackRequest request, bool force = false)
-    {
-        int layer = CharacterMotionLayers.Layer(request.Motion);
-        SetParameters(request, layer);
-        if (!force && previous[layer] == request.Motion && sequences[layer] == request.Sequence) return;
-
-        float fade = Mathf.Max(0f, request.Fade);
-        previous[layer] = request.Motion;
-        sequences[layer] = request.Sequence;
-        int hash = hashes[(int)request.Motion];
-        if (fade > 0f)
-            animator.CrossFadeInFixedTime(hash, fade, layer, request.OffsetSeconds);
-        else
-            animator.Play(hash, layer, request.Entry);
+        var state = animator.IsInTransition(Base) ? animator.GetNextAnimatorStateInfo(Base) :
+            animator.GetCurrentAnimatorStateInfo(Base);
+        return state.fullPathHash == hashes[(int)motion] && state.normalizedTime < phase;
     }
 
     // 控制器失效期间禁止向旧图提交指令。
-    internal bool CanSubmit => Ready && animator && animator.isActiveAndEnabled &&
-        animator.isInitialized && animator.runtimeAnimatorController == controller;
+    internal bool CanSubmit => valid == true && Active && animator.runtimeAnimatorController == controller;
 
     // 起势是可选的同名导入片段。控制器即使保留了空状态，也不能把角色留在空动画上。
     internal bool HasDeathIntro(CharacterMotion motion)
@@ -198,16 +174,13 @@ internal sealed class AnimationPlayback
     internal void Reset()
     {
         if (!CanSubmit) return;
-        animator.SetFloat(CharacterMotionLayers.StopTime, 0f);
-        animator.SetFloat(CharacterMotionLayers.TurnTime, 0f);
-        animator.SetFloat(RifleRaiseMotion.TimeParameter, 0f);
-        for (int layer = 0; layer < previous.Length; layer++)
-        {
-            previous[layer] = CharacterMotionLayers.Default(layer);
-            sequences[layer] = uint.MaxValue;
-            weights[layer] = 0f;
-            if (layer != Base) animator.SetLayerWeight(layer, 0f);
-        }
-        Submit(new AnimationPlaybackRequest(CharacterMotion.Idle), true);
+        // 重绑后首次展示步态需重写全部参数，即使数值和旧控制器相同。
+        moveX = moveZ = runWeight = arcWeight = gaitSpeed = float.NaN;
+        animator.SetFloat(StopTime, 0f);
+        animator.SetFloat(TurnTime, 0f);
+        animator.SetFloat(RaiseTime, 0f);
+        System.Array.Clear(layers, 0, layers.Length);
+        for (int i = 1; i < layers.Length; i++) animator.SetLayerWeight(i, 0f);
+        PlayBase(CharacterMotion.Idle);
     }
 }

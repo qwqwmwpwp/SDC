@@ -47,8 +47,4 @@ internal readonly struct BodyProgress
         Duration = duration;
         Elapsed = Mathf.Clamp(elapsed, 0f, duration);
     }
-
-    // 持续更新动作时钟，只有动作身份变化才重新进入。
-    internal bool SameAction(in BodyProgress other) =>
-        Stage == other.Stage && Sequence == other.Sequence && FaceDown == other.FaceDown;
 }

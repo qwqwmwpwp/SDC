@@ -15,8 +15,7 @@ internal sealed class AnimationStudyWindow : EditorWindow
     private AnimationStudyTimeline timeline;
     private Vector2 scroll;
     private string filePath, message;
-    private bool restore;
-    private double nextPaint;
+    private bool PendingSave => clip != null && string.IsNullOrEmpty(filePath);
 
     [MenuItem("Tools/SDC/动画流转研究")]
     private static void Open()
@@ -26,189 +25,175 @@ internal sealed class AnimationStudyWindow : EditorWindow
         window.Show();
     }
 
-    private void OnEnable()
-    {
-        restore = true;
-        EditorApplication.update += Tick;
-        EditorApplication.playModeStateChanged += ModeChanged;
-    }
+    private void OnEnable() => EditorApplication.playModeStateChanged += ModeChanged;
 
     private void OnDisable()
     {
-        EditorApplication.update -= Tick;
         EditorApplication.playModeStateChanged -= ModeChanged;
-        ClosePreview();
-        if (capture != null) Guard(() => Finish(false));
+        EndSession(true);
     }
 
-    // 离开运行模式前落盘，兼容禁用域重载的项目。
+    // 禁用域重载时也要在模式切换前落盘。
     private void ModeChanged(PlayModeStateChange state)
     {
         if (state == PlayModeStateChange.ExitingPlayMode || state == PlayModeStateChange.ExitingEditMode)
-        {
-            ClosePreview();
-            if (capture != null) Guard(() => Finish(false));
-        }
-        else restore = true;
+            EndSession();
     }
 
-    private void Tick()
+    // 切换模式时保留保存失败的录像供另存。窗口关闭前再尝试一次临时保存。
+    private void EndSession(bool closing = false)
     {
-        if (restore && !EditorApplication.isCompiling && !EditorApplication.isUpdating)
+        try
         {
-            restore = false;
-            string path = SessionState.GetString(LastPath, "");
-            if (clip == null && File.Exists(path)) Guard(() => Load(path));
-            else if (clip != null && timeline == null) Guard(ShowPreview);
-        }
-        if (capture != null)
-        {
-            if (capture.Ended) Guard(() => Finish(true));
-            else if (EditorApplication.timeSinceStartup >= nextPaint)
+            if (capture != null) Guard(() => Finish(false));
+            if (closing && PendingSave) Guard(() =>
             {
-                nextPaint = EditorApplication.timeSinceStartup + 0.2;
-                Repaint();
+                Save(Path.Combine(Path.GetTempPath(), $"SDC-{Guid.NewGuid():N}.{AnimationStudyClip.Extension}"));
+                Debug.LogWarning($"动画录像已临时保存到 {filePath}，可用“打开最近录像”恢复。");
+            });
+            timeline?.Dispose();
+        }
+        finally
+        {
+            timeline = null;
+            if (closing || !PendingSave)
+            {
+                clip?.Dispose();
+                clip = null;
+                filePath = null;
             }
         }
-        else if (timeline != null && timeline.Tick()) Repaint();
+    }
+
+    private void Update()
+    {
+        if (capture?.Ended == true) Guard(() => Finish(true));
+        else if (timeline?.Tick() == true) Repaint();
+    }
+
+    private void OnInspectorUpdate()
+    {
+        if (capture != null) Repaint();
     }
 
     private void OnGUI()
     {
-        scroll = EditorGUILayout.BeginScrollView(scroll);
-        try
+        using var view = new EditorGUILayout.ScrollViewScope(scroll);
+        scroll = view.scrollPosition;
+        using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox)) DrawRecording();
+        if (!string.IsNullOrEmpty(message)) EditorGUILayout.HelpBox(message, MessageType.Warning);
+        if (capture != null) return;
+        using (new EditorGUILayout.HorizontalScope())
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox)) DrawRecording();
-            if (!string.IsNullOrEmpty(message)) EditorGUILayout.HelpBox(message, MessageType.Warning);
-            if (capture != null) return;
-            using (new EditorGUILayout.HorizontalScope())
+            using (new EditorGUI.DisabledScope(PendingSave))
             {
-                if (GUILayout.Button("打开录像…")) Guard(OpenFile);
-                using (new EditorGUI.DisabledScope(clip == null))
-                    if (GUILayout.Button("另存为…")) Guard(SaveAs);
-                if (GUILayout.Button("录像目录", GUILayout.Width(90f)))
-                    Guard(() => { Directory.CreateDirectory(Folder); EditorUtility.RevealInFinder(Folder); });
+                if (GUILayout.Button("打开录像…")) Guard(() => Load(
+                    EditorUtility.OpenFilePanel("打开姿势录像", Folder, AnimationStudyClip.Extension)));
+                string recent = SessionState.GetString(LastPath, "");
+                if (clip == null && !string.IsNullOrEmpty(recent) && GUILayout.Button("打开最近录像"))
+                    Guard(() => Load(recent));
             }
-            if (clip == null)
-            {
-                EditorGUILayout.HelpBox("在运行模式选择角色并开始录制，或打开 .poseclip 查看已保存的动作。", MessageType.Info);
-                return;
-            }
-            if (!string.IsNullOrEmpty(filePath))
-                EditorGUILayout.SelectableLabel(filePath, EditorStyles.miniLabel, GUILayout.Height(18f));
-            if (timeline != null) timeline.Draw();
-            else if (GUILayout.Button("显示回放")) Guard(ShowPreview);
+            using (new EditorGUI.DisabledScope(clip == null))
+                if (GUILayout.Button("另存为…")) Guard(() => Save(
+                    EditorUtility.SaveFilePanel("保存姿势录像", Folder, "动画录像", AnimationStudyClip.Extension)));
+            if (GUILayout.Button("录像目录", GUILayout.Width(90f)))
+                Guard(() => EditorUtility.RevealInFinder(Directory.CreateDirectory(Folder).FullName));
         }
-        finally { EditorGUILayout.EndScrollView(); }
+        if (clip == null)
+        {
+            EditorGUILayout.HelpBox("在运行模式选择角色并开始录制，或打开 .poseclip 查看已保存的动作。", MessageType.Info);
+            return;
+        }
+        if (PendingSave) EditorGUILayout.HelpBox("录像尚未写入磁盘，请先另存为。", MessageType.Warning);
+        else EditorGUILayout.SelectableLabel(filePath, EditorStyles.miniLabel, GUILayout.Height(18f));
+        if (timeline != null) timeline.Draw();
+        else if (GUILayout.Button("显示回放")) Guard(() => timeline = new AnimationStudyTimeline(clip));
     }
 
     private void DrawRecording()
     {
         if (capture != null)
         {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.LabelField($"正在录制   {capture.Count} 帧", EditorStyles.boldLabel);
-                if (GUILayout.Button("停止并保存")) Guard(() => Finish(true));
-            }
+            using var row = new EditorGUILayout.HorizontalScope();
+            EditorGUILayout.LabelField($"正在录制   {capture.Count} 帧", EditorStyles.boldLabel);
+            if (GUILayout.Button("停止并保存")) Guard(() => Finish(true));
             return;
         }
+
         using (new EditorGUILayout.HorizontalScope())
         {
-            EditorGUI.BeginChangeCheck();
             var root = (Transform)EditorGUILayout.ObjectField("角色根节点", sourceRoot, typeof(Transform), true);
-            if (EditorGUI.EndChangeCheck()) Bind(root);
-            if (GUILayout.Button("使用当前选择", GUILayout.Width(104f))) BindSelection();
+            if (root != sourceRoot) Bind(root);
+            if (GUILayout.Button("使用当前选择", GUILayout.Width(104f))) Bind(Selection.activeTransform, true);
         }
         sourceAnimator = (Animator)EditorGUILayout.ObjectField("模型动画器", sourceAnimator, typeof(Animator), true);
-        using (new EditorGUI.DisabledScope(!EditorApplication.isPlaying || !sourceRoot || !sourceAnimator))
-            if (GUILayout.Button("开始录制"))
-                Guard(() =>
-                {
-                    capture = new AnimationStudyCapture(sourceRoot, sourceAnimator);
-                    timeline?.Pause();
-                    message = null;
-                });
+        using var disabled = new EditorGUI.DisabledScope(PendingSave || !EditorApplication.isPlaying || !sourceRoot || !sourceAnimator);
+        if (GUILayout.Button("开始录制")) Guard(() =>
+        {
+            var next = new AnimationStudyCapture(sourceRoot, sourceAnimator);
+            EndSession();
+            capture = next;
+            message = null;
+        });
     }
 
-    // 直接指定的根始终优先。选择骨骼时，可从最近的 Animator 和预制体层级找回角色根。
-    private void BindSelection()
+    // 手动指定的根始终优先。选中骨骼时，从最近的 Animator 和预制体层级找回角色根。
+    private void Bind(Transform root, bool fromSelection = false)
     {
-        var selected = Selection.activeTransform;
-        var animator = selected ? selected.GetComponentInParent<Animator>(true) : null;
-        if (!animator) { Bind(selected); return; }
-        var instance = PrefabUtility.GetOutermostPrefabInstanceRoot(animator.gameObject);
-        sourceRoot = instance ? instance.transform : animator.transform;
-        sourceAnimator = animator;
-    }
-
-    private void Bind(Transform root)
-    {
-        sourceRoot = root;
-        sourceAnimator = root ? root.GetComponentInChildren<Animator>(true) : null;
+        var parent = root && fromSelection ? root.GetComponentInParent<Animator>(true) : null;
+        var instance = parent ? PrefabUtility.GetOutermostPrefabInstanceRoot(parent.gameObject) : null;
+        sourceRoot = instance ? instance.transform : parent ? parent.transform : root;
+        sourceAnimator = parent ? parent : root ? root.GetComponentInChildren<Animator>(true) : null;
     }
 
     private void Finish(bool preview)
     {
         var active = capture;
         capture = null;
-        AnimationStudyClip recorded;
-        try { recorded = active.Finish(); }
-        finally { active.Dispose(); }
-        message = active.Error;
-        if (recorded == null || recorded.frames.Count == 0)
+        using (active) clip = active.Finish();
+        if (clip == null)
         {
-            if (string.IsNullOrEmpty(message)) message = "没有采到完整帧。";
+            message = active.Error ?? "没有采到完整帧。";
             return;
         }
-        ClosePreview();
-        clip = recorded;
-        filePath = null;
         Directory.CreateDirectory(Folder);
         string name = $"动画录像-{DateTime.Now:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid().ToString("N").Substring(0, 6)}";
         Save(Path.Combine(Folder, name + "." + AnimationStudyClip.Extension));
-        if (preview) ShowPreview();
-    }
-
-    private void OpenFile()
-    {
-        string path = EditorUtility.OpenFilePanel("打开姿势录像", Folder, AnimationStudyClip.Extension);
-        if (!string.IsNullOrEmpty(path)) Load(path);
+        message = active.Error;
+        if (preview) timeline = new AnimationStudyTimeline(clip);
     }
 
     private void Load(string path)
     {
-        var next = AnimationStudyClip.Load(path);
-        var preview = new AnimationStudyTimeline(next);
-        ClosePreview();
-        clip = next;
-        timeline = preview;
-        filePath = path;
-        SessionState.SetString(LastPath, path);
-        message = null;
-    }
-
-    private void SaveAs()
-    {
-        string path = EditorUtility.SaveFilePanel("保存姿势录像", Folder, "动画录像", AnimationStudyClip.Extension);
         if (string.IsNullOrEmpty(path)) return;
-        Save(path);
-        message = null;
+        var next = AnimationStudyClip.Load(path);
+        try
+        {
+            var preview = new AnimationStudyTimeline(next);
+            EndSession();
+            clip = next;
+            timeline = preview;
+        }
+        catch
+        {
+            next.Dispose();
+            throw;
+        }
+        Remember(path);
     }
 
     private void Save(string path)
     {
+        if (string.IsNullOrEmpty(path)) return;
         clip.Save(path);
-        filePath = path;
-        SessionState.SetString(LastPath, path);
+        Remember(path);
     }
 
-    private void ShowPreview() => timeline = new AnimationStudyTimeline(clip);
-
-    private void ClosePreview()
+    private void Remember(string path)
     {
-        timeline?.Dispose();
-        timeline = null;
+        filePath = path;
+        SessionState.SetString(LastPath, path);
+        message = null;
     }
 
     private void Guard(Action operation)

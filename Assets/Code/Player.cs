@@ -133,6 +133,7 @@ public class Player : MonoBehaviour
             if (health.IsDead)
             {
                 UpdateDeath(token);
+                characterAnimation?.AdvanceDeath(Time.deltaTime); // 在 Animator 求值前交还移动层。
                 return;
             }
 
@@ -220,7 +221,7 @@ public class Player : MonoBehaviour
         float distance = output.Motion.Velocity == Vector3.zero
             ? MoveRules.StoppingDistance(motion.SurfaceSpeed, braking, Time.fixedDeltaTime) : 0f;
         var frame = new AnimationFrame(motion, output.Motion, distance, Time.deltaTime, poseFadeTime);
-        characterAnimation.Apply(output.Animation, frame, poseState, reaction, transform.position,
+        characterAnimation.Apply(output.Animation.Progress, frame, poseState, reaction, transform.position,
             controls.Frame.HasLocalControl);
     }
 

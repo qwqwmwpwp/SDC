@@ -6,7 +6,8 @@ internal sealed class CharacterAnimation
     private readonly AnimationPlayback playback;
     private readonly LocomotionAnimation locomotion;
     private readonly CharacterRigPose pose;
-    private readonly CharacterAnimationDemand changes = new CharacterAnimationDemand();
+    private (CharacterMotion motion, uint sequence) body;
+    private ReactionDemand? pendingHit;
     private DeathAnimation death;
     private int submittedFrame = -1;
     internal bool Presented => submittedFrame == Time.frameCount && playback.CanSubmit;
@@ -17,54 +18,62 @@ internal sealed class CharacterAnimation
     {
         this.pose = pose;
         playback = new AnimationPlayback(animator);
-        var phase = new GaitPhase(startPhase, rightContactPhase, animator.GetComponent<FootSupportChannels>(), settings);
+        var phase = new GaitPhase(startPhase, rightContactPhase, animator.GetComponent<FootSupportChannels>(), settings, playback);
         locomotion = new LocomotionAnimation(playback, settings, phase, stops, turns);
     }
 
-    // 接管需求差异与重绑同步，始终从角色的同一份逻辑进度采样上身。
-    internal void Apply(in AnimationDemand demand, in AnimationFrame frame, CharacterPoseState state,
+    // 绑定失败时保留尚未显示的局部受击。全身动作接管后不补播旧受击。
+    internal void Apply(in BodyProgress progress, in AnimationFrame frame, CharacterPoseState state,
         ReactionDemand? reaction, Vector3 position, bool local)
     {
-        if (reaction.HasValue) changes.React(reaction.Value);
-        var dirty = changes.Compare(demand, out var constraints);
-        if ((constraints & (PoseDemand.Feet | PoseDemand.Hands)) != 0)
-            pose.SelectDetail(position, local ? null : ObservationView.ReadPosition());
+        bool standing = progress.Stage == BodyStage.Standing;
+        pendingHit = standing ? reaction ?? pendingHit : null;
         if (state.Interrupted && pose.WeaponMount) pose.WeaponMount.ClearKick();
-        if (!playback.Bind(out bool firstPose))
-        {
-            changes.Complete(demand, false);
-            return;
-        }
-        if (firstPose) dirty = AnimationChanges.All;
-        if ((dirty & AnimationChanges.Base) != 0) locomotion.Reset();
-        if ((dirty & AnimationChanges.Pose) != 0) pose.Set(constraints);
-        if (changes.Reaction.HasValue) pose.Hit(changes.Reaction.Value);
+        if (!playback.Bind(out bool firstPose)) return;
 
-        if (demand.Progress.Stage == BodyStage.Standing)
+        float fade = firstPose ? 0f : frame.Fade;
+        if (firstPose) locomotion.Reset();
+        if (standing)
         {
-            // 首次绑定已定位到待机，站立期间只需在退出全身动作时恢复基础层。
-            if (!firstPose && (dirty & AnimationChanges.Base) != 0)
-                playback.Submit(new AnimationPlaybackRequest(CharacterMotion.Idle, frame.Fade));
+            pose.SelectDetail(position, local ? null : ObservationView.ReadPosition());
+            if (body.motion != CharacterMotion.Idle && !firstPose)
+            {
+                locomotion.Reset();
+                playback.PlayBase(CharacterMotion.Idle, fade);
+            }
+            body = default;
             playback.Submit(locomotion.Select(frame));
         }
         else
         {
-            bool covered = playback.ClearMovement();
-            playback.Submit(FullBodyAnimation.Request(demand.Progress, firstPose || covered ? 0f : frame.Fade));
+            // 倒下和卧地共用同一片段。仅重绑、换片或新一轮击倒时重新定位。
+            var motion = CharacterMotionLayers.BodyAt(InjuryMotionTiming.Slot(progress.Stage, progress.FaceDown));
+            if (firstPose || body != (motion, progress.Sequence))
+            {
+                playback.PlayBase(motion, locomotion.BeginFullBody(fade), progress.Elapsed, progress.Duration);
+                body = (motion, progress.Sequence);
+            }
+            locomotion.FadeMovement(frame.Delta);
         }
-        var overlay = AimAnimation.Sample(state.Phase);
-        playback.Submit(overlay);
-        pose.Apply(overlay.Weight, frame.Delta, firstPose ? 0f : frame.Fade);
-        changes.Complete(demand, true);
+
+        float shoulder = RifleRaiseMotion.ShoulderWeight(state.Phase);
+        var upper = state.Phase >= 1f ? CharacterMotion.Aim : CharacterMotion.RifleRaise;
+        playback.SubmitUpper(upper, state.Phase, shoulder);
+        pose.Apply(standing, shoulder, frame.Delta, fade, pendingHit);
+        pendingHit = null;
         submittedFrame = Time.frameCount;
     }
 
     // 一次接收死亡前的身体观测，不把片段、时钟或朝向选择传回行为。
     internal void BeginDeath(Vector3 direction, BodyStage previous, bool supported, Vector3 velocity, float fade)
     {
-        pose.Interrupt(PoseDemand.None);
-        locomotion.Reset();
-        death = new DeathAnimation(playback, direction, previous, supported, velocity, fade);
+        pose.Interrupt();
+        death = new DeathAnimation(playback, locomotion, direction, previous, supported, velocity, fade);
+    }
+
+    internal void AdvanceDeath(float delta)
+    {
+        if (death != null && death.HasIntro && playback.CanSubmit) locomotion.FadeMovement(delta);
     }
 
     internal bool CanReleaseBones(bool supported) => death == null || death.CanRelease(supported);
@@ -82,7 +91,7 @@ internal sealed class CharacterAnimation
     // 停用后撤销全部姿态，重启时由完整行为需求恢复。
     internal void Reset()
     {
-        pose.Interrupt(PoseDemand.None);
+        pose.Interrupt();
         playback.Reset();
     }
 }

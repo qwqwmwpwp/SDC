@@ -13,7 +13,12 @@
 | 动画状态、片段和混合树 | [player.controller](Characters/player.controller) 由两份玩家预制体共用 |
 | 生命、部位容量、伤害倍率、硬直和击倒门槛 | 两份玩家预制体共用 [CharacterCombatStats.asset](Characters/CharacterCombatStats.asset) |
 
-[CharacterControllerBindings](../Code/Animation/Editor/CharacterControllerBindings.cs) 在相关动画资源导入后刷新两份玩家预制体的步态、跑停、掉头和受伤数据。绑定失效时先检查控制器、模型的双脚支撑通道和步态标定。可从 `Player` 组件菜单选择「更新动画状态与步态」重新生成绑定。
+## 动画标定与绑定
+
+[绑定工具](../Code/Animation/Editor/CharacterControllerBindings.cs) 在相关资源导入后，从控制器和[动画素材](../Art/README.md)提取接地相位、跑停距离、掉头转角标定和受伤动作时长，刷新两份玩家预制体。也可从 `Player` 组件菜单选择「更新动画状态与步态」。同一轮刷新复用同一控制器的解析结果，仍要分别检查角色、变体和场景实例的覆盖项。
+
+- **共享轨迹**　[FootTrackBaker](../Code/Animation/Editor/FootTrackBaker.cs) 将双脚承重和相对位置写入 `PlayerAnimations.asset`，按 [CharacterMotion](../Code/Animation/CharacterMotion.cs) 编号索引。调整枚举顺序时，按动作名迁移旧槽位，或更新烘焙版本并重新生成。仅比较槽数和采样点数无法发现同长度的错位。
+- **绑定失败**　先查[控制器布局](../../Docs/Animation.md#当前控制器约定)、必需状态、模型的双脚支撑通道和速度标定。必需项校验失败时保留该角色原有标定。布局有效时，个别跑停或掉头片段缺失、标定失效，只停用对应槽位，优先使用其他有效候选，无可用候选时回到普通步态。
 
 ## 物品与手持模型
 

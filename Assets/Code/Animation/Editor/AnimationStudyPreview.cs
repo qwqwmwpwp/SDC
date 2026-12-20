@@ -8,30 +8,23 @@ using Object = UnityEngine.Object;
 internal sealed class AnimationStudyPreview : IDisposable
 {
     private readonly AnimationStudyClip clip;
-    private readonly Dictionary<string, Dictionary<long, Object>> assets = new Dictionary<string, Dictionary<long, Object>>();
-    private readonly Vector3 origin;
-    private readonly Quaternion axes;
-    private PreviewRenderUtility scene;
-    private Transform stage;
+    private readonly Dictionary<string, Dictionary<long, Object>> assets = new();
+    private readonly PreviewRenderUtility scene = new();
     private Transform[] nodes;
     private Renderer[] renderers;
     private Material fallback;
-    private int index = -1, rigIndex = -1;
+    private int rigIndex = -1;
     private bool[] skeleton;
-    internal string Warning { get; private set; } = "";
+    internal int Frame { get; private set; } = -1;
+    internal Quaternion Axes { get; }
+    internal string Warning { get; private set; }
 
     internal AnimationStudyPreview(AnimationStudyClip clip)
     {
-        if (clip == null || clip.frames.Count == 0) throw new ArgumentException("录像中没有可显示的帧。");
         this.clip = clip;
-        var root = clip.frames[0].pose[0];
-        origin = root.position;
-        axes = clip.InverseHeading;
-        scene = new PreviewRenderUtility();
         try
         {
-            stage = CreateNode("录像预览", null);
-            scene.AddSingleGO(stage.gameObject);
+            Axes = clip.InverseHeading;
             var camera = scene.camera;
             camera.fieldOfView = 31f;
             camera.nearClipPlane = 0.02f;
@@ -51,12 +44,8 @@ internal sealed class AnimationStudyPreview : IDisposable
         }
     }
 
-    private static Transform CreateNode(string name, Transform parent)
-    {
-        var node = EditorUtility.CreateGameObjectWithHideFlags(name, HideFlags.HideAndDontSave, Type.EmptyTypes).transform;
-        if (parent) node.SetParent(parent, false);
-        return node;
-    }
+    // 预览、俯视图和位移读数使用相同的首帧坐标系，只消除水平朝向。
+    internal Vector3 Offset(StudyFrame sample) => Axes * (sample.root.position - clip.frames[0].root.position);
 
     // 同一 FBX 或材质库只查一次，子资源严格按本地编号匹配，避免同名网格串用。
     private T Resolve<T>(StudyAsset key) where T : Object
@@ -64,13 +53,10 @@ internal sealed class AnimationStudyPreview : IDisposable
         if (string.IsNullOrEmpty(key.guid)) return null;
         if (!assets.TryGetValue(key.guid, out var entries))
         {
-            entries = new Dictionary<long, Object>();
-            assets.Add(key.guid, entries);
+            assets[key.guid] = entries = new Dictionary<long, Object>();
             string path = AssetDatabase.GUIDToAssetPath(key.guid);
             if (string.IsNullOrEmpty(path)) return null;
-            var group = AssetDatabase.LoadAllAssetsAtPath(path);
-            if (group == null) return null;
-            foreach (var item in group)
+            foreach (var item in AssetDatabase.LoadAllAssetsAtPath(path) ?? Array.Empty<Object>())
             {
                 if (!(item is Mesh || item is Material)) continue;
                 if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(item, out string guid, out long id) && guid == key.guid)
@@ -80,23 +66,18 @@ internal sealed class AnimationStudyPreview : IDisposable
         return entries.TryGetValue(key.id, out var value) ? value as T : null;
     }
 
-    private Material Placeholder()
-    {
-        if (!fallback)
-        {
-            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            fallback = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, color = Color.gray };
-        }
-        return fallback;
-    }
-
     // 只保留正在看的层级。更换装备等导致结构变化时重建，普通跳帧不重建。
     private void Build(StudyRig rig)
     {
         if (nodes != null && nodes[0]) Object.DestroyImmediate(nodes[0].gameObject);
         nodes = new Transform[rig.nodes.Length];
         for (int i = 0; i < nodes.Length; i++)
-            nodes[i] = CreateNode(rig.nodes[i], i == 0 ? stage : nodes[rig.parents[i]]);
+        {
+            var go = EditorUtility.CreateGameObjectWithHideFlags(rig.nodes[i], HideFlags.HideAndDontSave, Type.EmptyTypes);
+            nodes[i] = go.transform;
+            if (i == 0) scene.AddSingleGO(go);
+            else nodes[i].SetParent(nodes[rig.parents[i]], false);
+        }
 
         renderers = new Renderer[rig.renderers.Length];
         int missing = 0, substitutes = 0, changed = 0;
@@ -117,7 +98,6 @@ internal sealed class AnimationStudyPreview : IDisposable
                 continue;
             }
             var go = nodes[source.node].gameObject;
-            Renderer renderer;
             if (source.skinned)
             {
                 var skin = go.AddComponent<SkinnedMeshRenderer>();
@@ -127,12 +107,12 @@ internal sealed class AnimationStudyPreview : IDisposable
                 skin.updateWhenOffscreen = true;
                 skin.forceMatrixRecalculationPerRender = true;
                 if (mesh.blendShapeCount != source.shapeCount) changed++;
-                renderer = skin;
+                renderers[i] = skin;
             }
             else
             {
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                renderer = go.AddComponent<MeshRenderer>();
+                renderers[i] = go.AddComponent<MeshRenderer>();
             }
             var materials = new Material[source.materials.Length > 0 ? source.materials.Length : Mathf.Max(1, mesh.subMeshCount)];
             for (int j = 0; j < materials.Length; j++)
@@ -141,12 +121,13 @@ internal sealed class AnimationStudyPreview : IDisposable
                 if (!material || !material.shader || !material.shader.isSupported)
                 {
                     substitutes++;
-                    material = Placeholder();
+                    fallback ??= new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"))
+                        { hideFlags = HideFlags.HideAndDontSave, color = Color.gray };
+                    material = fallback;
                 }
                 materials[j] = material;
             }
-            renderer.sharedMaterials = materials;
-            renderers[i] = renderer;
+            renderers[i].sharedMaterials = materials;
         }
         if (missing == renderers.Length && skeleton == null)
         {
@@ -164,7 +145,7 @@ internal sealed class AnimationStudyPreview : IDisposable
     // 帧数据是完整姿势。只对世界根消除首帧的位移和朝向，保留模型安装变换和所有局部缩放。
     internal void Seek(int index)
     {
-        if (index == this.index) return;
+        if (index == Frame) return;
         var frame = clip.frames[index];
         var rig = clip.rigs[frame.rig];
         if (frame.rig != rigIndex)
@@ -172,10 +153,11 @@ internal sealed class AnimationStudyPreview : IDisposable
             Build(rig);
             rigIndex = frame.rig;
         }
+        var poses = clip.ReadPose(frame);
         for (int i = 0; i < nodes.Length; i++)
         {
-            var pose = frame.pose[i];
-            if (i == 0) nodes[i].SetLocalPositionAndRotation(axes * (pose.position - origin), axes * pose.rotation);
+            var pose = poses[i];
+            if (i == 0) nodes[i].SetLocalPositionAndRotation(Offset(frame), Axes * pose.rotation);
             else nodes[i].SetLocalPositionAndRotation(pose.position, pose.rotation);
             nodes[i].localScale = pose.scale;
         }
@@ -194,7 +176,7 @@ internal sealed class AnimationStudyPreview : IDisposable
             // 丢失网格也占据原表情数据区间。
             offset += count;
         }
-        this.index = index;
+        Frame = index;
     }
 
     internal void Draw(Rect rect, float yaw, float zoom)
@@ -226,37 +208,30 @@ internal sealed class AnimationStudyPreview : IDisposable
             a.z = b.z = 0f;
             Handles.DrawLine(a, b, 1.5f);
         }
-        GUI.BeginGroup(rect);
-        try
+        using var group = new GUI.GroupScope(rect);
+        using (new Handles.DrawingScope(new Color(0.25f, 0.88f, 0.95f), Matrix4x4.identity))
         {
-            using (new Handles.DrawingScope(new Color(0.25f, 0.88f, 0.95f), Matrix4x4.identity))
+            var root = Project(nodes[0].position);
+            var last = root;
+            double start = clip.frames[Frame].time - 1d;
+            for (int i = Frame - 1; i >= 0 && clip.frames[i].time >= start; i--)
             {
-                var root = Project(nodes[0].position);
-                var last = root;
-                double start = clip.frames[index].time - 1d;
-                for (int i = index - 1; i >= 0 && clip.frames[i].time >= start; i--)
-                {
-                    var point = Project(axes * (clip.frames[i].pose[0].position - origin));
-                    Line(last, point);
-                    last = point;
-                }
-                if (root.z > camera.nearClipPlane)
-                    EditorGUI.DrawRect(new Rect(root.x - 2f, root.y - 2f, 4f, 4f), Handles.color);
+                var point = Project(Offset(clip.frames[i]));
+                Line(last, point);
+                last = point;
             }
-            if (skeleton == null) return;
-            using (new Handles.DrawingScope(new Color(1f, 0.77f, 0.4f), Matrix4x4.identity))
-                for (int i = 1; i < nodes.Length; i++)
-                    if (skeleton[i]) Line(Project(nodes[i].parent.position), Project(nodes[i].position));
+            if (root.z > camera.nearClipPlane)
+                EditorGUI.DrawRect(new Rect(root.x - 2f, root.y - 2f, 4f, 4f), Handles.color);
         }
-        finally { GUI.EndGroup(); }
+        if (skeleton == null) return;
+        using (new Handles.DrawingScope(new Color(1f, 0.77f, 0.4f), Matrix4x4.identity))
+            for (int i = 1; i < nodes.Length; i++)
+                if (skeleton[i]) Line(Project(nodes[i].parent.position), Project(nodes[i].position));
     }
 
     public void Dispose()
     {
-        if (stage) Object.DestroyImmediate(stage.gameObject);
         if (fallback) Object.DestroyImmediate(fallback);
-        assets.Clear();
-        scene?.Cleanup();
-        scene = null;
+        scene.Cleanup();
     }
 }

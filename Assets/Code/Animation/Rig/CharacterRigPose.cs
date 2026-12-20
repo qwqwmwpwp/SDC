@@ -21,14 +21,7 @@ public sealed class CharacterRigPose
     public BoneOffset leftShoulder = new BoneOffset();
     public BoneOffset rightShoulder = new BoneOffset();
     private HitPose hit;
-    private PoseDemand allowed = PoseDemand.Standing;
-    private float feetWeight = 1f, bodyWeight = 1f, handWeight = 1f;
-
-    // 命中时一次确定受影响的部位，身体和握力共用同一次衰减。
-    internal void Hit(in ReactionDemand reaction)
-    {
-        if ((allowed & PoseDemand.Reaction) != 0) hit = new HitPose(reaction);
-    }
+    private float influence = 1f;
 
     // 远处保留真实枪轴、腕部和双脚支撑，只省去指节覆盖与鞋底补采。本地和无镜头时始终用完整精度。
     internal void SelectDetail(Vector3 position, Vector3? observer)
@@ -38,43 +31,36 @@ public sealed class CharacterRigPose
         distant = observer.HasValue && (observer.Value - position).sqrMagnitude > limit * limit;
     }
 
-    // 独立撤回各项约束，禁止受击反应时不保留先前的局部冲量。
-    internal void Set(PoseDemand demand)
+    // 站立约束一起恢复，全身动作立即撤回。受击只影响指定部位，双手仍按各自握力修正。
+    internal void Apply(bool standing, float shoulder, float dt, float fade, ReactionDemand? reaction = null)
     {
-        allowed = demand;
-        if ((allowed & (PoseDemand.Feet | PoseDemand.Hands)) == 0) distant = false;
-        if ((allowed & PoseDemand.Reaction) == 0) hit = default;
-    }
+        if (!standing)
+        {
+            distant = false;
+            hit = default;
+            influence = 0f;
+        }
+        else
+        {
+            if (reaction.HasValue) hit = new HitPose(reaction.Value);
+            influence = fade > 0f ? Mathf.MoveTowards(influence, 1f, dt / fade) : 1f;
+        }
 
-    // 关闭立即生效，各部位从自己的当前权重逐帧恢复。
-    private float Influence(PoseDemand part, float current, float step) =>
-        (allowed & part) == 0 ? 0f : Mathf.MoveTowards(current, 1f, step);
-
-    // 在同一帧提交脚部采样、基础补偿和双手目标，受击只叠加到指定部位。
-    internal void Apply(float shoulder, float dt, float fade)
-    {
-        float step = fade > 0f ? dt / fade : 1f;
-        feetWeight = Influence(PoseDemand.Feet, feetWeight, step);
-        bodyWeight = Influence(PoseDemand.Body, bodyWeight, step);
-        handWeight = Influence(PoseDemand.Hands, handWeight, step);
-        if (grounding) grounding.SetInfluence(feetWeight, distant);
-
+        if (grounding) grounding.SetInfluence(influence, distant);
         float strength = hit.Strength();
-        pelvis.Apply(bodyWeight, hit.Pelvis * strength);
-        torso.Apply(bodyWeight, hit.Torso * strength);
-        leftShoulder.Apply(bodyWeight, hit.LeftShoulder * strength);
-        rightShoulder.Apply(bodyWeight, hit.RightShoulder * strength);
+        pelvis.Apply(influence, hit.Pelvis * strength);
+        torso.Apply(influence, hit.Torso * strength);
+        leftShoulder.Apply(influence, hit.LeftShoulder * strength);
+        rightShoulder.Apply(influence, hit.RightShoulder * strength);
         if (weaponMount)
-            weaponMount.SetPoseInfluence(handWeight, shoulder,
+            weaponMount.SetPoseInfluence(influence, shoulder,
                 1f - hit.LeftRelease * strength, 1f - hit.RightRelease * strength, !distant);
     }
 
-    // 同步撤回失效的姿态和残留偏移，不额外推进本帧时间。
-    internal void Interrupt(PoseDemand demand)
+    internal void Interrupt()
     {
         if (weaponMount) weaponMount.ClearKick();
-        Set(demand);
-        Apply(0f, 0f, 1f);
+        Apply(false, 0f, 0f, 0f);
     }
 
     private readonly struct HitPose

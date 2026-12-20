@@ -10,7 +10,7 @@ internal sealed class AnimationStudyCapture : IDisposable
     private readonly Transform root;
     private readonly Animator animator;
     private readonly AnimationStudyFrameClock clock;
-    private readonly AnimationStudyClip clip = new AnimationStudyClip();
+    private AnimationStudyClip clip = new AnimationStudyClip();
     private readonly List<Transform> nodes = new List<Transform>(512);
     private readonly List<Renderer> renderers = new List<Renderer>();
     private readonly List<Material> materials = new List<Material>();
@@ -19,16 +19,14 @@ internal sealed class AnimationStudyCapture : IDisposable
     private readonly Dictionary<AnimationClip, string> names = new Dictionary<AnimationClip, string>();
     private readonly HashSet<string> labels = new HashSet<string>();
     private readonly Dictionary<Transform, int> indices = new Dictionary<Transform, int>();
+    private readonly List<(Renderer renderer, Mesh mesh, Material[] materials, Transform rootBone, Transform[] bones)> bindings = new();
     private StudyRig layout;
     private RuntimeAnimatorController controller;
-    private Surface[] surfaces;
-    private int shapeCount;
     private double start;
-    private bool disposed;
 
-    internal int Count => clip.frames.Count;
+    internal int Count => clip?.frames.Count ?? 0;
     internal string Error { get; private set; }
-    internal bool Ended => disposed || Error != null || !clock || !root || !animator;
+    internal bool Ended => clip == null || Error != null || !clock || !root || !animator;
 
     internal AnimationStudyCapture(Transform root, Animator animator)
     {
@@ -56,30 +54,28 @@ internal sealed class AnimationStudyCapture : IDisposable
             if (Count == 0) start = now;
             var asset = animator.isActiveAndEnabled && animator.isInitialized ? animator.runtimeAnimatorController : null;
             int layerCount = asset ? animator.layerCount : 0;
-            // 只保留模型子树和根节点到模型的安装链，不把旁边的相机、界面等录入。
-            animator.GetComponentsInChildren(true, nodes);
-            for (var node = animator.transform; node != root; node = node.parent)
-                nodes.Insert(0, node.parent);
             animator.GetComponentsInChildren(true, renderers);
             renderers.RemoveAll(r => !(r is SkinnedMeshRenderer) && !(r is MeshRenderer));
-            bool changed = controller != asset || !MatchesLayout(layerCount);
-            if (changed) Rebuild(asset, layerCount);
-
-            var frame = new StudyFrame
+            // 没有网格时，以整棵模型树显示骨架参考线。常规角色只在换绑时收集节点。
+            if (renderers.Count == 0)
             {
-                sourceFrame = Time.frameCount, time = now - start,
-                pose = new StudyPose[nodes.Count], visible = new bool[surfaces.Length],
-                shapes = new float[shapeCount], layers = new StudyLayer[layerCount]
-            };
-            root.GetPositionAndRotation(out frame.pose[0].position, out frame.pose[0].rotation);
-            frame.pose[0].scale = root.lossyScale;
+                animator.GetComponentsInChildren(true, nodes);
+                for (var node = animator.transform; node != root; node = node.parent)
+                    nodes.Insert(0, node.parent);
+            }
+            if (controller != asset || !MatchesLayout(layerCount)) Rebuild(asset, layerCount);
+
+            var frame = clip.BeginFrame(now - start, Time.frameCount, clip.rigs.Count - 1);
+            var pose = clip.PoseBuffer(nodes.Count);
+            root.GetPositionAndRotation(out pose[0].position, out pose[0].rotation);
+            pose[0].scale = root.lossyScale;
             for (int i = 1; i < nodes.Count; i++)
             {
-                nodes[i].GetLocalPositionAndRotation(out frame.pose[i].position, out frame.pose[i].rotation);
-                frame.pose[i].scale = nodes[i].localScale;
+                nodes[i].GetLocalPositionAndRotation(out pose[i].position, out pose[i].rotation);
+                pose[i].scale = nodes[i].localScale;
             }
             int shape = 0;
-            for (int i = 0; i < surfaces.Length; i++)
+            for (int i = 0; i < renderers.Count; i++)
             {
                 var renderer = renderers[i];
                 frame.visible[i] = renderer.enabled && !renderer.forceRenderingOff && renderer.gameObject.activeInHierarchy;
@@ -88,7 +84,7 @@ internal sealed class AnimationStudyCapture : IDisposable
                         frame.shapes[shape++] = skin.GetBlendShapeWeight(j);
             }
             for (int i = 0; i < layerCount; i++) frame.layers[i] = ReadLayer(i);
-            clip.Append(layout, frame);
+            clip.Append(frame);
         }
         catch (Exception error)
         {
@@ -98,25 +94,18 @@ internal sealed class AnimationStudyCapture : IDisposable
         }
     }
 
-    // 仅在布局变化时查询子资源标识。保留真实引用以识别运行中换装、换材质与重绑骨骼。
-    private struct Surface
-    {
-        public Renderer renderer;
-        public Mesh mesh;
-        public Material[] materials;
-    }
-
     private bool MatchesLayout(int layerCount)
     {
         if (layout == null || nodes.Count != layout.nodes.Length || layerCount != layout.layers.Length ||
-            renderers.Count != surfaces.Length) return false;
+            renderers.Count != bindings.Count) return false;
         for (int i = 1; i < nodes.Count; i++)
-            if (nodes[i].parent != nodes[layout.parents[i]] || !indices.TryGetValue(nodes[i], out int index) ||
-                index != i) return false;
-
-        for (int i = 0; i < surfaces.Length; i++)
         {
-            var cached = surfaces[i];
+            if (!nodes[i] || nodes[i].parent != nodes[layout.parents[i]]) return false;
+            if (renderers.Count == 0 && (!indices.TryGetValue(nodes[i], out int index) || index != i)) return false;
+        }
+        for (int i = 0; i < renderers.Count; i++)
+        {
+            var cached = bindings[i];
             var renderer = renderers[i];
             if (renderer != cached.renderer || MeshOf(renderer) != cached.mesh) return false;
             materials.Clear();
@@ -125,58 +114,71 @@ internal sealed class AnimationStudyCapture : IDisposable
             for (int j = 0; j < materials.Count; j++)
                 if (materials[j] != cached.materials[j]) return false;
             if (!(renderer is SkinnedMeshRenderer skin)) continue;
-            var record = layout.renderers[i];
-            if (Node(skin.rootBone) != record.rootBone ||
-                (cached.mesh ? cached.mesh.blendShapeCount : 0) != record.shapeCount) return false;
-            // 代理骨骼可能只替换蒙皮引用而不改层级，录制期间每帧核对实际绑定。
+            // 代理骨骼可能只替换蒙皮引用，节点层级保持不变。
+            if (skin.rootBone != cached.rootBone ||
+                (cached.mesh ? cached.mesh.blendShapeCount : 0) != layout.renderers[i].shapeCount) return false;
             var bones = skin.bones;
-            if (bones.Length != record.bones.Length) return false;
+            if (bones.Length != cached.bones.Length) return false;
             for (int j = 0; j < bones.Length; j++)
-                if (Node(bones[j]) != record.bones[j]) return false;
+                if (!ReferenceEquals(bones[j], cached.bones[j])) return false;
         }
         return true;
     }
 
-    // 按当前实例而非名称建立索引。动态挂件、代理骨骼和同名节点均保留实际父子关系。
+    // 重绑时才解析子资源和父子索引。录像只保留编号，场景引用随下一次重绑释放。
     private void Rebuild(RuntimeAnimatorController asset, int layerCount)
     {
         controller = asset;
-        layout = new StudyRig
-        {
-            nodes = new string[nodes.Count], parents = new int[nodes.Count],
-            renderers = new StudyRenderer[renderers.Count], layers = new string[layerCount]
-        };
         indices.Clear();
-        for (int i = 0; i < nodes.Count; i++)
+        bindings.Clear();
+        if (renderers.Count == 0)
         {
-            indices.Add(nodes[i], i);
-            layout.nodes[i] = nodes[i].name;
-            layout.parents[i] = i == 0 ? -1 : indices[nodes[i].parent];
+            for (int i = 0; i < nodes.Count; i++) indices.Add(nodes[i], i);
         }
+        else
+        {
+            nodes.Clear();
+            Node(animator.transform);
+        }
+        layout = new StudyRig { renderers = new StudyRenderer[renderers.Count], layers = new string[layerCount] };
         for (int i = 0; i < layerCount; i++) layout.layers[i] = animator.GetLayerName(i);
-        shapeCount = 0;
-        surfaces = new Surface[renderers.Count];
         for (int i = 0; i < renderers.Count; i++)
         {
             var renderer = renderers[i];
             var skin = renderer as SkinnedMeshRenderer;
             var mesh = MeshOf(renderer);
             var shared = renderer.sharedMaterials;
-            surfaces[i] = new Surface { renderer = renderer, mesh = mesh, materials = shared };
-            var record = new StudyRenderer
+            var rootBone = skin ? skin.rootBone : null;
+            var bones = skin ? skin.bones : Array.Empty<Transform>();
+            bindings.Add((renderer, mesh, shared, rootBone, bones));
+            layout.renderers[i] = new StudyRenderer
             {
                 node = Node(renderer.transform), skinned = skin != null,
-                rootBone = skin ? Node(skin.rootBone) : -1,
-                bones = skin ? Array.ConvertAll(skin.bones, Node) : Array.Empty<int>(),
+                rootBone = Node(rootBone), bones = Array.ConvertAll(bones, Node),
                 shapeCount = skin && mesh ? mesh.blendShapeCount : 0,
                 mesh = Asset(mesh), materials = Array.ConvertAll(shared, Asset)
             };
-            shapeCount += record.shapeCount;
-            layout.renderers[i] = record;
         }
+        layout.nodes = new string[nodes.Count];
+        layout.parents = new int[nodes.Count];
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            layout.nodes[i] = nodes[i].name;
+            layout.parents[i] = i == 0 ? -1 : indices[nodes[i].parent];
+        }
+        clip.AddRig(layout);
     }
 
-    private int Node(Transform node) => node && indices.TryGetValue(node, out int i) ? i : -1;
+    // 从渲染器和其实际引用的骨骼向上补全父链，不采集无关的碰撞体、约束目标等节点。
+    private int Node(Transform node)
+    {
+        if (!node) return -1;
+        if (indices.TryGetValue(node, out int i)) return i;
+        if (node != root && Node(node.parent) < 0) return -1;
+        indices.Add(node, nodes.Count);
+        nodes.Add(node);
+        return nodes.Count - 1;
+    }
 
     private static Mesh MeshOf(Renderer renderer) => renderer is SkinnedMeshRenderer skin
         ? skin.sharedMesh : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
@@ -228,14 +230,16 @@ internal sealed class AnimationStudyCapture : IDisposable
 
     internal AnimationStudyClip Finish()
     {
-        Dispose();
-        return Count > 0 ? clip : null;
+        if (Count == 0) return null;
+        var result = clip;
+        clip = null;
+        return result;
     }
 
     public void Dispose()
     {
-        if (disposed) return;
-        disposed = true;
+        clip?.Dispose();
+        clip = null;
         if (!clock) return;
         clock.Sample -= Capture;
         Object.DestroyImmediate(clock.gameObject);

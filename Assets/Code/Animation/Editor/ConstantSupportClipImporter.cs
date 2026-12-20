@@ -53,7 +53,7 @@ internal sealed class ConstantSupportClipImporter : ScriptedImporter
         return curve;
     }
 
-    // 读取源掉头片段按根骨转角标定的姿势时刻与出口承重脚。
+    // 读取源掉头片段按根骨转角标定的姿势时刻。
     internal static RunTurnTiming ReadTurnTiming(string path) =>
         JsonUtility.FromJson<Definition>(File.ReadAllText(path)).turnTiming;
 

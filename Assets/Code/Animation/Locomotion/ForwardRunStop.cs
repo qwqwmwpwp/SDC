@@ -33,13 +33,13 @@ public sealed class RunStopTiming
 // 松键后由制动距离定位片段。收势已开始时重新输入，沿原动作过渡到真正迈出的第一步。
 internal sealed class ForwardRunStop
 {
-    private static readonly int StopTime = Animator.StringToHash(CharacterMotionLayers.StopTime);
     private readonly RunStopTiming[] timings;
     private readonly CharacterAnimationSet settings;
     private RunStopTiming playing;
     private ActionSample sample;
     private float startDistance, stalled;
     private bool waiting, settling;
+    internal bool Active => waiting || playing != null || sample.Weight > 0f;
     internal bool Braking => playing != null && !settling;
 
     internal ForwardRunStop(RunStopTiming[] timings, CharacterAnimationSet settings)
@@ -57,7 +57,7 @@ internal sealed class ForwardRunStop
     }
 
     internal ActionSample Update(in AnimationFrame frame, bool allowed, bool released, bool awaitingStep,
-        GaitPhase phase, in MovementPose previous, AnimationPlayback playback)
+        GaitPhase phase, in MovementPose previous)
     {
         bool stopped = frame.AtRest;
         bool restarting = awaitingStep && playing != null;
@@ -75,7 +75,7 @@ internal sealed class ForwardRunStop
         if (waiting)
         {
             if (stopped) waiting = false;
-            else if (sample.Weight <= 0.05f) Begin(frame.StopDistance, phase, previous, playback);
+            else if (sample.CanReplace) Begin(frame.StopDistance, phase, previous);
         }
         if (playing == null)
         {
@@ -107,25 +107,24 @@ internal sealed class ForwardRunStop
         return sample;
     }
 
-    private void Begin(float distance, GaitPhase phase, in MovementPose previous, AnimationPlayback playback)
+    private void Begin(float distance, GaitPhase phase, in MovementPose previous)
     {
-        if (timings == null || distance <= 0f) { waiting = false; return; }
-        var match = phase.Capture(previous, playback);
-        float best = float.PositiveInfinity;
         waiting = false;
+        if (timings == null || distance <= 0f) return;
+        var match = phase.Capture(previous);
+        float best = float.PositiveInfinity;
         for (int i = 0; i < Mathf.Min(timings.Length, 2); i++)
         {
             var timing = timings[i];
             var motion = i == 0 ? CharacterMotion.RunStopLeftFoot : CharacterMotion.RunStopRightFoot;
-            if (timing == null || !timing.IsValid() || !playback.Available(motion)) continue;
+            if (timing == null || !timing.IsValid() || !phase.CanPlay(motion, out var track)) continue;
             if (distance > timing.remainingMeters[0]) { waiting = true; continue; }
             float time = timing.TimeAtDistance(distance) / timing.duration;
-            var track = settings.FootTrack(motion);
             float score = track != null ? match.Cost(track, time) : (match.Left == (i == 1) ? 0f : 1f);
             if (score >= best) continue;
             best = score;
             playing = timing;
-            sample = new ActionSample(motion, StopTime, time);
+            sample = new ActionSample(motion, time);
         }
         if (playing == null) return;
         waiting = settling = false;

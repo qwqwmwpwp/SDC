@@ -3,6 +3,7 @@ using UnityEngine;
 // 每个角色独立维护掉头方向记忆，速度与时间均由固定步提供。
 internal sealed class MoveRules
 {
+    internal const float RearAngle = 177f; // 正后方容差内沿用最近转向侧。
     private float lastTurnSign = 1f;
     private float memorySeconds;
 
@@ -94,7 +95,7 @@ internal sealed class MoveRules
         if (facing == Vector3.zero || seconds <= 0f) return 0f;
         float angle = Vector3.SignedAngle(forward, facing, Vector3.up);
         float sign = memorySeconds > 0f ? lastTurnSign : 1f;
-        if (Mathf.Abs(angle) >= 177f && Mathf.Sign(angle) != sign)
+        if (Mathf.Abs(angle) >= RearAngle && Mathf.Sign(angle) != sign)
             angle += sign * 360f;
         float rate = Mathf.Clamp(angle / seconds, -turnRate, turnRate);
         if (Mathf.Abs(rate) > 20f)
