@@ -1,25 +1,88 @@
 using UnityEngine;
 
-// 本帧目标与画面同步的运动观测分开传递，特殊动画只读运动侧给出的制动距离。
+// 本帧行为目标与用于显示的物理观测分开传递，移动模块不另算一遍加减速。
 internal readonly struct AnimationFrame
 {
     internal readonly MotionSnapshot Motion;
     internal readonly MotionTarget Target;
-    internal readonly float StopDistance, Delta, Fade;
+    internal readonly float Speed, StopDistance, Delta, Fade;
+    internal readonly Vector3 Velocity;
+    internal const float RestSpeed = 0.05f;
+    internal bool AtRest => Speed <= RestSpeed;
+    internal bool Free => Target.Mode == MovementMode.Free;
+    internal bool Input => Target.Velocity != Vector3.zero;
+    internal bool Grounded => Motion.CanStand && !Motion.BlockedAtRest;
     internal bool Straight => Mathf.Abs(Motion.SideSpeed) < Motion.ForwardSpeed * 0.5773503f;
 
-    // 速度单位为米/秒，时间参数单位为秒。
     internal AnimationFrame(MotionSnapshot motion, MotionTarget target, float stopDistance, float delta, float fade)
     {
         Motion = motion;
         Target = target;
+        Velocity = motion.Forward * motion.ForwardSpeed +
+            Vector3.Cross(Vector3.up, motion.Forward) * motion.SideSpeed;
+        Speed = motion.CanStand ? motion.SurfaceSpeed : Velocity.magnitude;
         StopDistance = stopDistance;
         Delta = delta;
         Fade = fade;
     }
 }
 
-// 统一管理普通移动与特殊动作的交接。自由和定向移动使用同一棵混合树。
+// 一个特殊动作在一层只保留一个实例。被打断时沿最后的采样速度收势，不再跟随已撤销的目标。
+internal struct ActionSample
+{
+    internal CharacterMotion Motion;
+    internal float Weight, Time;
+    private float rate;
+    private int parameter;
+
+    internal AnimationPlaybackRequest Request =>
+        new AnimationPlaybackRequest(Motion, timeParameter: parameter, sample: Time);
+
+    internal ActionSample(CharacterMotion motion, int parameter, float time)
+    {
+        Motion = motion;
+        this.parameter = parameter;
+        Time = time;
+        Weight = rate = 0f;
+    }
+
+    internal void Advance(float sample, float dt)
+    {
+        sample = Mathf.Clamp(sample, Time, 1f);
+        if (dt > 0f) rate = (sample - Time) / dt;
+        Time = sample;
+    }
+
+    // 只在中断或片尾使用短暂的姿势平滑；正常制动、转身和发力直接跟随运动观测。
+    internal void Release(float dt, float takeover)
+    {
+        float decay = Mathf.Exp(-dt * Mathf.Lerp(18f, 35f, Mathf.Clamp01(takeover)));
+        Time = Mathf.Min(1f, Time + Mathf.Min(rate, 1.5f) * dt);
+        rate *= decay;
+        Weight *= decay;
+        if (Weight < 0.01f) this = default;
+    }
+}
+
+// 向播放器一次提交各动作的最终占比及采样位置，未用份额留给基础层。
+internal readonly struct MovementPose
+{
+    internal readonly ActionSample Stop, Turn;
+    internal readonly GaitBlend Gait;
+    internal readonly float GaitWeight;
+    internal readonly float? Entry;
+    internal float Total => GaitWeight + Stop.Weight + Turn.Weight;
+
+    internal MovementPose(in ActionSample stop, in ActionSample turn, in GaitBlend gait, float weight, float? entry)
+    {
+        Stop = stop;
+        Turn = turn;
+        Gait = gait;
+        GaitWeight = weight;
+        Entry = entry;
+    }
+}
+
 internal sealed class LocomotionAnimation
 {
     private readonly AnimationPlayback playback;
@@ -28,11 +91,10 @@ internal sealed class LocomotionAnimation
     private readonly ForwardRunStop stop;
     private readonly ForwardRunTurn turn;
     private readonly float runThreshold;
-    private bool hadFreeInput, special, moving;
-    private GaitBlend gait;
-    private float stoppedSeconds;
+    private bool hadFreeInput;
+    private float carry, stillSeconds;
+    private MovementPose previous;
 
-    // 两类特殊动作仅共享支撑观测，不相互读写运行状态。
     internal LocomotionAnimation(AnimationPlayback playback, CharacterAnimationSet settings, GaitPhase phase,
         RunStopTiming[] stops, RunTurnTiming[] turns)
     {
@@ -40,83 +102,54 @@ internal sealed class LocomotionAnimation
         this.playback = playback;
         this.settings = settings;
         this.phase = phase;
-        stop = new ForwardRunStop(stops);
-        turn = new ForwardRunTurn(turns);
+        stop = new ForwardRunStop(stops, settings);
+        turn = new ForwardRunTurn(turns, settings);
         runThreshold = Mathf.Lerp(settings.walk.forwardSpeed, settings.run.forwardSpeed, 0.55f);
     }
 
-    // 在全身行为或控制器重绑边界清理历史，切换瞄准不重启步态。
     internal void Reset()
     {
         stop.Reset();
         turn.Reset();
         phase.Reset();
-        hadFreeInput = special = moving = false;
-        stoppedSeconds = 0f;
-        gait = default;
+        hadFreeInput = false;
+        carry = stillSeconds = 0f;
+        previous = default;
     }
 
-    // 特殊动作不适用或缺少资源时，当前帧直接回落到基础步态。
-    internal AnimationPlaybackRequest Select(in AnimationFrame frame)
+    internal MovementPose Select(in AnimationFrame frame)
     {
         phase.Observe();
-        var m = frame.Motion;
-        bool free = frame.Target.Mode == MovementMode.Free;
-        bool input = frame.Target.Velocity != Vector3.zero;
-        bool released = hadFreeInput && !input;
-        hadFreeInput = free && input;
-        turn.FadeOut(playback, frame.Delta);
-        bool? exitLeft = null;
-        AnimationPlaybackRequest? action = null;
-        if (free && m.CanStand && !m.BlockedAtRest)
-        {
-            bool fast = m.ForwardSpeed >= runThreshold;
-            if (input)
-            {
-                stop.Reset();
-                if (frame.Target.Velocity.sqrMagnitude < runThreshold * runThreshold) turn.Reset();
-                else if (turn.Active) action = turn.Advance(frame, phase, playback, out exitLeft);
-                else if (fast) turn.Consider(frame);
-            }
-            else
-            {
-                turn.Reset();
-                if (stop.Active || (released && fast))
-                    action = stop.Select(frame, released && fast, phase, playback);
-            }
-        }
-        else
-        {
-            stop.Reset();
-            turn.Reset();
-        }
+        bool released = hadFreeInput && !frame.Input;
+        hadFreeInput = frame.Free && frame.Input;
+        bool running = frame.Motion.ForwardSpeed >= runThreshold && frame.Straight;
+        bool freeGround = frame.Free && frame.Grounded;
+        // 连续输入可能领先求解及其画面插值各一步。持续顶墙时不无限保留旧步态。
+        stillSeconds = frame.Input && frame.AtRest ? stillSeconds + frame.Delta : 0f;
+        bool awaitingStep = frame.Grounded && frame.Input && frame.AtRest && stillSeconds <= 2f * Time.fixedDeltaTime;
+        var braking = stop.Update(frame, freeGround && !frame.Input, released && running, awaitingStep,
+            phase, previous, playback);
+        var pivot = turn.Update(frame, freeGround && frame.Target.Velocity.sqrMagnitude >= runThreshold * runThreshold,
+            running, phase, previous, playback);
 
-        if (action.HasValue)
-        {
-            special = true;
-            gait = default;
-            return action.Value;
-        }
-        float speedSquared = m.SideSpeed * m.SideSpeed + m.ForwardSpeed * m.ForwardSpeed;
-        // 换向经过零速时短暂保留原循环，避免同一次反向输入连续切入待机再重新起步。
-        bool crossing = moving && input && !m.BlockedAtRest && speedSquared < 0.0025f;
-        stoppedSeconds = crossing ? stoppedSeconds + frame.Delta : 0f;
-        if (crossing && stoppedSeconds <= 0.06f && gait.Speed > 0f)
-            return new AnimationPlaybackRequest(CharacterMotion.Locomotion, frame.Fade);
-        moving = speedSquared >= (moving ? 0.0025f : 0.01f);
-        if (!moving)
-        {
-            // 中断收势后，输入可能早于物理起步一帧。保留支撑脚直到真正回到循环。
-            special &= input;
-            gait = default;
-            return new AnimationPlaybackRequest(CharacterMotion.Idle, frame.Fade);
-        }
+        // 新动作优先接管，另一个动作只从剩余份额中收势。
+        if (turn.Active) braking.Weight *= 1f - pivot.Weight;
+        else pivot.Weight *= 1f - braking.Weight;
+        bool reversing = frame.Grounded && frame.Input && Vector3.Dot(frame.Velocity, frame.Target.Velocity) <= 0f;
+        var from = previous.GaitWeight > 0f ? previous.Gait : default;
+        var gait = new GaitBlend(frame, settings, from, stop.Braking || turn.Braking, reversing);
+        float stride = Mathf.InverseLerp(AnimationFrame.RestSpeed, settings.walk.Reference(gait.Direction), frame.Speed);
+        float moving = turn.Active || stop.Braking ? 1f : Mathf.SmoothStep(0f, 1f, stride);
 
-        float entry = phase.Entry(special, exitLeft);
-        special = false;
-        gait = new GaitBlend(m, settings, free, gait, frame.Delta);
-        playback.SetGait(gait);
-        float fade = exitLeft.HasValue ? ForwardRunTurn.ExitFade(frame.Fade) : frame.Fade;
-        return new AnimationPlaybackRequest(CharacterMotion.Locomotion, fade, entry);
+        // 过零两侧保留已有的非待机份额，收势让出的权重直接交给迈步。
+        if (!frame.Grounded || !frame.Input || (frame.AtRest && !awaitingStep)) carry = 0f;
+        else if (reversing || previous.Stop.Weight > 0f || previous.Turn.Weight > 0f)
+            carry = Mathf.Clamp01(previous.Total);
+        else if (moving >= carry || frame.Speed >= frame.Target.Velocity.magnitude) carry = 0f;
+        float available = Mathf.Max(0f, 1f - pivot.Weight - braking.Weight);
+        float weight = Mathf.Min(available, Mathf.Max(available * moving, carry - pivot.Weight - braking.Weight));
+        float? entry = previous.GaitWeight <= 0f && weight > 0f ? phase.Entry(previous, gait, playback) : (float?)null;
+        previous = new MovementPose(braking, pivot, gait, weight, entry);
+        return previous;
     }
 }

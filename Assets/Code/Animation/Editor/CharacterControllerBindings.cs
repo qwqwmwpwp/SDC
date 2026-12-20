@@ -38,7 +38,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         EditorApplication.delayCall += RefreshAfterImport;
     }
 
-    // 在编辑状态报告无效状态绑定并清空失效的缓存。
+    // 在编辑状态报告无效状态绑定。
     private static void RefreshAfterImport()
     {
         if (!EditorApplication.isPlayingOrWillChangePlaymode && !BuildPipeline.isBuildingPlayer)
@@ -68,7 +68,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
     [MenuItem("CONTEXT/Player/更新动画状态与步态")]
     private static void RefreshSelected(MenuCommand command) => Synchronize((Player)command.context);
 
-    // 先解析全部状态，再一次替换绑定；无效配置使用空表以撤销旧结果。
+    // 先解析全部状态，再一次替换绑定。导入期间控制器可能不完整，失败时保留现有标定。
     internal static bool Synchronize(Player player)
     {
         var serialized = new SerializedObject(player);
@@ -77,30 +77,27 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         var stops = new RunStopTiming[2];
         var turns = new RunTurnTiming[CharacterMotionLayers.TurnCount];
         var injuries = new InjuryMotionTiming[CharacterMotionLayers.BodyCount];
-        string problem = ResolveController(controller, stops, turns, injuries, out var markers);
-        if (animator && !animator.GetComponent<FootSupportChannels>())
-            problem = "模型 Animator 缺少双脚支撑通道。";
         var settings = serialized.FindProperty("gaitSettings").objectReferenceValue as CharacterAnimationSet;
-        if (!settings)
-            problem = "角色缺少步态速度标定。";
-        else if (problem == null)
+        GaitMarkers markers;
+        try
         {
-            try
+            string problem = ResolveController(controller, stops, turns, injuries, out markers);
+            if (problem == null && !animator.GetComponent<FootSupportChannels>())
+                problem = "模型 Animator 缺少双脚支撑通道。";
+            if (problem == null && !settings)
+                problem = "角色缺少步态速度标定。";
+            if (problem != null)
             {
-                settings.ValidateBindings();
+                Debug.LogError($"{player.name}：{problem}", player);
+                return false;
             }
-            catch (ArgumentException error)
-            {
-                problem = error.Message;
-            }
+            settings.ValidateBindings();
+            FootTrackBaker.Synchronize(settings, controller);
         }
-        if (problem != null)
+        catch (Exception error)
         {
-            Debug.LogError($"{player.name}：{problem}", player);
-            stops = Array.Empty<RunStopTiming>();
-            turns = Array.Empty<RunTurnTiming>();
-            injuries = Array.Empty<InjuryMotionTiming>();
-            markers = default;
+            Debug.LogError($"{player.name} 动画标定失败：{error.Message}", player);
+            return false;
         }
 
         SetFloat(serialized.FindProperty("gaitStartPhase"), markers.leftContact);
@@ -110,6 +107,8 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         if (turnSlots.arraySize != turns.Length) turnSlots.arraySize = turns.Length;
         for (int i = 0; i < turns.Length; i++)
         {
+            // 缺少可选状态时保留旧槽位，运行时由状态可用性决定是否回退。
+            if (!turns[i].IsValid()) continue;
             var slot = turnSlots.GetArrayElementAtIndex(i);
             var times = slot.FindPropertyRelative("angleTimes");
             var exit = slot.FindPropertyRelative("exitLeft");
@@ -134,7 +133,7 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
                 return false;
             }
         }
-        return problem == null;
+        return true;
     }
 
     // 只在值变化时登记序列化修改，避免保存预制体反复触发导入。
@@ -151,8 +150,9 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             slots.arraySize = stops.Length;
         for (int i = 0; i < stops.Length; i++)
         {
+            var timing = stops[i];
+            if (timing == null) continue;
             var slot = slots.GetArrayElementAtIndex(i);
-            var timing = stops[i] ?? new RunStopTiming { remainingMeters = Array.Empty<float>() };
             SetFloat(slot.FindPropertyRelative("duration"), timing.duration);
             SetFloat(slot.FindPropertyRelative("frameRate"), timing.frameRate);
             var samples = slot.FindPropertyRelative("remainingMeters");
@@ -176,37 +176,34 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         var required = new[] { RifleRaiseMotion.TimeParameter, CharacterMotionLayers.StopTime,
             CharacterMotionLayers.TurnTime, CharacterMotionLayers.MoveX, CharacterMotionLayers.MoveZ,
             CharacterMotionLayers.RunWeight, CharacterMotionLayers.ArcWeight, CharacterMotionLayers.GaitSpeed };
-        if (layers.Length != 2 || required.Any(key =>
+        if (layers.Length != CharacterMotionLayers.Count || required.Any(key =>
             !parameters.Any(p => p.name == key && p.type == AnimatorControllerParameterType.Float)))
-            return "需要基础层、上身层以及移动混合和动作时间浮点参数。";
+            return "需要基础、步态、跑停、掉头、上身五层和对应的移动、动作时间浮点参数。";
         for (int i = 0; i < layers.Length; i++)
         {
             var layer = layers[i];
             bool upper = i == CharacterMotionLayers.Upper;
             var machine = layer.stateMachine;
-            string name = upper ? CharacterMotionLayers.UpperName : CharacterMotionLayers.BaseName;
-            var expectedDefault = upper ? CharacterMotion.Aim : CharacterMotion.Idle;
+            string name = CharacterMotionLayers.Name(i);
+            var initial = CharacterMotionLayers.Default(i);
             if (layer.name != name || layer.syncedLayerIndex != -1 || layer.blendingMode != AnimatorLayerBlendingMode.Override ||
-                (layer.avatarMask != null) != upper || !machine || !machine.defaultState ||
-                machine.defaultState.name != expectedDefault.ToString() || machine.stateMachines.Length != 0 ||
-                machine.entryTransitions.Length != 0 || machine.anyStateTransitions.Length != 0)
-                return $"角色动画层 {name} 的默认状态、遮罩或层配置不匹配。";
+                layer.defaultWeight != (i == CharacterMotionLayers.Base ? 1f : 0f) || (layer.avatarMask != null) != upper ||
+                !machine || !machine.defaultState || machine.defaultState.name != initial.ToString() ||
+                machine.stateMachines.Length != 0 || machine.entryTransitions.Length != 0 || machine.anyStateTransitions.Length != 0)
+                return $"角色动画层 {name} 的默认状态、权重、遮罩或层配置不匹配。";
             var children = machine.states;
             int expectedCount = 0;
             for (int j = 0; j < CharacterMotionLayers.MotionCount; j++)
             {
                 var motion = (CharacterMotion)j;
-                if (CharacterMotionLayers.Layer(motion) != i || CharacterMotionLayers.IsRecordingOnly(motion))
+                if (CharacterMotionLayers.Layer(motion) != i || CharacterMotionLayers.IsNonState(motion))
                     continue;
                 var state = children.FirstOrDefault(child => child.state && child.state.name == motion.ToString()).state;
+                if (motion == initial && state != machine.defaultState)
+                    return $"角色动画层 {name} 缺少默认状态 {initial}。";
                 if (!state && !CharacterMotionLayers.Required(motion)) continue;
                 expectedCount++;
                 string problem = ResolveState(state, motion, stops, turns, injuries, ref referencePath);
-                if (problem != null && (CharacterMotionLayers.IsStop(motion) || CharacterMotionLayers.IsTurn(motion)))
-                {
-                    Debug.LogWarning($"{motion} 已回退到基础步态。{problem}", controller);
-                    continue;
-                }
                 if (problem != null)
                     return $"动画状态 {name}.{motion}：{problem}";
             }
@@ -245,12 +242,12 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
                 clip.isLooping || !Mathf.Approximately(clip.length, RifleRaiseMotion.Duration)))
                 return "抬枪状态必须使用时长与抵肩标定一致的非循环步枪抬枪片段。";
             if (left != null || right != null)
-                return "瞄准片段不能包含左右脚支撑曲线，双脚支撑由基础层驱动。";
+                return "瞄准片段不能覆盖基础层和移动片段的双脚支撑曲线。";
             // 开启写入默认值，Animation Rigging 才能在瞄准时同步脚本设置的双臂权重。
             return state.writeDefaultValues ? null : "瞄准状态必须开启 Write Defaults，以便同步双手 IK 权重。";
         }
         if (!CoversClip(left, clip.length) || !CoversClip(right, clip.length))
-            return "基础层片段需要覆盖完整时长的双脚支撑曲线。";
+            return "全身片段需要覆盖完整时长的双脚支撑曲线。";
         if (CharacterMotionLayers.IsBodyMotion(motion) || CharacterMotionLayers.IsDeathIntro(motion))
         {
             string source = AssetDatabase.GetAssetPath(clip);
@@ -268,38 +265,30 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
             return IsConstant(left, 1f) && IsConstant(right, 1f) ? null : "待机双脚支撑应为 1。";
 
         string path = AssetDatabase.GetAssetPath(clip);
+        if ((turn || stop) && (!(AssetImporter.GetAtPath(path) is ConstantSupportClipImporter) ||
+            clip.isLooping || AssetDatabase.LoadMainAssetAtPath(path) != clip))
+            return "跑停和掉头需要非循环的 .supportclip 主片段。";
         if (turn)
         {
-            if (!(AssetImporter.GetAtPath(path) is ConstantSupportClipImporter) || clip.isLooping ||
-                AssetDatabase.LoadMainAssetAtPath(path) != clip)
-                return "掉头需要非循环的 .supportclip 主片段。";
-            int index = CharacterMotionLayers.TurnIndex(motion);
             var timing = ConstantSupportClipImporter.ReadTurnTiming(path);
-            bool entryLeft = index % 2 == 1;
-            if (!timing.IsValid() || (entryLeft ? left : right).Evaluate(0f) <= (entryLeft ? right : left).Evaluate(0f) ||
-                (timing.exitLeft ? left : right).Evaluate(clip.length) <= (timing.exitLeft ? right : left).Evaluate(clip.length))
-                return "掉头根骨转角标定或入口、出口支撑脚无效。";
-            turns[index] = timing;
+            if (!timing.IsValid() || !HasSupport(left, right, timing.TimeAt(0f) * clip.length, timing.TimeAt(1f) * clip.length))
+                return "掉头根骨转角标定无效，或实际转角采样区间没有足部支撑。";
+            turns[CharacterMotionLayers.TurnIndex(motion)] = timing;
             return null;
         }
         if (stop)
         {
-            if (!(AssetImporter.GetAtPath(path) is ConstantSupportClipImporter) || clip.isLooping ||
-                AssetDatabase.LoadMainAssetAtPath(path) != clip)
-                return "请选择非循环的 .supportclip 停步主片段。";
-            bool leftBrake = motion == CharacterMotion.RunStopLeftFoot;
-            if ((leftBrake ? right : left).Evaluate(0f) <= (leftBrake ? left : right).Evaluate(0f))
-                return "停步入口的承重脚应与制动脚相反。";
             var timing = ConstantSupportClipImporter.ReadStopTiming(path, clip);
-            if (timing == null || !timing.IsValid())
-                return "停步片段的双脚曲线或剩余位移标定无效。";
-            stops[leftBrake ? 0 : 1] = timing;
+            if (timing == null || !timing.IsValid() ||
+                !HasSupport(left, right, 0f, (timing.remainingMeters.Length - 1) / timing.frameRate))
+                return "跑停剩余位移标定无效，或制动采样区间没有足部支撑。";
+            stops[motion == CharacterMotion.RunStopLeftFoot ? 0 : 1] = timing;
             return null;
         }
         return "未知动作。";
     }
 
-    // 检查两档六方向混合与前跑弧线子树，基础层只需一个循环状态。
+    // 检查两档六方向混合与前跑弧线子树，步态层只需一个循环状态。
     private static string ResolveGaits(AnimatorState state, ref string referencePath)
     {
         if (!(state.motion is BlendTree root) || !state.speedParameterActive ||
@@ -362,10 +351,19 @@ internal sealed class CharacterControllerBindings : AssetPostprocessor
         return null;
     }
 
-    // 确认支撑曲线在片段秒制时间轴上有完整的首尾端点。
+    // 首尾覆盖完整片段，所有支撑权重有效。
     private static bool CoversClip(AnimationCurve curve, float length) =>
         length > 0f && curve != null && curve.length >= 2 && Mathf.Approximately(curve[0].time, 0f) &&
-        Mathf.Approximately(curve[curve.length - 1].time, length);
+        Mathf.Approximately(curve[curve.length - 1].time, length) &&
+        curve.keys.All(key => key.value >= 0f && key.value <= 1f);
+
+    // 只要求实际采样区间内存在支撑，允许腾空、双脚同时着地及任一支撑脚切入。
+    private static bool HasSupport(AnimationCurve left, AnimationCurve right, float start, float end)
+    {
+        bool Loaded(AnimationCurve curve) => curve.Evaluate(start) > 0f || curve.Evaluate(end) > 0f ||
+            curve.keys.Any(key => key.time > start && key.time < end && key.value > 0f);
+        return start >= 0f && end > start && (Loaded(left) || Loaded(right));
+    }
 
     // 固定支撑片段由零切线的常量曲线描述，以免关键帧之间发生漂移。
     private static bool IsConstant(AnimationCurve curve, float value) =>

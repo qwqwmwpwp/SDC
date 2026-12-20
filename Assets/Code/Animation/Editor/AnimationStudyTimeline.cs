@@ -1,304 +1,266 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
 using UnityEditor;
 using UnityEngine;
 
-// 维护共享回放时间轴、事件选择及单次缓入对照的编辑器交互。
+// 每个索引对应一次真实采样。播放按时间戳选帧，拖动和后退直接读取保存的姿势。
 internal sealed class AnimationStudyTimeline : IDisposable
 {
     private readonly AnimationStudyClip clip;
-    private readonly AnimationStudyPreview original;
-    private AnimationStudyPreview adjusted;
-    private readonly string unavailableModel;
-    private int frame, selected = -1;
-    private float playbackRate = 1f, yaw = 150f, fade;
-    private double lastTick, playTime;
+    private readonly AnimationStudyPreview preview;
+    private readonly List<(int frame, string text)> changes = new();
+    private readonly StudyPose origin;
+    private readonly Quaternion inverseHeading;
+    private readonly Bounds bounds;
+    private readonly Vector3[] track, projected;
+    private int frame, latestChange = -1;
     private bool playing;
-    private readonly Bounds trackBounds;
-    private readonly Vector3[] track;
-    private readonly Vector3[] projected;
-    private readonly int firstComparableSwitch;
-    private int SourceFrame => clip.playbackFrames[frame];
-    private int LastFrame => clip.playbackFrames.Length - 1;
+    private double playTime, lastTick;
+    private float rate = 1f, yaw = 150f, zoom = 1f;
+    private int LastFrame => clip.frames.Count - 1;
 
-    // 将原始回放定位到用户标记的首帧。
     internal AnimationStudyTimeline(AnimationStudyClip clip)
     {
+        if (clip == null || clip.frames.Count == 0) throw new ArgumentException("录像中没有可显示的帧。");
         this.clip = clip;
-        if (clip.playbackFrames == null || clip.playbackFrames.Length == 0) clip.Validate();
-        int stable = clip.frames.FindIndex(sample => sample.Stable);
-        firstComparableSwitch = stable < 0 ? clip.switches.Count :
-            clip.frames[stable].firstSwitch + clip.frames[stable].switchCount;
-        // 只简化路线预览，逐帧位置始终从原记录取值。
-        int count = clip.frames.Count - clip.visibleStart;
-        track = new Vector3[Mathf.Min(count, 1024)];
+        origin = clip.frames[0].pose[0];
+        inverseHeading = clip.InverseHeading;
+        IndexChanges();
+
+        // 路线图可以抽稀，活动位置和朝向始终来自当前源帧。
+        track = new Vector3[Math.Min(clip.frames.Count, 1024)];
         projected = new Vector3[track.Length];
-        var bounds = new Bounds(clip.frames[clip.visibleStart].position, Vector3.zero);
-        for (int i = clip.visibleStart; i < clip.frames.Count; i++) bounds.Encapsulate(clip.frames[i].position);
-        trackBounds = bounds;
+        var area = new Bounds(Vector3.zero, Vector3.zero);
+        foreach (var sample in clip.frames) area.Encapsulate(Offset(sample));
+        bounds = area;
         for (int i = 0; i < track.Length; i++)
-        {
-            int step = track.Length == 1 ? 0 : (int)((long)i * (count - 1) / (track.Length - 1));
-            track[i] = clip.frames[clip.visibleStart + step].position;
-        }
-        try { original = new AnimationStudyPreview(clip); }
-        catch (System.IO.FileNotFoundException error) { unavailableModel = error.Message; }
-        SetFrame(0);
+            track[i] = Offset(clip.frames[(int)((long)i * LastFrame / Math.Max(1, track.Length - 1))]);
+
+        preview = new AnimationStudyPreview(clip);
     }
 
-    // 录制期间暂停预览以免回放渲染参与源角色帧耗时。
+    private Vector3 Offset(StudyFrame sample) => inverseHeading * (sample.pose[0].position - origin.position);
+
+    // 用外部观察到的状态和片段判断切换，同一帧变化的多个层共用一个导航位置。
+    private void IndexChanges()
+    {
+        string[] names = null, leaders = null;
+        var text = new StringBuilder();
+        for (int i = 0; i < clip.frames.Count; i++)
+        {
+            var sample = clip.frames[i];
+            var layers = clip.rigs[sample.rig].layers;
+            bool reset = names == null || (names != layers && !names.SequenceEqual(layers));
+            text.Clear();
+            if (reset)
+            {
+                leaders = new string[layers.Length];
+                if (i > 0) text.Append("动画层布局变化");
+            }
+            names = layers;
+            for (int j = 0; j < layers.Length; j++)
+            {
+                var layer = sample.layers[j];
+                string prior = leaders[j];
+                leaders[j] = layer.weight > 0f ? MainClip(layer.clips, prior) : null;
+                if (reset) continue;
+                string change = DescribeChange(clip.frames[i - 1].layers[j], layer, prior, leaders[j]);
+                if (change == null) continue;
+                if (text.Length > 0) text.Append("  ·  ");
+                text.Append(names[j]).Append(' ').Append(change);
+            }
+            if (text.Length > 0) changes.Add((i, text.ToString()));
+        }
+    }
+
+    // 混合时保留原主片段，直到另一片段领先至少十个百分点，避免等权附近反复跳转。
+    private static string MainClip(StudyMotion[] motions, string prior)
+    {
+        string best = null;
+        float peak = 0f, previous = 0f;
+        if (motions == null) return null;
+        foreach (var motion in motions)
+        {
+            if (motion.name == prior) previous = Mathf.Max(previous, motion.weight);
+            if (motion.weight <= peak) continue;
+            best = motion.name;
+            peak = motion.weight;
+        }
+        return previous > 0f && peak < previous + 0.1f ? prior : best;
+    }
+
+    private static string DescribeChange(in StudyLayer before, in StudyLayer after, string prior, string current)
+    {
+        if (after.weight <= 0f) return before.weight > 0f ? "层权重归零" : null;
+        if (before.weight <= 0f) return "开始参与混合";
+        if (after.transition)
+        {
+            if (!before.transition) return "开始过渡";
+            if (before.next != after.next || before.current != after.current) return "过渡状态变化";
+            if (after.progress < before.progress - 0.01f) return "过渡重新开始";
+            return null;
+        }
+        if (before.transition) return "结束过渡";
+        if (prior != current) return $"{prior ?? "无片段"} → {current ?? "无片段"}";
+        return before.current != after.current ? "状态变化" : null;
+    }
+
     internal void Pause() => playing = false;
 
-    // 按固定帧率推进显示时钟，预览仍顺序执行跨过的全部源采样。
     internal bool Tick()
     {
         if (!playing) return false;
         double now = EditorApplication.timeSinceStartup;
-        playTime += (now - lastTick) * playbackRate;
+        playTime += (now - lastTick) * rate;
         lastTick = now;
-        int next = Math.Max(frame, (int)Math.Min(LastFrame, Math.Floor(playTime * AnimationStudyClip.FrameRate)));
-        bool changed = next != frame;
-        if (changed) SetFrame(next);
-        if (frame == LastFrame) playing = false;
-        return changed || !playing;
+        // 低帧率预览直接跳到最近已到时的样本，保留源录像的非均匀时间间隔。
+        int next = frame;
+        while (next < LastFrame && clip.frames[next + 1].time <= playTime) next++;
+        if (next == frame) return false;
+        Seek(next);
+        if (frame == LastFrame) Pause();
+        return true;
     }
 
-    // 同步两个展示模型到同一录制帧。
-    private void SetFrame(int value)
+    private void Seek(int index)
     {
-        frame = Mathf.Clamp(value, 0, LastFrame);
-        original?.Seek(SourceFrame);
-        adjusted?.Seek(SourceFrame);
+        frame = Mathf.Clamp(index, 0, LastFrame);
+        preview.Seek(frame);
+        int low = 0, high = changes.Count;
+        while (low < high)
+        {
+            int mid = low + (high - low) / 2;
+            if (changes[mid].frame <= frame) low = mid + 1;
+            else high = mid;
+        }
+        latestChange = low - 1;
     }
 
-    // 暂停自动播放并移动时间游标。
-    private void Scrub(int value)
+    private void Scrub(int index)
     {
-        playing = false;
-        SetFrame(value);
+        Pause();
+        Seek(index);
     }
 
-    // 绘制播放控制、动画对照画面和当前帧的诊断数据。
     internal void Draw()
+    {
+        DrawPlayback();
+        var sample = clip.frames[frame];
+        using (new EditorGUILayout.HorizontalScope())
+        {
+            GUILayout.Label("视角", GUILayout.Width(32f));
+            yaw = GUILayout.HorizontalSlider(yaw, -180f, 180f);
+            GUILayout.Label("缩放", GUILayout.Width(32f));
+            zoom = GUILayout.HorizontalSlider(zoom, 0.4f, 3f);
+            if (GUILayout.Button("重置视角", GUILayout.Width(72f))) { yaw = 150f; zoom = 1f; }
+        }
+        preview.Draw(GUILayoutUtility.GetRect(100f, 260f, GUILayout.ExpandWidth(true)), yaw, zoom);
+        if (!string.IsNullOrEmpty(preview.Warning)) EditorGUILayout.HelpBox(preview.Warning, MessageType.Info);
+        DrawMovement(sample);
+        DrawLayers(sample);
+    }
+
+    private void DrawPlayback()
     {
         using (new EditorGUILayout.HorizontalScope())
         {
-            if (GUILayout.Button(playing ? "暂停" : "播放"))
-            {
-                playing = !playing;
-                if (playing && frame == LastFrame) SetFrame(0);
-                playTime = (double)frame / AnimationStudyClip.FrameRate;
-                lastTick = EditorApplication.timeSinceStartup;
-            }
-            if (GUILayout.Button("上一帧")) Scrub(frame - 1);
-            if (GUILayout.Button("下一帧")) Scrub(frame + 1);
-            playbackRate = EditorGUILayout.Slider("播放倍率", playbackRate, 0.1f, 2f);
+            using (new EditorGUI.DisabledScope(LastFrame == 0))
+                if (GUILayout.Button(playing ? "暂停" : "播放", GUILayout.Width(52f)))
+                {
+                    if (playing) Pause();
+                    else
+                    {
+                        if (frame == LastFrame) Seek(0);
+                        playTime = clip.frames[frame].time;
+                        lastTick = EditorApplication.timeSinceStartup;
+                        playing = true;
+                    }
+                }
+            using (new EditorGUI.DisabledScope(frame == 0))
+                if (GUILayout.Button("上一帧", GUILayout.Width(60f))) Scrub(frame - 1);
+            using (new EditorGUI.DisabledScope(frame == LastFrame))
+                if (GUILayout.Button("下一帧", GUILayout.Width(60f))) Scrub(frame + 1);
+            rate = GUILayout.HorizontalSlider(rate, 0.1f, 2f);
+            if (GUILayout.Button(new GUIContent($"{rate:F2}×", "恢复正常速度"), GUILayout.Width(58f))) rate = 1f;
         }
-        var shown = EditorGUILayout.IntSlider("回放帧（30 fps）", frame, 0, LastFrame);
-        if (shown != frame) Scrub(shown);
-        DrawEvents();
-        if (original == null)
-            EditorGUILayout.HelpBox(unavailableModel + "。可逐帧查看原始轨迹和动作命令。", MessageType.Info);
-        else
+        if (LastFrame > 0)
         {
-            yaw = EditorGUILayout.Slider("观察角度", yaw, -180f, 180f);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                DrawModel("原始回放", original);
-                if (adjusted != null) DrawModel("调整后", adjusted);
-            }
+            int value = EditorGUILayout.IntSlider("采样帧", frame + 1, 1, clip.frames.Count);
+            if (value != frame + 1) Scrub(value - 1);
         }
-        var data = clip.frames[SourceFrame];
-        DrawTrack(data);
-        EditorGUILayout.LabelField($"回放 {(double)frame / AnimationStudyClip.FrameRate:F3} 秒    源帧 {data.sourceFrame}    源动画步长 {data.delta:F4} 秒");
-        string velocity = SourceFrame > 0 && data.delta > 0f
-            ? ((data.position - clip.frames[SourceFrame - 1].position).magnitude / data.delta).ToString("F2") + " m/s" : "—";
-        EditorGUILayout.LabelField($"相对位置 {data.position:F2}    轨迹速度 {velocity}");
-        EditorGUILayout.LabelField("录制基础层", LayerText(data.body));
-        EditorGUILayout.LabelField("录制上身层", LayerText(data.upper));
-        EditorGUILayout.LabelField($"上身权重 {data.upperWeight:F3}    停步时间 {data.stopTime:F3}");
-        if (clip.version >= 7 && (MotionOf(data.body.current) == CharacterMotion.Locomotion ||
-            MotionOf(data.body.next) == CharacterMotion.Locomotion))
-            EditorGUILayout.LabelField($"方向 {data.direction:F2}    跑步 {data.runWeight:P0}    弧线 {data.arcWeight:F2}    步频 ×{data.gaitSpeed:F2}");
-        if (clip.version >= 3 && (CharacterMotionLayers.IsTurn(MotionOf(data.body.current)) ||
-            CharacterMotionLayers.IsTurn(MotionOf(data.body.next))))
-            EditorGUILayout.LabelField($"掉头采样进度 {data.turnTime:P0}");
-        if (original?.MissingHistory == true)
-            EditorGUILayout.HelpBox("绑定时已在混合；此段从首个稳定帧起可完整还原。", MessageType.Warning);
+        var sample = clip.frames[frame];
+        EditorGUILayout.LabelField($"源帧 {sample.sourceFrame}     {sample.time:F3} / {clip.Duration:F3} 秒");
+        if (changes.Count == 0) return;
+        using (new EditorGUILayout.HorizontalScope())
+        {
+            int previous = latestChange;
+            if (previous >= 0 && changes[previous].frame == frame) previous--;
+            int next = latestChange + 1;
+            using (new EditorGUI.DisabledScope(previous < 0))
+                if (GUILayout.Button("上一处切换")) Scrub(changes[previous].frame);
+            GUILayout.Label($"{latestChange + 1} / {changes.Count}", EditorStyles.centeredGreyMiniLabel, GUILayout.Width(80f));
+            using (new EditorGUI.DisabledScope(next >= changes.Count))
+                if (GUILayout.Button("下一处切换")) Scrub(changes[next].frame);
+        }
+        var change = changes[Math.Max(0, latestChange)];
+        string when = latestChange < 0 ? "首次切换" : change.frame == frame ? "当前切换" : "最近切换";
+        EditorGUILayout.LabelField($"{when} · 源帧 {clip.frames[change.frame].sourceFrame}    {change.text}", EditorStyles.wordWrappedLabel);
     }
 
-    // 从上方显示实际运动轨迹、当前坐标和角色朝向。
-    private void DrawTrack(StudyFrame data)
+    private void DrawMovement(StudyFrame sample)
     {
-        var rect = GUILayoutUtility.GetRect(80f, 85f, GUILayout.ExpandWidth(true));
+        var root = sample.pose[0];
+        var offset = Offset(sample);
+        Vector3 forward = inverseHeading * root.rotation * Vector3.forward;
+        float yawDelta = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+        EditorGUILayout.LabelField($"世界位置 {root.position:F3}    欧拉角 {root.rotation.eulerAngles:F1}°", EditorStyles.wordWrappedLabel);
+        EditorGUILayout.LabelField($"相对首帧位移 {offset:F3} m    朝向 {yawDelta:F1}°", EditorStyles.wordWrappedLabel);
+        var rect = GUILayoutUtility.GetRect(80f, 92f, GUILayout.ExpandWidth(true));
         if (Event.current.type != EventType.Repaint) return;
-        EditorGUI.DrawRect(rect, new Color(0.14f, 0.15f, 0.17f));
-        float scale = Mathf.Min((rect.width - 18f) / Mathf.Max(trackBounds.size.x, 0.25f),
-            (rect.height - 18f) / Mathf.Max(trackBounds.size.z, 0.25f));
-        Vector3 Project(Vector3 point) => rect.center + new Vector2(point.x - trackBounds.center.x, trackBounds.center.z - point.z) * scale;
+        EditorGUI.DrawRect(rect, new Color(0.12f, 0.14f, 0.17f));
+        float scale = Mathf.Min((rect.width - 40f) / Mathf.Max(bounds.size.x, 0.25f),
+            (rect.height - 40f) / Mathf.Max(bounds.size.z, 0.25f));
+        Vector3 Project(Vector3 p) => rect.center + new Vector2(p.x - bounds.center.x, bounds.center.z - p.z) * scale;
         for (int i = 0; i < track.Length; i++) projected[i] = Project(track[i]);
-        Vector3 point = Project(data.position);
-        Vector3 forward = data.rotation * Vector3.forward;
+        var point = Project(offset);
+        var dir = new Vector3(forward.x, -forward.z).normalized;
+        var side = new Vector3(-dir.y, dir.x);
         using (new Handles.DrawingScope(new Color(0.45f, 0.76f, 0.88f)))
+            if (projected.Length > 1) Handles.DrawAAPolyLine(2f, projected);
+        using (new Handles.DrawingScope(new Color(1f, 0.8f, 0.3f)))
         {
-            if (track.Length > 1) Handles.DrawAAPolyLine(2f, projected);
-            Handles.DrawLine(point, point + new Vector3(forward.x, -forward.z) * 8f);
+            Handles.DrawLine(point, point + dir * 14f);
+            Handles.DrawLine(point + dir * 14f, point + dir * 8f + side * 4f);
+            Handles.DrawLine(point + dir * 14f, point + dir * 8f - side * 4f);
         }
         EditorGUI.DrawRect(new Rect(point.x - 2f, point.y - 2f, 4f, 4f), Color.white);
     }
 
-    // 并排展示独立预览及其实际求值出的基础层状态。
-    private void DrawModel(string label, AnimationStudyPreview preview)
+    // 层权重与片段权重分别展示，不假设各层遮罩、混合模式或控制器布局。
+    private void DrawLayers(StudyFrame sample)
     {
-        using (new EditorGUILayout.VerticalScope(GUILayout.MinWidth(100)))
+        var names = clip.rigs[sample.rig].layers;
+        for (int i = 0; i < names.Length; i++)
         {
-            EditorGUILayout.LabelField(label, EditorStyles.boldLabel);
-            preview.Draw(GUILayoutUtility.GetRect(80f, 220f, GUILayout.ExpandWidth(true)), yaw);
-            var current = preview.ActualBody;
-            string status = Name(current.fullPathHash) + "  " + current.normalizedTime.ToString("F3");
-            if (preview.InTransition)
+            var layer = sample.layers[i];
+            EditorGUILayout.LabelField($"{names[i]}    层权重 {layer.weight:P1}", EditorStyles.boldLabel);
+            string state = $"状态 #{layer.current:X8}   状态时间 {layer.phase:F3} 周期";
+            if (layer.transition) state += $"  →  #{layer.next:X8}   {layer.nextPhase:F3} 周期   过渡 {layer.progress:P1}";
+            EditorGUILayout.LabelField(state, EditorStyles.wordWrappedMiniLabel);
+            if (layer.clips == null || layer.clips.Length == 0) continue;
+            var clips = new StringBuilder();
+            foreach (var motion in layer.clips)
             {
-                var next = preview.ActualNext;
-                status += $" → {Name(next.fullPathHash)}  {next.normalizedTime:F3}（过渡 {preview.Progress:P0}）";
+                if (clips.Length > 0) clips.Append("    ·    ");
+                if (motion.next) clips.Append("目标 ");
+                clips.Append(string.IsNullOrEmpty(motion.name) ? "未命名片段" : motion.name)
+                    .Append(' ').Append(motion.weight.ToString("P1"));
             }
-            EditorGUILayout.LabelField(status, EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField(clips.ToString(), EditorStyles.wordWrappedLabel);
         }
     }
 
-    // 在时间轴上选择相邻切换，或直接研究当前帧内某一条命令。
-    private void DrawEvents()
-    {
-        using (new EditorGUILayout.HorizontalScope())
-        {
-            int prior = SwitchEnd(frame - 1) - 1;
-            int next = SwitchEnd(frame);
-            using (new EditorGUI.DisabledScope(prior < clip.frames[clip.visibleStart].firstSwitch))
-                if (GUILayout.Button("上一处切换")) Select(prior);
-            using (new EditorGUI.DisabledScope(next >= clip.switches.Count))
-                if (GUILayout.Button("下一处切换")) Select(next);
-        }
-        DrawLatestSwitch();
-        if (selected < 0) return;
-        var entry = clip.switches[selected];
-        var command = entry.command;
-        string interruption = command.interrupted ? "，中断原过渡" : "";
-        EditorGUILayout.LabelField($"源帧 {entry.sourceFrame} · {Name(command.current)} → {(CharacterMotion)command.target}{interruption}");
-        EditorGUILayout.LabelField($"上次目标 {(CharacterMotion)command.previous}    起播 {command.phase:F3} 周期 / {command.offsetSeconds:F3} 秒    原缓入 {command.duration:F3} 秒");
-        if (original == null) return;
-        using (new EditorGUILayout.HorizontalScope())
-        {
-            fade = EditorGUILayout.FloatField("实验缓入（秒）", fade);
-            using (new EditorGUI.DisabledScope(!float.IsFinite(fade) || fade < 0f ||
-                selected < firstComparableSwitch))
-            {
-                if (GUILayout.Button("应用对照"))
-                {
-                    adjusted ??= new AnimationStudyPreview(clip);
-                    adjusted.ChangeFade(selected, fade, SourceFrame);
-                }
-            }
-            if (adjusted != null && GUILayout.Button("关闭对照"))
-            {
-                adjusted.Dispose();
-                adjusted = null;
-            }
-        }
-        if (selected < firstComparableSwitch)
-            EditorGUILayout.HelpBox("这次切入之前没有完整的稳定帧，无法单独对照其缓入。", MessageType.Info);
-    }
-
-    // 固定一行显示最近一次切换，同帧多条命令在弹出菜单内选择。
-    private void DrawLatestSwitch()
-    {
-        int latest = SwitchEnd(frame) - 1;
-        bool available = latest >= clip.frames[clip.visibleStart].firstSwitch;
-        var rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
-        using (new EditorGUI.DisabledScope(!available))
-        {
-            string label = available ? SwitchLabel(latest) : "尚无切换";
-            if (!GUI.Button(rect, label)) return;
-        }
-        int first = SwitchEnd(FrameOfSwitch(latest) - 1);
-        if (first == latest)
-        {
-            Select(latest);
-            return;
-        }
-        Pause();
-        var menu = new GenericMenu();
-        for (int i = first; i <= latest; i++)
-        {
-            int index = i;
-            menu.AddItem(new GUIContent($"{i - first + 1}. {SwitchLabel(i)}"), i == selected, () => Select(index));
-        }
-        menu.DropDown(rect);
-    }
-
-    // 在常驻行与选择菜单中显示同一组切入参数。
-    private string SwitchLabel(int index)
-    {
-        var command = clip.switches[index].command;
-        string mode = command.fading ? $"缓入 {command.duration:F3} 秒" : "直接切入";
-        return $"{(CharacterMotion)command.target}   {mode}   起播相位 {command.phase:F3}";
-    }
-
-    // 选择命令并暂停到对应帧，便于调整其缓入。
-    private void Select(int eventIndex)
-    {
-        if (eventIndex < 0 || eventIndex >= clip.switches.Count) return;
-        selected = eventIndex;
-        fade = clip.switches[selected].command.duration;
-        adjusted?.Dispose();
-        adjusted = null;
-        Scrub(FrameOfSwitch(eventIndex));
-    }
-
-    // 取得指定显示帧已包含的命令末端，负帧仅覆盖录制前历史。
-    private int SwitchEnd(int displayFrame)
-    {
-        if (displayFrame < 0) return clip.frames[clip.visibleStart].firstSwitch;
-        var source = clip.frames[clip.playbackFrames[displayFrame]];
-        return source.firstSwitch + source.switchCount;
-    }
-
-    // 在固定时间轴内二分查找第一次包含该命令的显示帧。
-    private int FrameOfSwitch(int eventIndex)
-    {
-        int left = 0, right = LastFrame;
-        while (left < right)
-        {
-            int mid = left + (right - left) / 2;
-            if (SwitchEnd(mid) <= eventIndex) left = mid + 1;
-            else right = mid;
-        }
-        return left;
-    }
-
-    // 格式化源动画器采样到的状态及过渡。
-    private string LayerText(StudyLayer layer)
-    {
-        string current = Name(layer.current) + "  " + layer.phase.ToString("F3");
-        return layer.transition ? $"{current} → {Name(layer.next)}  {layer.nextPhase:F3}（过渡 {layer.progress:P0}）" : current;
-    }
-
-    // 将控制器状态路径哈希映射为录像动作名。
-    private CharacterMotion MotionOf(int hash)
-    {
-        for (int i = 0; i < clip.states.Length; i++)
-            if (Animator.StringToHash(clip.states[i]) == hash) return (CharacterMotion)i;
-        return (CharacterMotion)(-1);
-    }
-
-    // 对未识别的状态保留源哈希。
-    private string Name(int hash)
-    {
-        var motion = MotionOf(hash);
-        return (int)motion >= 0 ? motion.ToString() : hash == 0 ? "无" : hash.ToString();
-    }
-
-    // 释放原始和实验两个展示实例。
-    public void Dispose()
-    {
-        original?.Dispose();
-        adjusted?.Dispose();
-    }
+    public void Dispose() => preview.Dispose();
 }

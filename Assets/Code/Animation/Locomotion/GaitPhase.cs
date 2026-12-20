@@ -1,55 +1,134 @@
 using UnityEngine;
 
-// 从上次实际求值的支撑曲线选脚。走跑和方向变化共用一个循环状态，无需手动推进相位。
+// 用上一帧实际支撑和主动作的脚部轨迹匹配交接点。仅切换时比较候选，循环不逐帧寻址。
 internal sealed class GaitPhase
 {
     private readonly float left, right;
     private readonly FootSupportChannels feet;
-    private bool? lastSupport;
+    private readonly CharacterAnimationSet settings;
+    private Vector2 support, trend;
+    private bool observed, leftStance;
 
-    // 两个接地点来自所有循环共用的导入参考。
-    internal GaitPhase(float left, float right, FootSupportChannels feet)
+    internal GaitPhase(float left, float right, FootSupportChannels feet, CharacterAnimationSet settings)
     {
         this.left = left;
         this.right = right;
         this.feet = feet;
+        this.settings = settings;
+        Reset();
     }
 
-    // 全身行为或动画器重绑时丢弃上一段运动的承重信息。
-    internal void Reset() => lastSupport = null;
+    internal void Reset()
+    {
+        observed = false;
+        leftStance = true;
+        support = trend = default;
+    }
 
-    // 腾空或双脚等权时保留最近一次有效支撑。
     internal void Observe()
     {
-        if (feet && Mathf.Abs(feet.leftSupport - feet.rightSupport) > 0.01f)
-            lastSupport = feet.leftSupport > feet.rightSupport;
+        if (!feet) return;
+        var current = new Vector2(feet.leftSupport, feet.rightSupport);
+        trend = observed ? current - support : Vector2.zero;
+        support = current;
+        observed = true;
+        if (Mathf.Abs(support.x - support.y) > 0.1f) leftStance = support.x > support.y;
     }
 
-    // 支撑曲线不明确时按公共周期判脚，兼容混合中的目标状态。
-    internal bool LeftSupports(AnimationPlayback playback)
+    // xy 为左右支撑，zw 为双脚的相对前后和横向位置。比较运动方向而非不同帧率下的速度值。
+    internal readonly struct Match
     {
-        if (feet && Mathf.Abs(feet.leftSupport - feet.rightSupport) > 0.1f)
-            return feet.leftSupport > feet.rightSupport;
-        var state = playback.ReadBase();
-        float phase;
-        if (state.Fading && state.Destination == CharacterMotion.Locomotion) phase = state.NextTime;
-        else if (state.Source == CharacterMotion.Locomotion) phase = state.Time;
-        else return lastSupport ?? true;
-        return Mathf.Repeat(phase - left, 1f) < Mathf.Repeat(right - left, 1f);
+        private readonly Vector4 pose, change;
+        private readonly bool hasTrack;
+        internal readonly bool Left;
+
+        internal Match(Vector4[] track, float time, bool leftSupport, Vector2? actual, Vector2 trend)
+        {
+            Left = leftSupport;
+            hasTrack = track != null;
+            pose = hasTrack ? Sample(track, time) : new Vector4(Left ? 1f : 0f, Left ? 0f : 1f, 0f, 0f);
+            change = hasTrack ? Slope(track, time) : Vector4.zero;
+            if (actual.HasValue)
+            {
+                pose.x = actual.Value.x;
+                pose.y = actual.Value.y;
+                if (Mathf.Abs(trend.x) > 0.01f) change.x = trend.x;
+                if (Mathf.Abs(trend.y) > 0.01f) change.y = trend.y;
+            }
+        }
+
+        private static Vector4 Sample(Vector4[] track, float t)
+        {
+            float index = Mathf.Clamp01(t) * (track.Length - 1);
+            int a = Mathf.Min(track.Length - 2, (int)index);
+            return Vector4.Lerp(track[a], track[a + 1], index - a);
+        }
+
+        private static Vector4 Slope(Vector4[] track, float t)
+        {
+            float step = 1f / (track.Length - 1);
+            return Sample(track, t + step) - Sample(track, t - step);
+        }
+
+        // 对撞脚、落地方向反转加罚；双支撑或腾空时以两脚相对位置打破平局。
+        internal float Cost(Vector4[] track, float time)
+        {
+            var delta = Sample(track, time) - pose;
+            var slope = Slope(track, time);
+            float score = delta.x * delta.x + delta.y * delta.y;
+            if (change.x * slope.x < -0.001f) score += 0.35f;
+            if (change.y * slope.y < -0.001f) score += 0.35f;
+            if (hasTrack)
+            {
+                score += 2f * (delta.z * delta.z + delta.w * delta.w);
+                if (change.z * slope.z + change.w * slope.w < -0.0001f) score += 0.25f;
+            }
+            return score;
+        }
     }
 
-    // 掉头在片尾前开始交接，优先按当前求值的承重脚接步，腾空或等权时才取片尾标记。
-    internal bool ExitSupport(bool fallback) =>
-        feet && Mathf.Abs(feet.leftSupport - feet.rightSupport) > 0.1f
-            ? feet.leftSupport > feet.rightSupport : fallback;
-
-    // 正常掉头按接地脚起步，打断特殊动作时接回当前承重段中点。
-    internal float Entry(bool interrupted, bool? exitLeft)
+    internal Match Capture(in MovementPose previous, AnimationPlayback playback)
     {
-        if (exitLeft.HasValue) return exitLeft.Value ? left : right;
-        if (!interrupted || !lastSupport.HasValue) return left;
-        float contact = lastSupport.Value ? left : right;
-        float next = lastSupport.Value ? right : left;
-        return Mathf.Repeat(contact + 0.5f * Mathf.Repeat(next - contact, 1f), 1f);
+        CharacterMotion motion = CharacterMotion.Idle;
+        float time = 0f;
+        float weight = previous.GaitWeight;
+        if (previous.Stop.Weight > weight)
+        {
+            motion = previous.Stop.Motion;
+            time = previous.Stop.Time;
+            weight = previous.Stop.Weight;
+        }
+        if (previous.Turn.Weight > weight)
+        {
+            motion = previous.Turn.Motion;
+            time = previous.Turn.Time;
+        }
+        if (motion == CharacterMotion.Idle && previous.GaitWeight > 0f)
+        {
+            motion = previous.Gait.Representative;
+            time = playback.GaitPhase;
+            if (!observed || Mathf.Abs(support.x - support.y) < 0.1f)
+                leftStance = Mathf.Repeat(time - left, 1f) < Mathf.Repeat(right - left, 1f);
+        }
+        return new Match(settings.FootTrack(motion), time, leftStance, observed ? support : (Vector2?)null, trend);
+    }
+
+    // 只在步态重新显露或起步时定位一次。特殊动作交接匹配整圈，静止起步优先接地点。
+    internal float Entry(in MovementPose previous, in GaitBlend next, AnimationPlayback playback)
+    {
+        var match = Capture(previous, playback);
+        float contact = match.Left ? left : right;
+        var track = settings.FootTrack(next.Representative);
+        if (track == null || previous.Stop.Weight + previous.Turn.Weight <= 0f) return contact;
+        float best = float.PositiveInfinity, entry = contact;
+        for (int i = 0; i < track.Length - 1; i++)
+        {
+            float t = (float)i / (track.Length - 1);
+            float score = match.Cost(track, t);
+            if (score >= best) continue;
+            best = score;
+            entry = t;
+        }
+        return entry;
     }
 }

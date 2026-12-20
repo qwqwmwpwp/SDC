@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-// 移动混合树的速度标尺。动作和方向映射由控制器统一持有。
+// 移动混合树的速度标尺和共享脚步采样。动作和方向映射由控制器统一持有。
 [CreateAssetMenu(menuName = "SDC/Animation/Character Animation Set")]
 public sealed class CharacterAnimationSet : ScriptableObject
 {
@@ -29,6 +29,38 @@ public sealed class CharacterAnimationSet : ScriptableObject
 
     public DirectionalGaits walk;
     public RunningGaits run;
+
+    // 以动作编号直接索引，未使用的编号留空。每条轨迹包含相位 0 和 1 两个端点。
+    [Serializable]
+    private struct Track
+    {
+        public Vector4[] points;
+    }
+
+    [SerializeField, HideInInspector] private Track[] footTracks;
+
+    // 返回共享只读数据。xy 为双脚承重，zw 为左脚相对右脚的前后、横向距离（米）。
+    public Vector4[] FootTrack(CharacterMotion motion)
+    {
+        int index = (int)motion;
+        if (footTracks == null || (uint)index >= footTracks.Length) return null;
+        var points = footTracks[index].points;
+        return points != null && points.Length >= 2 ? points : null;
+    }
+
+#if UNITY_EDITOR
+    [SerializeField, HideInInspector] private string footTrackRevision;
+
+    public bool HasFootTracks(string revision) =>
+        revision == footTrackRevision && footTracks?.Length == CharacterMotionLayers.MotionCount;
+
+    // 一次替换完整的轨迹表，避免中途失败时混入不同版本的采样。
+    public void ReplaceFootTracks(string revision, Vector4[][] tracks)
+    {
+        footTracks = Array.ConvertAll(tracks, points => new Track { points = points });
+        footTrackRevision = revision;
+    }
+#endif
 
     // 导入与运行时使用同一套速度有效性检查。
     public void ValidateBindings()

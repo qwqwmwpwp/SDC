@@ -16,6 +16,8 @@ internal sealed class DeathAnimation
         if (!supported || previous != BodyStage.Standing || !playback.Bind(out _) || !playback.HasDeathIntro(motion))
             return;
 
+        // 无起势时保留最后一次实际混合的姿势，直接采样交给布娃娃。
+        if (playback.ClearMovement()) fade = 0f;
         // 两段起势均在触地前交接，奔跑时缩短起势以保留前冲。
         float speed = new Vector2(velocity.x, velocity.z).magnitude;
         releasePhase = Mathf.Lerp(0.28f, 0.13f, Mathf.InverseLerp(0f, 5f, speed));

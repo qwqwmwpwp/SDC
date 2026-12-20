@@ -44,15 +44,23 @@ internal sealed class MoveRules
             // 直线起停沿用原加减速。只有自由换向时，才根据相对新路线的残速增加抓地力。
             bool slowing = Vector3.Dot(previous, desired - previous) < 0f;
             float limit = slowing ? braking : acceleration;
-            if (freeInput)
+            if (freeInput && limit > 0f)
             {
                 // 用输入方向衡量偏离量，实际发力仍朝身体允许的方向，避免绕过朝向限制。
                 Vector3 direction = step.SurfaceDirection(target.Velocity);
                 float along = Vector3.Dot(previous, direction);
                 float lateral = (previous - direction * along).magnitude;
-                // 侧滑优先修正，迎面反向时保留更多制动惯性。额外加减速最多为原值的 80%。
-                float correction = 2f * (lateral + 0.4f * Mathf.Max(0f, -along));
+                float reverse = Mathf.Max(0f, -along);
+                // 普通过弯的抓地修正仍限制在原值的 80% 以内。
+                float correction = 2f * (lateral + 0.4f * reverse);
                 limit += Mathf.Min(correction, limit * 0.8f);
+                if (slowing && reverse > 0f)
+                {
+                    // 用速度与输入夹角的余弦平方加权，越接近正反向，制动越强。
+                    // 正反向时每秒按当前反向速度的 11 倍追加制动，默认满速前冲约 0.2 米。
+                    float weight = reverse * reverse / previous.sqrMagnitude;
+                    limit = Mathf.Max(limit, braking + 11f * reverse * weight);
+                }
             }
             float budget = limit * seconds;
             if (slowing && Vector3.Dot(previous, desired) < 0f)

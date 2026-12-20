@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-// 动作编号同时存入录像，已有编号保持不变。
+// 动作编号用于索引共享脚步数据，保留已有资源槽位。
 public enum CharacterMotion
 {
     Idle = 0, WalkForward = 1, WalkBackward = 2,
@@ -20,12 +20,24 @@ public enum CharacterMotion
 // 用显式列表对应预制体的标定顺序，编辑期和运行时共用同一映射。
 public static class CharacterMotionLayers
 {
-    public const int Base = 0, Upper = 1;
+    public const int Base = 0, Gait = 1, Stop = 2, Turn = 3, Upper = 4, Count = 5;
     public const string BaseName = "Base Layer", UpperName = "Upper Body";
     public const string StopTime = "RunStopTime", TurnTime = "RunTurnTime";
     public const string MoveX = "MoveX", MoveZ = "MoveZ", RunWeight = "RunWeight";
     public const string ArcWeight = "ArcWeight", GaitSpeed = "GaitSpeed";
     public static readonly int MotionCount = Enum.GetValues(typeof(CharacterMotion)).Length;
+
+    // 顺序即控制器从下到上的覆盖顺序，默认只显示基础层。
+    private static readonly (string name, CharacterMotion initial)[] Layers =
+    {
+        (BaseName, CharacterMotion.Idle),
+        ("Gait", CharacterMotion.Locomotion),
+        ("Stop", CharacterMotion.RunStopLeftFoot),
+        ("Turn", CharacterMotion.RunTurnLeftLeftFoot),
+        (UpperName, CharacterMotion.Aim)
+    };
+    public static string Name(int layer) => Layers[layer].name;
+    public static CharacterMotion Default(int layer) => Layers[layer].initial;
 
     private static readonly CharacterMotion[] Turns =
     {
@@ -46,7 +58,7 @@ public static class CharacterMotionLayers
     // 查找掉头标定槽。
     public static int TurnIndex(CharacterMotion motion) => Array.IndexOf(Turns, motion);
 
-    // 录像与导入器共用掉头分类。
+    // 运行时与导入器共用掉头分类。
     public static bool IsTurn(CharacterMotion motion) => TurnIndex(motion) >= 0;
 
     // 按共享的阶段标定读取具体全身片段。
@@ -55,15 +67,15 @@ public static class CharacterMotionLayers
     // 从控制器状态定位行为使用的标定槽。
     public static int BodyIndex(CharacterMotion motion) => Array.IndexOf(Body, motion);
 
-    // 旧的单片段步态与卧地死亡编号仅供历史录像解析。
-    public static bool IsRecordingOnly(CharacterMotion motion) =>
+    // 混合树子片段和保留槽位不单独对应 Animator 状态。
+    public static bool IsNonState(CharacterMotion motion) =>
         (motion >= CharacterMotion.WalkForward && motion <= CharacterMotion.RunArcRight) ||
         motion == CharacterMotion.DeathSupine || motion == CharacterMotion.DeathProne;
 
     public static bool IsDeathIntro(CharacterMotion motion) =>
         motion == CharacterMotion.DeathBack || motion == CharacterMotion.DeathFront;
 
-    public static bool Required(CharacterMotion motion) => !IsRecordingOnly(motion) &&
+    public static bool Required(CharacterMotion motion) => !IsNonState(motion) &&
         !IsDeathIntro(motion) && !IsStop(motion) && !IsTurn(motion);
 
     // 查询是否使用击倒和起身标定。
@@ -73,11 +85,17 @@ public static class CharacterMotionLayers
     public static bool IsStop(CharacterMotion motion) =>
         motion == CharacterMotion.RunStopLeftFoot || motion == CharacterMotion.RunStopRightFoot;
 
-    // 抵肩和抬起占上身，其余动作位于基础层。
-    public static int Layer(CharacterMotion motion) =>
-        motion == CharacterMotion.Aim || motion == CharacterMotion.RifleRaise ? Upper : Base;
+    // 循环、跑停和掉头各自推进，待机和非移动全身动作共用基础层。
+    public static int Layer(CharacterMotion motion)
+    {
+        if (motion == CharacterMotion.Locomotion) return Gait;
+        if (IsStop(motion)) return Stop;
+        if (IsTurn(motion)) return Turn;
+        if (motion == CharacterMotion.Aim || motion == CharacterMotion.RifleRaise) return Upper;
+        return Base;
+    }
 
-    // 以完整路径定位状态，防止不同层中的同名状态被误播。
-    internal static int StateHash(CharacterMotion motion) =>
-        Animator.StringToHash((Layer(motion) == Upper ? UpperName : BaseName) + "." + motion);
+    // 播放、预览和绑定检查共用完整状态路径。
+    public static int StateHash(CharacterMotion motion) =>
+        Animator.StringToHash(Name(Layer(motion)) + "." + motion);
 }

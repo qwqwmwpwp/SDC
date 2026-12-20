@@ -17,7 +17,7 @@ internal sealed class CharacterAnimation
     {
         this.pose = pose;
         playback = new AnimationPlayback(animator);
-        var phase = new GaitPhase(startPhase, rightContactPhase, animator.GetComponent<FootSupportChannels>());
+        var phase = new GaitPhase(startPhase, rightContactPhase, animator.GetComponent<FootSupportChannels>(), settings);
         locomotion = new LocomotionAnimation(playback, settings, phase, stops, turns);
     }
 
@@ -40,11 +40,19 @@ internal sealed class CharacterAnimation
         if ((dirty & AnimationChanges.Pose) != 0) pose.Set(constraints);
         if (changes.Reaction.HasValue) pose.Hit(changes.Reaction.Value);
 
-        var body = demand.Progress.Stage == BodyStage.Standing
-            ? locomotion.Select(frame)
-            : FullBodyAnimation.Request(demand.Progress, firstPose ? 0f : frame.Fade);
+        if (demand.Progress.Stage == BodyStage.Standing)
+        {
+            // 首次绑定已定位到待机，站立期间只需在退出全身动作时恢复基础层。
+            if (!firstPose && (dirty & AnimationChanges.Base) != 0)
+                playback.Submit(new AnimationPlaybackRequest(CharacterMotion.Idle, frame.Fade));
+            playback.Submit(locomotion.Select(frame));
+        }
+        else
+        {
+            bool covered = playback.ClearMovement();
+            playback.Submit(FullBodyAnimation.Request(demand.Progress, firstPose || covered ? 0f : frame.Fade));
+        }
         var overlay = AimAnimation.Sample(state.Phase);
-        playback.Submit(body);
         playback.Submit(overlay);
         pose.Apply(overlay.Weight, frame.Delta, firstPose ? 0f : frame.Fade);
         changes.Complete(demand, true);
@@ -55,6 +63,7 @@ internal sealed class CharacterAnimation
     internal void BeginDeath(Vector3 direction, BodyStage previous, bool supported, Vector3 velocity, float fade)
     {
         pose.Interrupt(PoseDemand.None);
+        locomotion.Reset();
         death = new DeathAnimation(playback, direction, previous, supported, velocity, fade);
     }
 

@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEditor.AssetImporters;
 using UnityEngine;
 
-// 统一基础层片段的左右脚绑定，并按导入依赖定位用于生成的源片段。
+// 统一基础层和移动各层的左右脚绑定，按导入依赖定位源片段。
 internal static class FootSupportClip
 {
     internal static readonly EditorCurveBinding Left = EditorCurveBinding.FloatCurve(

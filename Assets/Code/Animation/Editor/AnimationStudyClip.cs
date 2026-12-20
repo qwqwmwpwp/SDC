@@ -1,205 +1,299 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using UnityEditor;
+using System.IO.Compression;
+using System.Text;
 using UnityEngine;
 
-// 保存可独立加载的逐帧录像及原始动画资源的身份。
+// 预览只解析网格和材质子资源，姿势、蒙皮绑定及切换信息均随录像保存。
 [Serializable]
-internal sealed class AnimationStudyClip
+internal struct StudyAsset
 {
-    // 保留旧动作表，版本 7 起记录移动混合参数和步频。
-    private const int VersionFiveCount = (int)CharacterMotion.RifleRaise + 1;
-    public int version;
-    public string controllerGuid, controllerRevision, modelGuid, modelRevision;
-    public string[] states;
-    public Vector3 origin, modelOffset, modelScale;
-    public Quaternion heading, modelRotation;
-    public int visibleStart;
-    internal const int FrameRate = 30;
-    public int[] playbackFrames; // 每个 1/30 秒显示帧对应的最后一次已完成的源采样。
-    public List<StudyFrame> frames = new List<StudyFrame>(512);
-    public List<StudySwitch> switches = new List<StudySwitch>(64);
-    internal static readonly int StopTime = Animator.StringToHash(CharacterMotionLayers.StopTime);
-
-    internal static readonly int TurnTime = Animator.StringToHash(CharacterMotionLayers.TurnTime);
-
-    internal static readonly int RaiseTime = Animator.StringToHash(RifleRaiseMotion.TimeParameter);
-
-    // 从绑定的控制器和原始导入模型生成可搬迁的片段头。
-    internal static AnimationStudyClip Create(Transform root, Animator animator)
-    {
-        if (!root || !animator || !animator.transform.IsChildOf(root) || !animator.isInitialized ||
-            animator.layerCount != 2 || animator.GetLayerIndex(CharacterMotionLayers.UpperName) != 1 ||
-            animator.GetLayerIndex(CharacterMotionLayers.BaseName) != 0)
-            throw new InvalidOperationException("请选择运行中的角色根节点和使用 SDC 两层控制器的模型。");
-        var model = PrefabUtility.GetCorrespondingObjectFromOriginalSource(animator);
-        string modelPath = AssetDatabase.GetAssetPath(model);
-        // 运行时生成的角色可能没有预制体连接，当前角色的 Avatar 仍指向原始 FBX。
-        if ((string.IsNullOrEmpty(modelPath) || !(AssetImporter.GetAtPath(modelPath) is ModelImporter)) && animator.avatar)
-        {
-            modelPath = AssetDatabase.GetAssetPath(animator.avatar);
-            var source = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
-            model = source ? source.GetComponent<Animator>() : null;
-            if (!model || model.avatar != animator.avatar) modelPath = "";
-        }
-        string controllerPath = AssetDatabase.GetAssetPath(animator.runtimeAnimatorController);
-        if (string.IsNullOrEmpty(controllerPath) || string.IsNullOrEmpty(modelPath) ||
-            !(AssetImporter.GetAtPath(modelPath) is ModelImporter) ||
-            AssetDatabase.LoadAssetAtPath<GameObject>(modelPath).GetComponent<Animator>() != model)
-            throw new InvalidOperationException("模型需来自根节点带 Animator 的导入模型，控制器需为项目资源。");
-        var clip = new AnimationStudyClip
-        {
-            version = 7,
-            visibleStart = -1, states = new string[CharacterMotionLayers.MotionCount],
-            controllerGuid = AssetDatabase.AssetPathToGUID(controllerPath), modelGuid = AssetDatabase.AssetPathToGUID(modelPath),
-            controllerRevision = AssetDatabase.GetAssetDependencyHash(controllerPath).ToString(),
-            modelRevision = AssetDatabase.GetAssetDependencyHash(modelPath).ToString(),
-            modelOffset = Quaternion.Inverse(root.rotation) * (animator.transform.position - root.position),
-            modelScale = animator.transform.lossyScale, modelRotation = Quaternion.Inverse(root.rotation) * animator.transform.rotation
-        };
-        for (int i = 0; i < clip.states.Length; i++)
-        {
-            var motion = (CharacterMotion)i;
-            int layer = CharacterMotionLayers.Layer(motion);
-            clip.states[i] = animator.GetLayerName(layer) + "." + motion;
-            if (CharacterMotionLayers.Required(motion) && !animator.HasState(layer, Animator.StringToHash(clip.states[i])))
-                throw new InvalidOperationException("模型控制器缺少状态 " + clip.states[i]);
-        }
-        return clip;
-    }
-
-    // 验证文件结构与命令归属，拒绝无效索引和不可重演的时间轴。
-    internal void Validate()
-    {
-        int stateCount = version < 3 ? (int)CharacterMotion.Aim + 1 :
-            version == 3 ? (int)CharacterMotion.RunTurnRightRightFoot + 1 :
-            version == 4 ? (int)CharacterMotion.DeathProne + 1 :
-            version == 5 ? VersionFiveCount : states?.Length ?? 0;
-        if (version < 1 || version > 7 || states == null || states.Length != stateCount ||
-            stateCount > CharacterMotionLayers.MotionCount || (version == 6 && stateCount <= VersionFiveCount) ||
-            (version >= 7 && stateCount <= (int)CharacterMotion.Locomotion) ||
-            frames == null || visibleStart < 0 || visibleStart >= frames.Count || switches == null)
-            throw new InvalidDataException("片段版本或帧范围无效。");
-        for (int i = 0; i < states.Length; i++)
-        {
-            var motion = (CharacterMotion)i;
-            string layer = CharacterMotionLayers.Layer(motion) == 0 ? CharacterMotionLayers.BaseName : CharacterMotionLayers.UpperName;
-            if (states[i] != layer + "." + motion) throw new InvalidDataException("片段动作表与当前项目不兼容。");
-        }
-        int cursor = 0;
-        double priorTime = double.NegativeInfinity;
-        foreach (var frame in frames)
-        {
-            if (frame.firstSwitch != cursor || frame.switchCount < 0 || frame.switchCount > switches.Count - cursor ||
-                !double.IsFinite(frame.time) || frame.time < priorTime || !float.IsFinite(frame.delta) || frame.delta < 0f ||
-                !float.IsFinite(frame.speed) || !float.IsFinite(frame.upperWeight) || !float.IsFinite(frame.stopTime) ||
-                !float.IsFinite(frame.raiseTime) || frame.raiseTime < 0f || frame.raiseTime > 1f ||
-                !float.IsFinite(frame.turnTime) || frame.turnTime < 0f || frame.turnTime > 1f ||
-                (version >= 7 && (!float.IsFinite(frame.direction.sqrMagnitude) || !float.IsFinite(frame.runWeight) ||
-                    !float.IsFinite(frame.arcWeight) || !float.IsFinite(frame.gaitSpeed))) ||
-                !float.IsFinite(frame.position.sqrMagnitude) || !float.IsFinite(Quaternion.Dot(frame.rotation, frame.rotation)))
-                throw new InvalidDataException("片段时间或切换范围无效。");
-            cursor += frame.switchCount;
-            priorTime = frame.time;
-        }
-        if (cursor != switches.Count) throw new InvalidDataException("存在没有所属帧的切换。");
-        foreach (var entry in switches)
-        {
-            var cmd = entry.command;
-            if ((uint)cmd.target >= states.Length || (uint)cmd.previous >= states.Length ||
-                cmd.layer != CharacterMotionLayers.Layer((CharacterMotion)cmd.target) ||
-                !float.IsFinite(cmd.duration) || cmd.duration < 0f || !float.IsFinite(cmd.phase) || !float.IsFinite(cmd.offsetSeconds))
-                throw new InvalidDataException("切换命令参数无效。");
-        }
-        BuildOrCheckPlaybackFrames();
-    }
-
-    // 把最后一个不足一帧的区间也映射到显示帧，保留片尾状态和事件。
-    internal static int LastPlaybackFrame(double duration) =>
-        checked((int)Math.Ceiling(Math.Max(0d, duration) * FrameRate));
-
-    // 以可见起点为零建立固定时间格，旧录像按原时间戳迁移，已有索引逐项校验。
-    private void BuildOrCheckPlaybackFrames()
-    {
-        double start = frames[visibleStart].time;
-        int count = checked(LastPlaybackFrame(frames[frames.Count - 1].time - start) + 1);
-        bool create = playbackFrames == null || playbackFrames.Length == 0;
-        if (!create && playbackFrames.Length != count) throw new InvalidDataException("30 帧时间轴长度无效。");
-        var indices = create ? new int[count] : playbackFrames;
-        int source = visibleStart;
-        for (int i = 0; i < count; i++)
-        {
-            double time = (double)i / FrameRate;
-            while (source + 1 < frames.Count && (i == count - 1 || frames[source + 1].time - start <= time))
-                source++;
-            if (create) indices[i] = source;
-            else if (indices[i] != source) throw new InvalidDataException("30 帧时间轴与源采样不匹配。");
-        }
-        playbackFrames = indices;
-        if (version == 1) version = 2;
-    }
-
-    // 先写入同目录临时文件，再整体替换或创建目标文件。
-    internal void Save(string path)
-    {
-        string staging = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(staging, JsonUtility.ToJson(this));
-            if (File.Exists(path)) File.Replace(staging, path, null);
-            else File.Move(staging, path);
-        }
-        finally
-        {
-            if (File.Exists(staging)) File.Delete(staging);
-        }
-    }
+    public string guid;
+    public long id;
 }
 
-// 保存一层已经求值的状态、时间及过渡进度。
 [Serializable]
+internal sealed class StudyRenderer
+{
+    public int node, rootBone, shapeCount;
+    public bool skinned;
+    public int[] bones;
+    public StudyAsset mesh;
+    public StudyAsset[] materials;
+}
+
+[Serializable]
+internal sealed class StudyRig
+{
+    public string[] nodes, layers;
+    public int[] parents;
+    public StudyRenderer[] renderers;
+}
+
+internal struct StudyPose
+{
+    public Vector3 position, scale;
+    public Quaternion rotation;
+}
+
+internal struct StudyMotion
+{
+    public string name;
+    public float weight;
+    public bool next;
+}
+
 internal struct StudyLayer
 {
     public int current, next;
-    public float phase, nextPhase, progress;
+    public float weight, phase, nextPhase, progress;
     public bool transition;
-
-    // 一次性读取当前状态，并仅在过渡期间读取目标。
-    internal static StudyLayer Read(Animator animator, int layer)
-    {
-        var state = animator.GetCurrentAnimatorStateInfo(layer);
-        var result = new StudyLayer { current = state.fullPathHash, phase = state.normalizedTime, transition = animator.IsInTransition(layer) };
-        if (result.transition)
-        {
-            var target = animator.GetNextAnimatorStateInfo(layer);
-            result.next = target.fullPathHash;
-            result.nextPhase = target.normalizedTime;
-            result.progress = animator.GetAnimatorTransitionInfo(layer).normalizedTime;
-        }
-        return result;
-    }
+    public StudyMotion[] clips;
 }
 
-// 将录制的动作命令与原始提交帧关联，列表次序即帧内次序。
-[Serializable]
-internal struct StudySwitch
+// 0 号节点保存世界位置、旋转和缩放，其余节点存相对父级的局部 TRS。时间从首帧起算。
+internal sealed class StudyFrame
 {
-    public int sourceFrame;
-    public AnimationPlaybackCommand command;
-}
-
-// 保存一次画面采样及本次求值之前的命令范围。
-[Serializable]
-internal struct StudyFrame
-{
-    public int sourceFrame, firstSwitch, switchCount;
     public double time;
-    public float delta, speed, stopTime, turnTime, raiseTime, upperWeight;
-    public Vector2 direction;
-    public float runWeight, arcWeight, gaitSpeed;
-    public Vector3 position;
-    public Quaternion rotation;
-    public StudyLayer body, upper;
-    public bool Stable => !body.transition && !upper.transition && body.current != 0;
+    public int sourceFrame, rig;
+    public StudyPose[] pose;
+    public bool[] visible;
+    public float[] shapes;
+    public StudyLayer[] layers;
+}
+
+internal sealed class AnimationStudyClip
+{
+    internal readonly List<StudyRig> rigs = new List<StudyRig>();
+    internal readonly List<StudyFrame> frames = new List<StudyFrame>();
+    internal double Duration => frames.Count == 0 ? 0d : frames[frames.Count - 1].time;
+
+    // 仅消除首帧的水平朝向，不能抵消模型挂载时的俯仰和侧倾。
+    internal Quaternion InverseHeading
+    {
+        get
+        {
+            var forward = frames[0].pose[0].rotation * Vector3.forward;
+            forward.y = 0f;
+            return forward.sqrMagnitude < 1e-6f ? Quaternion.identity :
+                Quaternion.Inverse(Quaternion.LookRotation(forward));
+        }
+    }
+
+    // 某一帧的渲染数据无效时仍能保存之前的采样。先校验，再发布新布局和帧。
+    internal void Append(StudyRig layout, StudyFrame frame)
+    {
+        bool changed = rigs.Count == 0 || rigs[rigs.Count - 1] != layout;
+        if (changed) CheckRig(layout);
+        CheckFrame(layout, frame, Duration);
+        if (changed) rigs.Add(layout);
+        frame.rig = rigs.Count - 1;
+        frames.Add(frame);
+    }
+
+    // 文件头独立于控制器和动作编号。少量拓扑用 JSON，逐帧浮点值用无损压缩的二进制流。
+    internal const string Extension = "poseclip";
+    private const int Signature = 0x45534F50; // POSE
+    private const int Version = 1;
+
+    internal void Save(string path)
+    {
+        if (frames.Count == 0) throw new InvalidOperationException("录像尚无完整采样。");
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var header = new BinaryWriter(file, Encoding.UTF8, true))
+            {
+                header.Write(Signature);
+                header.Write(Version);
+                header.Flush();
+                using var gzip = new GZipStream(file, System.IO.Compression.CompressionLevel.Fastest, true);
+                using var output = new BinaryWriter(new BufferedStream(gzip, 65536));
+                output.Write(rigs.Count);
+                foreach (var rig in rigs)
+                {
+                    CheckRig(rig);
+                    byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(rig));
+                    output.Write(bytes.Length);
+                    output.Write(bytes);
+                }
+                output.Write(frames.Count);
+                foreach (var frame in frames) WriteFrame(output, frame);
+                output.Write(Signature);
+            }
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+    }
+
+    internal static AnimationStudyClip Load(string path)
+    {
+        using var file = File.OpenRead(path);
+        using var header = new BinaryReader(file, Encoding.UTF8, true);
+        if (header.ReadInt32() != Signature || header.ReadInt32() != Version)
+            throw new InvalidDataException("请选择新版 .poseclip 姿势录像。");
+        using var gzip = new GZipStream(file, CompressionMode.Decompress);
+        using var input = new BinaryReader(new BufferedStream(gzip, 65536));
+        var clip = new AnimationStudyClip();
+        int layouts = input.ReadInt32();
+        if (layouts < 1) throw new InvalidDataException("录像缺少骨架信息。");
+        for (int i = 0; i < layouts; i++)
+        {
+            int length = input.ReadInt32();
+            if (length <= 0 || length > 16 * 1024 * 1024) throw new InvalidDataException("骨架记录长度异常。");
+            byte[] bytes = input.ReadBytes(length);
+            if (bytes.Length != length) throw new EndOfStreamException();
+            var rig = JsonUtility.FromJson<StudyRig>(Encoding.UTF8.GetString(bytes));
+            CheckRig(rig);
+            clip.rigs.Add(rig);
+        }
+        int count = input.ReadInt32();
+        if (count < 1) throw new InvalidDataException("录像没有姿势采样。");
+        for (int i = 0; i < count; i++)
+        {
+            var frame = clip.ReadFrame(input);
+            CheckFrame(clip.rigs[frame.rig], frame, clip.Duration);
+            clip.frames.Add(frame);
+        }
+        if (input.ReadInt32() != Signature || input.BaseStream.ReadByte() != -1)
+            throw new InvalidDataException("录像结尾不完整或含多余数据。");
+        return clip;
+    }
+
+    private static void CheckRig(StudyRig rig)
+    {
+        if (rig?.nodes == null || rig.nodes.Length == 0 || rig.parents?.Length != rig.nodes.Length ||
+            rig.parents[0] != -1 || rig.layers == null || rig.renderers == null)
+            throw new InvalidDataException("录像骨架或动画层信息不完整。");
+        for (int i = 1; i < rig.nodes.Length; i++)
+            if ((uint)rig.parents[i] >= i) throw new InvalidDataException("录像骨骼父子关系无效。");
+        foreach (var part in rig.renderers)
+        {
+            if (part == null || (uint)part.node >= rig.nodes.Length || part.rootBone < -1 ||
+                part.rootBone >= rig.nodes.Length || part.bones == null || part.materials == null ||
+                (uint)part.shapeCount > 65535)
+                throw new InvalidDataException("录像的网格绑定无效。");
+            foreach (var bone in part.bones)
+                if (bone < -1 || bone >= rig.nodes.Length) throw new InvalidDataException("录像的蒙皮索引无效。");
+        }
+    }
+
+    private static int ShapeCount(StudyRig rig)
+    {
+        int count = 0;
+        foreach (var part in rig.renderers) count = checked(count + part.shapeCount);
+        return count;
+    }
+
+    private StudyRig Layout(int id) => (uint)id < rigs.Count ? rigs[id] :
+        throw new InvalidDataException("录像引用了未知骨架。");
+
+    private static void CheckFrame(StudyRig rig, StudyFrame frame, double previous)
+    {
+        if (!double.IsFinite(frame.time) || frame.time < previous || frame.pose.Length != rig.nodes.Length ||
+            frame.layers.Length != rig.layers.Length || frame.visible.Length != rig.renderers.Length ||
+            frame.shapes.Length != ShapeCount(rig))
+            throw new InvalidDataException($"源帧 {frame.sourceFrame} 的时间或姿势数量不一致。");
+        foreach (var pose in frame.pose)
+        {
+            float norm = Quaternion.Dot(pose.rotation, pose.rotation);
+            if (!float.IsFinite(pose.position.sqrMagnitude) || !float.IsFinite(pose.scale.sqrMagnitude) ||
+                !float.IsFinite(norm) || norm < 1e-8f) throw new InvalidDataException("录像包含无效骨骼姿势。");
+        }
+        foreach (var weight in frame.shapes)
+            if (!float.IsFinite(weight)) throw new InvalidDataException("录像包含无效表情权重。");
+        foreach (var layer in frame.layers)
+        {
+            if (!float.IsFinite(layer.phase) || !float.IsFinite(layer.nextPhase) ||
+                !float.IsFinite(layer.weight) || !float.IsFinite(layer.progress) || layer.clips.Length > 65535)
+                throw new InvalidDataException("录像包含无效的动画层信息。");
+            foreach (var motion in layer.clips)
+                if (!float.IsFinite(motion.weight)) throw new InvalidDataException("录像包含无效片段权重。");
+        }
+    }
+
+    private static void WriteFrame(BinaryWriter writer, StudyFrame frame)
+    {
+        writer.Write(frame.time);
+        writer.Write(frame.sourceFrame);
+        writer.Write(frame.rig);
+        foreach (var pose in frame.pose)
+        {
+            WriteVector(writer, pose.position);
+            var q = pose.rotation;
+            writer.Write(q.x);
+            writer.Write(q.y);
+            writer.Write(q.z);
+            writer.Write(q.w);
+            WriteVector(writer, pose.scale);
+        }
+        foreach (var visible in frame.visible) writer.Write(visible);
+        foreach (var value in frame.shapes) writer.Write(value);
+        foreach (var layer in frame.layers)
+        {
+            writer.Write(layer.current);
+            writer.Write(layer.next);
+            writer.Write(layer.weight);
+            writer.Write(layer.phase);
+            writer.Write(layer.nextPhase);
+            writer.Write(layer.progress);
+            writer.Write(layer.transition);
+            writer.Write((ushort)layer.clips.Length);
+            foreach (var motion in layer.clips)
+            {
+                writer.Write(motion.name ?? "");
+                writer.Write(motion.weight);
+                writer.Write(motion.next);
+            }
+        }
+    }
+
+    private StudyFrame ReadFrame(BinaryReader reader)
+    {
+        var frame = new StudyFrame { time = reader.ReadDouble(), sourceFrame = reader.ReadInt32(), rig = reader.ReadInt32() };
+        var rig = Layout(frame.rig);
+        frame.pose = new StudyPose[rig.nodes.Length];
+        for (int i = 0; i < frame.pose.Length; i++)
+        {
+            frame.pose[i].position = ReadVector(reader);
+            frame.pose[i].rotation = new Quaternion(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+            frame.pose[i].scale = ReadVector(reader);
+        }
+        frame.visible = new bool[rig.renderers.Length];
+        for (int i = 0; i < frame.visible.Length; i++) frame.visible[i] = reader.ReadBoolean();
+        frame.shapes = new float[ShapeCount(rig)];
+        for (int i = 0; i < frame.shapes.Length; i++) frame.shapes[i] = reader.ReadSingle();
+        frame.layers = new StudyLayer[rig.layers.Length];
+        for (int i = 0; i < frame.layers.Length; i++)
+        {
+            ref var layer = ref frame.layers[i];
+            layer.current = reader.ReadInt32();
+            layer.next = reader.ReadInt32();
+            layer.weight = reader.ReadSingle();
+            layer.phase = reader.ReadSingle();
+            layer.nextPhase = reader.ReadSingle();
+            layer.progress = reader.ReadSingle();
+            layer.transition = reader.ReadBoolean();
+            layer.clips = new StudyMotion[reader.ReadUInt16()];
+            for (int j = 0; j < layer.clips.Length; j++)
+                layer.clips[j] = new StudyMotion { name = reader.ReadString(), weight = reader.ReadSingle(), next = reader.ReadBoolean() };
+        }
+        return frame;
+    }
+
+    private static void WriteVector(BinaryWriter writer, Vector3 vector)
+    {
+        writer.Write(vector.x);
+        writer.Write(vector.y);
+        writer.Write(vector.z);
+    }
+
+    private static Vector3 ReadVector(BinaryReader reader) =>
+        new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
 }

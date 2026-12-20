@@ -13,113 +13,135 @@ public struct RunTurnTiming
         angleTimes.y < angleTimes.z && angleTimes.z < 1f;
 
     // 用中间 90° 估算稳定的旋转速率。按两侧标定斜率延伸到首尾，避免把准备和蹬离都挤进 0.5 秒。
-    internal float TimeAt(float fraction)
+    public float TimeAt(float fraction)
     {
         float slope = fraction < 0.5f ? angleTimes.y - angleTimes.x : angleTimes.z - angleTimes.y;
         return Mathf.Clamp01(angleTimes.y + (fraction - 0.5f) * 4f * slope);
     }
 }
 
-// 高速反向只登记起点，实际发生偏航后才选择左右和制动脚。
+// 高速反向先登记制动前的速度和朝向，等第一次真实偏航确定转向侧。
 internal sealed class ForwardRunTurn
 {
     private static readonly int TurnTime = Animator.StringToHash(CharacterMotionLayers.TurnTime);
     private readonly RunTurnTiming[] timings;
+    private readonly CharacterAnimationSet settings;
+    private ActionSample sample;
     private RunTurnTiming timing;
-    private CharacterMotion motion;
-    private Vector3 target, previous;
-    private float side, degrees, progress, stalled;
-    private float tailRate, tailSeconds;
-    internal bool Active => previous != Vector3.zero;
+    private Vector3 lastForward, travel;
+    private float speed, side, degrees, offset, stalled, braking, push;
+    internal bool Active => lastForward != Vector3.zero;
+    internal bool Braking => Active && push <= 0f;
 
-    // 四个标定按转向与制动脚排列。
-    internal ForwardRunTurn(RunTurnTiming[] timings) => this.timings = timings;
+    internal ForwardRunTurn(RunTurnTiming[] timings, CharacterAnimationSet settings)
+    {
+        this.timings = timings;
+        this.settings = settings;
+    }
 
-    // 清除未完成的转角与停滞计时。
     internal void Reset()
     {
-        previous = Vector3.zero;
-        side = degrees = progress = stalled = tailRate = tailSeconds = 0f;
+        lastForward = travel = Vector3.zero;
+        side = degrees = offset = stalled = braking = push = speed = 0f;
+        sample = default;
     }
 
-    // 仅接受近似直线前跑中的反向移动，横移和低速转身走普通混合。
-    internal void Consider(in AnimationFrame frame)
+    internal ActionSample Update(in AnimationFrame frame, bool allowed, bool running,
+        GaitPhase phase, in MovementPose previous, AnimationPlayback playback)
     {
-        Vector3 forward = frame.Motion.Forward;
-        Vector3 travel = forward * frame.Motion.ForwardSpeed +
-            Vector3.Cross(Vector3.up, forward) * frame.Motion.SideSpeed;
-        Vector3 direction = frame.Target.Velocity.normalized;
-        if (!frame.Straight || Vector3.Angle(forward, direction) < 150f ||
-            Vector3.Angle(travel, direction) < 150f) return;
-        Reset();
-        previous = forward;
-        target = direction;
-    }
-
-    // 按画面对应的实际偏航推进角度标定。反转和长时间受阻立即交还普通步态。
-    internal AnimationPlaybackRequest? Advance(in AnimationFrame frame, GaitPhase phase,
-        AnimationPlayback playback, out bool? exitLeft)
-    {
-        exitLeft = null;
-        Vector3 forward = frame.Motion.Forward;
-        if (Vector3.Angle(target, frame.Target.Velocity) > 35f)
+        if (Active && allowed)
         {
-            Reset();
-            return null;
-        }
-        float delta = Vector3.SignedAngle(previous, forward, Vector3.up);
-        if (side == 0f && Mathf.Abs(delta) >= 0.1f)
-        {
-            side = Mathf.Sign(delta);
-            int index = (side < 0f ? 0 : 2) + (phase.LeftSupports(playback) ? 1 : 0);
-            motion = CharacterMotionLayers.TurnAt(index);
-            if (timings == null || index >= timings.Length || !timings[index].IsValid() || !playback.Available(motion))
+            // 旧片段尚可见时，保留第二次制动的起点。等它退下后按已发生的角程切入。
+            if (side == 0f && sample.Weight > 0.05f)
             {
-                Reset();
-                return null;
+                sample.Release(frame.Delta, 1f);
+                return sample;
             }
-            timing = timings[index];
+            if (Advance(frame, phase, previous, playback)) return sample;
         }
-        stalled = side * delta > 0.001f ? 0f : stalled + frame.Delta;
-        if (side * delta < -0.1f || stalled >= 0.35f)
-        {
-            Reset();
-            return null;
-        }
-        if (side == 0f) return null;
-        previous = forward;
-        degrees += side * delta;
-        float remaining = Vector3.Angle(forward, frame.Target.Velocity);
-        // 用真实累计角程采样，输入方向略有变化时也不重算已播放部分。
-        float sample = timing.TimeAt(degrees / 180f);
-        if (remaining <= 2f)
-        {
-            exitLeft = phase.ExitSupport(timing.exitLeft);
-            // 交接帧也要写入源动作，避免下一帧一次跳过两帧的角程。
-            float previousSample = timing.TimeAt((degrees - side * delta) / 180f);
-            tailRate = Mathf.Clamp((sample - previousSample) / Mathf.Max(frame.Delta, 0.001f), 0f, 1.2f);
-            tailSeconds = ExitFade(frame.Fade);
-            progress = sample;
-            FadeOut(playback, 0f);
-            previous = Vector3.zero;
-            side = degrees = stalled = 0f;
-            return null;
-        }
-        progress = Mathf.Max(progress, sample);
-        return new AnimationPlaybackRequest(motion, frame.Fade * 1.4f, timeParameter: TurnTime, sample: progress);
+        lastForward = Vector3.zero;
+        if (sample.Weight > 0f) sample.Release(frame.Delta, frame.Speed / settings.run.forwardSpeed);
+        if (!allowed || !running) return sample;
+        Vector3 forward = frame.Motion.Forward;
+        Vector3 direction = frame.Target.Velocity.normalized;
+        Vector3 velocity = frame.Velocity;
+        if (Vector3.Angle(forward, direction) < 150f || Vector3.Angle(velocity, direction) < 150f)
+            return sample;
+        side = degrees = offset = stalled = braking = push = 0f;
+        lastForward = forward;
+        travel = velocity.normalized;
+        speed = velocity.magnitude;
+        return sample;
     }
 
-    // 掉头回到步态时为蹬离预留更长的交接时间，手动设为零时仍立即切换。
-    internal static float ExitFade(float fade) => fade * 1.5f;
-
-    // 淡出期间继续推进蹬离姿势，避免源动作停在最后一次角度采样上。
-    internal void FadeOut(AnimationPlayback playback, float dt)
+    private bool Advance(in AnimationFrame frame, GaitPhase phase, in MovementPose previous, AnimationPlayback playback)
     {
-        if (tailSeconds <= 0f) return;
-        // 随着步态接管逐渐减弱源片段的推进，避免淡出末尾仍在快速换脚。
-        tailSeconds -= dt;
-        progress = Mathf.Min(1f, progress + tailRate * dt);
-        tailRate *= Mathf.Exp(-dt / 0.12f);
-        playback.SetParameters(new AnimationPlaybackRequest(motion, timeParameter: TurnTime, sample: progress));
+        Vector3 forward = frame.Motion.Forward;
+        float delta = Vector3.SignedAngle(lastForward, forward, Vector3.up);
+        float error = Vector3.SignedAngle(forward, frame.Target.Velocity, Vector3.up);
+        float remaining = Mathf.Abs(error);
+        stalled = Mathf.Abs(delta) > 0.001f ? 0f : stalled + frame.Delta;
+        if (stalled > 0.35f || (side != 0f && side * delta < -0.1f)) return false;
+        if (side == 0f)
+        {
+            if (remaining < 90f) return false;
+            if (Mathf.Abs(delta) < 0.1f) return true;
+            side = Mathf.Sign(delta);
+            if (!Begin(Mathf.Abs(delta) / 180f, phase, previous, playback)) return false;
+        }
+        // 允许在同侧继续修正目标。反转时退出，正后方沿用运动规则的左右容差。
+        if (remaining > 2f && remaining < 177f && side * error < 0f) return false;
+        lastForward = forward;
+        degrees += Mathf.Max(0f, side * delta);
+        float fraction = Mathf.Clamp01(degrees / 180f);
+        float time = timing.TimeAt(fraction) + offset * (1f - Mathf.Clamp01(fraction * 2f));
+        sample.Advance(time, frame.Delta);
+
+        Vector3 velocity = frame.Velocity;
+        float oldSpeed = Vector3.Dot(velocity, travel);
+        float newSpeed = Vector3.Dot(velocity, frame.Target.Velocity.normalized);
+        // 两段进度各自单调。制动权重按原方向残速建立，脚下速度过零不会切回待机。
+        braking = Mathf.Max(braking, Mathf.Clamp01(1f - oldSpeed / speed));
+        float aligned = Mathf.Clamp01(1f - remaining / 90f);
+        float drive = Mathf.Clamp01(newSpeed / frame.Target.Velocity.magnitude);
+        push = Mathf.Max(push, aligned * drive);
+        sample.Weight = Mathf.SmoothStep(0f, 1f, braking) * (1f - Mathf.SmoothStep(0f, 1f, push));
+        if (remaining <= 2f || degrees >= 180f)
+        {
+            // 转正后剩余的蹬离姿势沿当前速率淡出，步态按实际加速接管。
+            lastForward = Vector3.zero;
+        }
+        return true;
+    }
+
+    // 同侧两段各比较标定起点附近的小窗口。入口偏移在前半转内平滑消除，不改变实际转角。
+    private bool Begin(float fraction, GaitPhase phase, in MovementPose previous, AnimationPlayback playback)
+    {
+        if (timings == null) return false;
+        var match = phase.Capture(previous, playback);
+        float best = float.PositiveInfinity;
+        int first = side < 0f ? 0 : 2;
+        for (int i = first; i < first + 2 && i < timings.Length; i++)
+        {
+            var candidate = timings[i];
+            var motion = CharacterMotionLayers.TurnAt(i);
+            if (!candidate.IsValid() || !playback.Available(motion)) continue;
+            float start = candidate.TimeAt(fraction);
+            var track = settings.FootTrack(motion);
+            for (int step = -2; step <= 2; step++)
+            {
+                float shift = step * 0.025f;
+                float entry = start + shift * (1f - Mathf.Clamp01(fraction * 2f));
+                if (entry < 0f || entry > 1f) continue;
+                float score = track != null ? match.Cost(track, entry) : (match.Left == (i % 2 == 1) ? 0f : 1f);
+                score += 0.04f * step * step;
+                if (score >= best) continue;
+                best = score;
+                timing = candidate;
+                offset = shift;
+                sample = new ActionSample(motion, TurnTime, Mathf.Max(0f, candidate.TimeAt(0f) + shift));
+            }
+        }
+        return float.IsFinite(best);
     }
 }

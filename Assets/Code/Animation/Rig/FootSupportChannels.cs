@@ -1,6 +1,6 @@
 using UnityEngine;
 
-// 由基础层动画片段写入支撑权重，足部作业直接读取同一次求值的动画流。
+// 支撑权重随基础、步态、跑停和掉头姿势一起混合，足部作业读取同一次求值的动画流。
 [DisallowMultipleComponent]
 public sealed class FootSupportChannels : MonoBehaviour
 {
