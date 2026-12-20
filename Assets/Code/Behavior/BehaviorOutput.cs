@@ -36,7 +36,6 @@ internal enum CapsuleDemand { Keep, Lower, Stand }
 internal readonly struct BehaviorOutput
 {
     internal readonly MotionTarget Motion;
-    internal readonly MotionRule Rule;
     internal readonly MovementRequest Request;
     internal readonly AnimationDemand Animation;
     internal readonly CapsuleDemand Capsule;
@@ -47,12 +46,11 @@ internal readonly struct BehaviorOutput
     internal static readonly BehaviorOutput Death = new BehaviorOutput(isDeath: true);
     private BehaviorOutput(bool isDeath) : this() => IsDeath = isDeath;
 
-    // 下身或全身提交可持续到下一轮的运动目标、规则和动作需求。
-    internal BehaviorOutput(AnimationDemand animation, MotionTarget motion = default, MotionRule rule = null,
+    // 下身或全身提交可持续到下一轮的运动目标及全身动作进度。
+    internal BehaviorOutput(AnimationDemand animation = default, MotionTarget motion = default,
         CapsuleDemand capsule = CapsuleDemand.Keep, bool usesAimCamera = false) : this()
     {
         Motion = motion;
-        Rule = rule;
         Request = default;
         Animation = animation;
         Capsule = capsule;
@@ -61,7 +59,7 @@ internal readonly struct BehaviorOutput
 
     // 单独占用上身时只报告上身姿态、镜头意愿及移动要求。
     internal BehaviorOutput(UpperAnimation upper, MovementRequest request, bool usesAimCamera)
-        : this(new AnimationDemand(default, upper), usesAimCamera: usesAimCamera)
+        : this(new AnimationDemand(upper), usesAimCamera: usesAimCamera)
     {
         Request = request;
     }

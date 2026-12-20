@@ -4,19 +4,18 @@ using UnityEngine;
 internal readonly struct BaseLayerSample
 {
     internal readonly CharacterMotion Source, Destination;
-    internal readonly float Time, NextTime, Blend;
+    internal readonly float Time, NextTime;
     internal readonly bool Fading;
 
     // 对应最近求值的当前片段与正在淡入的片段。
     internal BaseLayerSample(CharacterMotion source, float time, CharacterMotion destination,
-        float nextTime, bool fading, float blend)
+        float nextTime, bool fading)
     {
         Source = source;
         Time = time;
         Destination = destination;
         NextTime = nextTime;
         Fading = fading;
-        Blend = blend;
     }
 }
 
@@ -24,6 +23,11 @@ internal readonly struct BaseLayerSample
 internal sealed class AnimationPlayback
 {
     private const int Base = CharacterMotionLayers.Base, Upper = CharacterMotionLayers.Upper;
+    private static readonly int MoveX = Animator.StringToHash(CharacterMotionLayers.MoveX);
+    private static readonly int MoveZ = Animator.StringToHash(CharacterMotionLayers.MoveZ);
+    private static readonly int RunWeight = Animator.StringToHash(CharacterMotionLayers.RunWeight);
+    private static readonly int ArcWeight = Animator.StringToHash(CharacterMotionLayers.ArcWeight);
+    private static readonly int GaitSpeed = Animator.StringToHash(CharacterMotionLayers.GaitSpeed);
     private readonly Animator animator;
     private readonly int[] hashes = new int[CharacterMotionLayers.MotionCount];
     private readonly CharacterMotion[] previous = { CharacterMotion.Idle, CharacterMotion.Aim };
@@ -75,15 +79,27 @@ internal sealed class AnimationPlayback
         return true;
     }
 
-    // 在切入步态或选择承重脚时才读取 Animator，稳定播放期间不轮询过渡状态。
+    // 可选的停步和掉头状态缺失时继续使用基础混合。
+    internal bool Available(CharacterMotion motion) => animator.HasState(Base, hashes[(int)motion]);
+
+    // 只更新混合树参数，保持循环相位和上身速度独立。
+    internal void SetGait(in GaitBlend blend)
+    {
+        animator.SetFloat(MoveX, blend.Direction.x);
+        animator.SetFloat(MoveZ, blend.Direction.y);
+        animator.SetFloat(RunWeight, blend.Run);
+        animator.SetFloat(ArcWeight, blend.Arc);
+        animator.SetFloat(GaitSpeed, blend.Speed);
+    }
+
+    // 选脚或死亡交接时才读取基础层状态。
     internal BaseLayerSample ReadBase()
     {
         var source = animator.GetCurrentAnimatorStateInfo(Base);
         bool fading = animator.IsInTransition(Base);
         var next = fading ? animator.GetNextAnimatorStateInfo(Base) : default;
-        float progress = fading ? Mathf.Clamp01(animator.GetAnimatorTransitionInfo(Base).normalizedTime) : 0f;
         return new BaseLayerSample(MotionOf(source.fullPathHash), source.normalizedTime,
-            fading ? MotionOf(next.fullPathHash) : default, next.normalizedTime, fading, progress);
+            fading ? MotionOf(next.fullPathHash) : default, next.normalizedTime, fading);
     }
 
     // 未识别的控制器状态没有公共相位。
@@ -111,7 +127,13 @@ internal sealed class AnimationPlayback
         previous[layer] = request.Motion;
         sequences[layer] = request.Sequence;
         int hash = hashes[(int)request.Motion];
-        if (fade > 0f)
+        // 混合树周期随当前权重变化，按归一化相位进树，避免依赖单片段秒数缓存。
+        if (fade > 0f && request.Motion == CharacterMotion.Locomotion)
+        {
+            float sourceLength = animator.GetCurrentAnimatorStateInfo(layer).length;
+            animator.CrossFade(hash, fade / Mathf.Max(0.01f, sourceLength), layer, request.Entry);
+        }
+        else if (fade > 0f)
             animator.CrossFadeInFixedTime(hash, fade, layer, request.OffsetSeconds);
         else
             animator.Play(hash, layer, request.Entry);

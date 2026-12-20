@@ -3,7 +3,7 @@ using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Animations.Rigging;
 
-// 在骨盆补偿之前捕获基础脚姿并把贴地目标接入后续的腿、脚约束。
+// 在骨盆补偿之前捕获基础脚姿，后续的双骨骼约束同时处理踝部位置和脚掌朝向。
 public sealed class FootGroundingConstraint : RigConstraint<FootGroundingJob, FootGroundingData, FootGroundingBinder>
 {
     // 提交本帧采样精度，仅在采样启停时使历史补偿失效。
@@ -21,50 +21,41 @@ public sealed class FootGroundingConstraint : RigConstraint<FootGroundingJob, Fo
     private void OnDisable()
     {
         SetInfluence(0f, false);
-        data.left.EnableTargets(false);
-        data.right.EnableTargets(false);
+        data.left.EnableTarget(false);
+        data.right.EnableTarget(false);
     }
 }
 
-// 保存单侧脚链、脚掌旋转和四个相对于踝骨的鞋底标定点。
+// 单侧脚链及其相对于踝骨的鞋底标定点。
 [Serializable]
 public struct GroundFootBinding
 {
     public TwoBoneIKConstraint leg;
-    public MultiRotationConstraint foot;
     public SolePoints sole;
 
-    // 检查目标与脚掌约束是否共同指向这一侧的有效骨链。
-    public bool IsValid()
-    {
-        return leg && foot && leg.IsValid() && foot.IsValid() && foot.data.constrainedObject == leg.data.tip &&
-            foot.data.sourceObjects[0].transform == leg.data.target && sole.IsValid();
-    }
+    public bool IsValid() => leg && leg.IsValid() && sole.IsValid();
 
-    // 只有探测器有可消费的平面才开放下游约束，实际接触权重由动画流写入。
-    internal void EnableTargets(bool available)
+    // 胶囊着地或骨盆仍在回正时开放目标，最终的接触与旋转权重由动画流写入。
+    internal void EnableTarget(bool available)
     {
-        float value = available ? 1f : 0f;
-        if (leg && leg.weight != value)
-            leg.weight = value;
-        if (foot && foot.weight != value)
-            foot.weight = value;
+        if (leg) leg.weight = available ? 1f : 0f;
     }
 }
 
-// 记录主点、前掌、脚尖与外侧点，在不同坐标空间使用相同的点对应关系。
+// 主点、前掌、脚尖与外侧点用于探测，脚跟只参与高度判断，不增加物理查询。
 [Serializable]
 public struct SolePoints
 {
-    public Vector3 anchor, forefoot, toe, outside;
+    public Vector3 anchor, heel, forefoot, toe, outside;
 
     // 检查鞋底纵向和侧向能否确定平面。
     public bool IsValid() => Vector3.Cross(forefoot - anchor, outside - forefoot).sqrMagnitude > 1e-9f;
 
-    // 用同一矩阵转换四个鞋底点。
+    // 用同一矩阵转换全部鞋底点。
     public SolePoints TransformBy(Matrix4x4 matrix) => new SolePoints
     {
-        anchor = matrix.MultiplyPoint3x4(anchor), forefoot = matrix.MultiplyPoint3x4(forefoot),
+        anchor = matrix.MultiplyPoint3x4(anchor), heel = matrix.MultiplyPoint3x4(heel),
+        forefoot = matrix.MultiplyPoint3x4(forefoot),
         toe = matrix.MultiplyPoint3x4(toe), outside = matrix.MultiplyPoint3x4(outside)
     };
 }
@@ -126,8 +117,9 @@ public sealed class FootGroundingBinder : AnimationJobBinder<FootGroundingJob, F
         var pelvis = job.pelvisState[0];
         data.probe.Prepare(job.frames, ref pelvis, ref data);
         job.pelvisState[0] = pelvis;
-        data.left.EnableTargets(job.frames[0].surfaceWeight > 0f);
-        data.right.EnableTargets(job.frames[1].surfaceWeight > 0f);
+        bool active = pelvis.appliedDrop > 0f || job.frames[0].Grounded;
+        data.left.EnableTarget(active);
+        data.right.EnableTarget(active);
     }
 
     // 随动画图释放该角色的脚部样本和骨盆状态。

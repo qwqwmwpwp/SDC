@@ -8,7 +8,7 @@ using UnityEngine;
 [Serializable]
 internal sealed class AnimationStudyClip
 {
-    // 第五版以抬起姿态结尾，之后仅追加状态的录像使用自带的动作表长度。
+    // 保留旧动作表，版本 7 起记录移动混合参数和步频。
     private const int VersionFiveCount = (int)CharacterMotion.RifleRaise + 1;
     public int version;
     public string controllerGuid, controllerRevision, modelGuid, modelRevision;
@@ -50,7 +50,7 @@ internal sealed class AnimationStudyClip
             throw new InvalidOperationException("模型需来自根节点带 Animator 的导入模型，控制器需为项目资源。");
         var clip = new AnimationStudyClip
         {
-            version = CharacterMotionLayers.MotionCount == VersionFiveCount ? 5 : 6,
+            version = 7,
             visibleStart = -1, states = new string[CharacterMotionLayers.MotionCount],
             controllerGuid = AssetDatabase.AssetPathToGUID(controllerPath), modelGuid = AssetDatabase.AssetPathToGUID(modelPath),
             controllerRevision = AssetDatabase.GetAssetDependencyHash(controllerPath).ToString(),
@@ -76,8 +76,9 @@ internal sealed class AnimationStudyClip
             version == 3 ? (int)CharacterMotion.RunTurnRightRightFoot + 1 :
             version == 4 ? (int)CharacterMotion.DeathProne + 1 :
             version == 5 ? VersionFiveCount : states?.Length ?? 0;
-        if (version < 1 || version > 6 || states == null || states.Length != stateCount ||
+        if (version < 1 || version > 7 || states == null || states.Length != stateCount ||
             stateCount > CharacterMotionLayers.MotionCount || (version == 6 && stateCount <= VersionFiveCount) ||
+            (version >= 7 && stateCount <= (int)CharacterMotion.Locomotion) ||
             frames == null || visibleStart < 0 || visibleStart >= frames.Count || switches == null)
             throw new InvalidDataException("片段版本或帧范围无效。");
         for (int i = 0; i < states.Length; i++)
@@ -95,6 +96,8 @@ internal sealed class AnimationStudyClip
                 !float.IsFinite(frame.speed) || !float.IsFinite(frame.upperWeight) || !float.IsFinite(frame.stopTime) ||
                 !float.IsFinite(frame.raiseTime) || frame.raiseTime < 0f || frame.raiseTime > 1f ||
                 !float.IsFinite(frame.turnTime) || frame.turnTime < 0f || frame.turnTime > 1f ||
+                (version >= 7 && (!float.IsFinite(frame.direction.sqrMagnitude) || !float.IsFinite(frame.runWeight) ||
+                    !float.IsFinite(frame.arcWeight) || !float.IsFinite(frame.gaitSpeed))) ||
                 !float.IsFinite(frame.position.sqrMagnitude) || !float.IsFinite(Quaternion.Dot(frame.rotation, frame.rotation)))
                 throw new InvalidDataException("片段时间或切换范围无效。");
             cursor += frame.switchCount;
@@ -193,6 +196,8 @@ internal struct StudyFrame
     public int sourceFrame, firstSwitch, switchCount;
     public double time;
     public float delta, speed, stopTime, turnTime, raiseTime, upperWeight;
+    public Vector2 direction;
+    public float runWeight, arcWeight, gaitSpeed;
     public Vector3 position;
     public Quaternion rotation;
     public StudyLayer body, upper;

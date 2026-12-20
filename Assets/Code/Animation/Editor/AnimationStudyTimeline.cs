@@ -116,6 +116,9 @@ internal sealed class AnimationStudyTimeline : IDisposable
         EditorGUILayout.LabelField("录制基础层", LayerText(data.body));
         EditorGUILayout.LabelField("录制上身层", LayerText(data.upper));
         EditorGUILayout.LabelField($"上身权重 {data.upperWeight:F3}    停步时间 {data.stopTime:F3}");
+        if (clip.version >= 7 && (MotionOf(data.body.current) == CharacterMotion.Locomotion ||
+            MotionOf(data.body.next) == CharacterMotion.Locomotion))
+            EditorGUILayout.LabelField($"方向 {data.direction:F2}    跑步 {data.runWeight:P0}    弧线 {data.arcWeight:F2}    步频 ×{data.gaitSpeed:F2}");
         if (clip.version >= 3 && (CharacterMotionLayers.IsTurn(MotionOf(data.body.current)) ||
             CharacterMotionLayers.IsTurn(MotionOf(data.body.next))))
             EditorGUILayout.LabelField($"掉头采样进度 {data.turnTime:P0}");

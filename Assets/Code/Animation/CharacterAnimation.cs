@@ -1,34 +1,10 @@
 using UnityEngine;
 
-// 在同一个物理快照上冻结地面动画所需的连续参数和本帧过渡设置。
-internal readonly struct AnimationFrame
-{
-    internal readonly MotionSnapshot Motion;
-    internal readonly Vector3 Velocity, Forward;
-    internal readonly float Speed, Delta, Fade, TurnTime, Resistance;
-
-    // 位移速度使用米每秒，时间参数统一使用秒。
-    internal AnimationFrame(MotionSnapshot motion, Vector3 velocity, Vector3 forward,
-        float delta, float fade, float turnTime, float resistance)
-    {
-        Motion = motion;
-        Velocity = velocity;
-        Forward = forward;
-        Speed = velocity.magnitude;
-        Delta = delta;
-        Fade = fade;
-        TurnTime = turnTime;
-        Resistance = resistance;
-    }
-}
-
 // 按已组合的动画需求分发基础动作和约束，各模块通过同一个播放器提交。
 internal sealed class CharacterAnimation
 {
     private readonly AnimationPlayback playback;
-    private readonly FreeLocomotionAnimation free;
-    private readonly AimLocomotionAnimation directional;
-    private readonly GaitPhase phase;
+    private readonly LocomotionAnimation locomotion;
     private readonly CharacterRigPose pose;
     private readonly CharacterAnimationDemand changes = new CharacterAnimationDemand();
     private DeathAnimation death;
@@ -36,15 +12,13 @@ internal sealed class CharacterAnimation
     internal bool Presented => submittedFrame == Time.frameCount && playback.CanSubmit;
 
     // 模块按角色实例持有运行历史，共用只读标定与地面相位。
-    internal CharacterAnimation(Animator animator, CharacterAnimationSet settings, float[] durations,
+    internal CharacterAnimation(Animator animator, CharacterAnimationSet settings,
         float startPhase, float rightContactPhase, RunStopTiming[] stops, RunTurnTiming[] turns, CharacterRigPose pose)
     {
         this.pose = pose;
         playback = new AnimationPlayback(animator);
-        free = new FreeLocomotionAnimation(settings, stops, turns);
-        directional = new AimLocomotionAnimation(settings);
-        phase = new GaitPhase(durations, startPhase, rightContactPhase,
-            animator.GetComponent<FootSupportChannels>(), turns, playback.ReadBase);
+        var phase = new GaitPhase(startPhase, rightContactPhase, animator.GetComponent<FootSupportChannels>());
+        locomotion = new LocomotionAnimation(playback, settings, phase, stops, turns);
     }
 
     // 接管需求差异与重绑同步，始终从角色的同一份逻辑进度采样上身。
@@ -53,23 +27,22 @@ internal sealed class CharacterAnimation
     {
         if (reaction.HasValue) changes.React(reaction.Value);
         var dirty = changes.Compare(demand, out var constraints);
-        if ((constraints & PoseDemand.Feet) != 0)
-            pose.SelectFootSampling(position, local, local ? null : ObservationView.ReadPosition());
+        if ((constraints & (PoseDemand.Feet | PoseDemand.Hands)) != 0)
+            pose.SelectDetail(position, local ? null : ObservationView.ReadPosition());
         if (state.Interrupted && pose.WeaponMount) pose.WeaponMount.ClearKick();
         if (!playback.Bind(out bool firstPose))
         {
             changes.Complete(demand, false);
             return;
         }
-        if (firstPose)
-        {
-            phase.Reset();
-            dirty = AnimationChanges.All;
-        }
+        if (firstPose) dirty = AnimationChanges.All;
+        if ((dirty & AnimationChanges.Base) != 0) locomotion.Reset();
         if ((dirty & AnimationChanges.Pose) != 0) pose.Set(constraints);
         if (changes.Reaction.HasValue) pose.Hit(changes.Reaction.Value);
 
-        var body = SelectBase(demand, frame, (dirty & AnimationChanges.Base) != 0, firstPose);
+        var body = demand.Progress.Stage == BodyStage.Standing
+            ? locomotion.Select(frame)
+            : FullBodyAnimation.Request(demand.Progress, firstPose ? 0f : frame.Fade);
         var overlay = AimAnimation.Sample(state.Phase);
         playback.Submit(body);
         playback.Submit(overlay);
@@ -95,29 +68,6 @@ internal sealed class CharacterAnimation
         animator.enabled = false;
         if (animator.TryGetComponent<UnityEngine.Animations.Rigging.RigBuilder>(out var rig))
             rig.enabled = false;
-    }
-
-    // 仅把运动观测交给当前选定的地面模块，全身片段按行为提供的时钟定位。
-    private AnimationPlaybackRequest SelectBase(in AnimationDemand demand, in AnimationFrame frame,
-        bool enter, bool firstPose)
-    {
-        bool moving = frame.Speed > 0f;
-        switch (demand.Base)
-        {
-            case BaseAnimation.FreeLocomotion:
-                if (enter) free.Enter();
-                var observation = phase.Observe(free.NeedsFoot(moving));
-                return phase.Request(free.Select(observation, frame), frame.Fade, moving);
-            case BaseAnimation.DirectionalLocomotion:
-                if (enter) directional.Enter();
-                phase.Observe(false);
-                return phase.Request(directional.Select(frame.Motion, frame.Speed, frame.Delta), frame.Fade, moving);
-            case BaseAnimation.FullBody:
-                if (enter) phase.Reset();
-                return FullBodyAnimation.Request(demand.Progress, firstPose ? 0f : frame.Fade);
-            default:
-                throw new System.ArgumentOutOfRangeException(nameof(demand.Base));
-        }
     }
 
     // 停用后撤销全部姿态，重启时由完整行为需求恢复。

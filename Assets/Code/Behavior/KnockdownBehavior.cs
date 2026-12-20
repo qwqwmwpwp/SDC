@@ -7,7 +7,6 @@ internal sealed class KnockdownBehavior : InjuryBehavior
     private readonly System.Func<bool> canStand;
     private bool canRise;
     private readonly InjuryMotionTiming[] timings;
-    private readonly MotionRule brake;
     private BodyStage stage;
     private uint sequence;
     private InjuryMotionTiming Fall => InjuryMotionTiming.Read(timings, BodyStage.Falling, faceDown);
@@ -19,13 +18,12 @@ internal sealed class KnockdownBehavior : InjuryBehavior
         stage == BodyStage.GettingUp && Elapsed < Rise.duration;
     private float Elapsed => (float)(Time.timeAsDouble - started);
 
-    // 倒下至起身期间始终使用全身动作的制动规则。
-    internal KnockdownBehavior(CharacterCombatStats stats, InjuryMotionTiming[] timings, MotionRule brake,
+    // 倒下至起身期间保持零运动目标，由物理步统一制动。
+    internal KnockdownBehavior(CharacterCombatStats stats, InjuryMotionTiming[] timings,
         System.Func<bool> canStand)
     {
         this.stats = stats;
         this.timings = timings;
-        this.brake = brake;
         this.canStand = canStand;
     }
 
@@ -75,8 +73,8 @@ internal sealed class KnockdownBehavior : InjuryBehavior
         float duration = stage == BodyStage.GettingUp ? Rise.duration : Fall.duration;
         float time = stage == BodyStage.Grounded ? duration : Elapsed;
         var progress = new BodyProgress(stage, faceDown, sequence, time, duration);
-        var animation = new AnimationDemand(BaseAnimation.FullBody, progress: progress);
-        return new BehaviorOutput(animation, rule: brake, capsule: capsule);
+        var animation = new AnimationDemand(progress: progress);
+        return new BehaviorOutput(animation, capsule: capsule);
     }
 
     // 按累计时钟跨越倒地阶段，空间受阻时继续保持卧姿。

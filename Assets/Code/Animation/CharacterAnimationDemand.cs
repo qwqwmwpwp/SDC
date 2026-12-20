@@ -23,18 +23,18 @@ internal sealed class CharacterAnimationDemand
     internal void React(in ReactionDemand reaction) => Reaction = reaction;
 
     // 约束只随已选定的基础动作切换，不参与移动模式的选择。
-    private static PoseDemand PoseFor(BaseAnimation basis) =>
-        basis == BaseAnimation.FullBody ? PoseDemand.None : PoseDemand.Standing;
+    private static PoseDemand PoseFor(BodyStage stage) =>
+        stage == BodyStage.Standing ? PoseDemand.Standing : PoseDemand.None;
 
     // 将本帧最终需求与上次成功提交的通道逐项比较。
     internal AnimationChanges Compare(in AnimationDemand demand, out PoseDemand pose)
     {
-        pose = PoseFor(demand.Base);
+        pose = PoseFor(demand.Progress.Stage);
         if ((pose & PoseDemand.Reaction) == 0) Reaction = null;
         var changes = pending;
-        if (demand.Base != submitted.Base || !demand.Progress.SameAction(submitted.Progress))
+        if (!demand.Progress.SameAction(submitted.Progress))
             changes |= AnimationChanges.Base;
-        if (pose != PoseFor(submitted.Base)) changes |= AnimationChanges.Pose;
+        if (pose != PoseFor(submitted.Progress.Stage)) changes |= AnimationChanges.Pose;
         return changes;
     }
 

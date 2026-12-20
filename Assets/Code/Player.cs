@@ -9,7 +9,6 @@ public class Player : MonoBehaviour
     [SerializeField] private Animator modelAnimator;
     [UnityEngine.Serialization.FormerlySerializedAs("animationSet")]
     [SerializeField] private CharacterAnimationSet gaitSettings;
-    [SerializeField, HideInInspector] private float[] gaitDurations; // 按控制器状态顺序派生的片段时长（秒）。
     [SerializeField, HideInInspector] private float gaitStartPhase; // 参考步态的左脚接地相位。
     [SerializeField, HideInInspector] private float gaitRightContactPhase;
     [SerializeField, HideInInspector] private RunStopTiming[] runStops; // 按左右制动脚从控制器派生。
@@ -21,15 +20,18 @@ public class Player : MonoBehaviour
     [SerializeField, Min(0f)] private float walkSpeed = 2f;
     [SerializeField, Min(0f)] private float runSpeed = 5f;
     [SerializeField] private AimMovementSpeeds aimMovementSpeeds = new AimMovementSpeeds();
-    [SerializeField, Min(0f)] private float acceleration = 18f;
-    [SerializeField, Min(0f), Tooltip("移动减速度（米/秒²）。在可站稳的地面松手时作用于刚体实际沿面速度。")]
-    private float resistance = 6f;
+    [SerializeField, Min(0f)] private float acceleration = 14f;
+    [UnityEngine.Serialization.FormerlySerializedAs("resistance")]
+    [SerializeField, Min(0f)] private float braking = 12f;
+    [SerializeField, Min(0f)] private float directionalAcceleration = 22f;
+    [SerializeField, Min(0f)] private float directionalBraking = 20f;
+    [SerializeField, Min(0f)] private float directionalTurnRate = 540f;
     [SerializeField, Min(0f), Tooltip("脚下支撑能够抵消的沿坡重力加速度（米/秒²）。")]
     private float groundSupport = 6f;
+    [SerializeField, Min(0f), Tooltip("站稳后额外水平冲量的衰减率（米/秒²），独立于角色主动制动和坡面支撑。")]
+    private float externalDeceleration = 6f;
     [SerializeField, Min(0f)] private float turnRate = 360f;
     [SerializeField, Min(0f)] private float poseFadeTime = 0.12f;
-    [SerializeField, Min(0f), Tooltip("从直行混入单侧完整转向姿态的秒数，0 表示立即切换。")]
-    private float turnBlendTime = 0.12f;
 
     private readonly CharacterPlanHandoff handoff = new CharacterPlanHandoff();
     private BehaviorPlanner planner;
@@ -48,7 +50,7 @@ public class Player : MonoBehaviour
     private CharacterView view;
     private readonly CharacterPoseState poseState = new CharacterPoseState();
     private readonly MoveRules moveRules = new MoveRules();
-    private BehaviorOutput output; // 最后一次执行完成的结果，运动规则和目标一起交给固定步。
+    private BehaviorOutput output; // 最后一次执行完成的结果，运动目标持续到下一次交接。
 
     private CharacterObservation observation;
     internal bool RagdollActive => characterPhysics?.RagdollActive == true;
@@ -91,9 +93,9 @@ public class Player : MonoBehaviour
         characterPhysics = new CharacterPhysics(GetComponent<Rigidbody>(), ragdoll);
         posture = new CharacterPosture(GetComponent<CapsuleCollider>());
         stagger = new StaggerBehavior(health.Stats);
-        knockdown = new KnockdownBehavior(health.Stats, injuryTimings, moveRules.Brake, posture.CanStand);
+        knockdown = new KnockdownBehavior(health.Stats, injuryTimings, posture.CanStand);
         controls = new CharacterInputControl(inputPipelines);
-        var movement = new MoveBehavior(moveRules.Drive);
+        var movement = new MoveBehavior();
         stateMachine = new BehaviorStateMachine(movement);
         equipment = GetComponent<CharacterEquipment>();
         execution = new CharacterWeaponExecution(controls, stateMachine, equipment, health, WeaponMount, poseState);
@@ -112,7 +114,7 @@ public class Player : MonoBehaviour
         }
         if (!health.IsDead) controls.Enable();
         if (modelAnimator && gaitSettings)
-            characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, gaitDurations, gaitStartPhase,
+            characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, gaitStartPhase,
                 gaitRightContactPhase, runStops, runTurns, rigPose);
         else if (modelAnimator)
             Debug.LogError("模型缺少步态标定资源。", this);
@@ -214,8 +216,10 @@ public class Player : MonoBehaviour
     {
         poseState.Advance(output.Animation.Upper, interrupt, Time.deltaTime);
         if (characterAnimation == null) return;
-        var frame = new AnimationFrame(characterPhysics.ReadMotion(), output.Motion.Velocity,
-            characterPhysics.Forward, Time.deltaTime, poseFadeTime, turnBlendTime, resistance);
+        var motion = characterPhysics.ReadMotion();
+        float distance = output.Motion.Velocity == Vector3.zero
+            ? MoveRules.StoppingDistance(motion.SurfaceSpeed, braking, Time.fixedDeltaTime) : 0f;
+        var frame = new AnimationFrame(motion, output.Motion, distance, Time.deltaTime, poseFadeTime);
         characterAnimation.Apply(output.Animation, frame, poseState, reaction, transform.position,
             controls.Frame.HasLocalControl);
     }
@@ -268,15 +272,18 @@ public class Player : MonoBehaviour
         health.Die(Vector3.back);
     }
 
-    // 每个固定步重新读取支撑和实速，沿用最近一次提交的目标与规则，不消费帧末计划。
+    // 每个固定步重新读取支撑和实速，沿用最近一次提交的目标，不消费帧末计划。
     private void FixedUpdate()
     {
         // 生命结算可能晚于上次 Update。停止主动驱动和坡面补偿，保留引擎重力及碰撞。
         if (health.IsDead) return;
-        var step = characterPhysics.PrepareStep(Time.fixedDeltaTime, groundSupport);
-        // 首次行为交接前也按原来的零目标制动。
-        var rule = output.Rule ?? moveRules.Brake;
-        var change = rule(step, output.Motion, acceleration, resistance, turnRate);
+        var step = characterPhysics.PrepareStep(Time.fixedDeltaTime, groundSupport, externalDeceleration);
+        // 默认零目标同时覆盖首次行为交接前和击倒期间的地面制动。
+        bool directional = output.Motion.Mode == MovementMode.Directional;
+        var change = moveRules.Calculate(step, output.Motion,
+            directional ? directionalAcceleration : acceleration,
+            directional ? directionalBraking : braking,
+            directional ? directionalTurnRate : turnRate);
         characterPhysics.ApplyStep(step, change);
     }
 

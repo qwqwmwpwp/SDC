@@ -6,27 +6,124 @@ using UnityEngine.Animations.Rigging;
 // 在主线程地面探测与动画作业之间交换一只脚的几何、接触权重及采样有效期。
 public struct GroundFootFrame
 {
-    public SolePoints localSample, queriedWorld;
-    public Matrix4x4 worldToCharacter;
-    public Vector3 normal;
-    public float heightOffset; // A 点命中高度相对胶囊底部的有符号偏差，单位为米。
+    public SolePoints sole; // 上次求值、尚未经过 IK 的世界坐标鞋底。
+    public Vector3 queriedAnchor, normal;
+    internal Vector3 velocity;
+    internal Vector3 groundPoint, groundNormal; // 当前胶囊支撑面，仅在单脚样本不足时托起鞋底。
+    internal readonly bool Grounded => groundNormal.y > 0f;
+    private bool hasPose;
+    public Vector3 plantOffset; // 未混合的水平偏移，避免半承重时逐帧重复衰减。
+    public float plantLimit, baseY, maxHeight, clearance;
+    internal Vector3 correction; // 本帧实际施加的水平和竖直修正。
     public float surfaceWeight, contact, maxDrift, maxDrop;
-    public int generation;
+    public int generation, surfaceId;
     public bool captured;
 
-    // 忽略射线浮点舍入造成的微小误差，平地零偏差时直接输出基础动画。
-    public bool NeedsCorrection => surfaceWeight > 0f &&
-        (Mathf.Abs(heightOffset) > 0.00001f || (contact > 0f && normal != Vector3.up));
+    // 只检查主点的水平漂移，允许脚尖绕它滚动。
+    internal readonly bool InRange(Vector3 anchor)
+    {
+        Vector3 drift = anchor - queriedAnchor;
+        drift.y = 0f;
+        return drift.sqrMagnitude <= maxDrift * maxDrift;
+    }
+
+    internal void Capture(SolePoints current, float support, float dt)
+    {
+        velocity = hasPose && dt > 1e-5f ? (current.anchor - sole.anchor) / dt : Vector3.zero;
+        hasPose = true;
+
+        // 落脚初期少累积摆动速度，完全承重后保留世界接触点，离地时随支撑曲线释放。
+        if (surfaceWeight > 0f && plantLimit > 0f && contact > 0f && support > 0f)
+        {
+            Vector3 shift = plantOffset + (sole.anchor - current.anchor) * (contact * contact);
+            shift.y = 0f;
+            plantOffset = Vector3.ClampMagnitude(shift, plantLimit);
+        }
+        else
+            plantOffset = Vector3.zero;
+
+        // 主线程探测的是修正后的接触点。用同一个点检查漂移，避免转身时反复丢失支撑面。
+        correction = plantOffset * (support * surfaceWeight);
+        if (!InRange(current.anchor + correction))
+        {
+            surfaceWeight = 0f;
+            surfaceId = 0;
+            plantOffset = correction = Vector3.zero;
+        }
+        sole = current;
+        contact = support;
+        captured = true;
+        if (Grounded) correction.y = HeightOffset(current);
+    }
+
+    private readonly float HeightOffset(in SolePoints current)
+    {
+        // 落地、蹬地时鞋跟和前掌轮流承重。只消除最低点的穿地，不压平抬起的脚跟。
+        float lowest = Mathf.Min(current.heel.y, Mathf.Min(Mathf.Min(current.anchor.y, current.forefoot.y),
+            Mathf.Min(current.outside.y, current.toe.y))) - baseY;
+        // 胶囊的支撑面只用来托起脚，不用于下压、锁脚或旋转。
+        float floorLift = 0f;
+        if (surfaceWeight < 1f)
+        {
+            float depth = groundNormal.y >= FootGroundProbe.FlatNormalY
+                ? -lowest : Penetration(current, groundPoint, groundNormal);
+            floorLift = Mathf.Clamp(depth + clearance, 0f, maxHeight);
+        }
+        if (surfaceWeight <= 0f) return floorLift;
+
+        float height = SurfaceY(current.anchor + correction) + clearance - baseY;
+        float lift = 0f;
+        if (contact < 1f)
+        {
+            // 上坡时脚尖前方的地面可能比踝下更高，摆动脚也要留出这段空间。
+            lift = Mathf.Clamp(Penetration(current, queriedAnchor, normal) + clearance, 0f, maxHeight);
+        }
+        float planted = Mathf.Clamp(height + Mathf.Max(-lowest, -0.012f), -maxHeight, maxHeight);
+        return Mathf.Lerp(floorLift, Mathf.Lerp(lift, planted, contact), surfaceWeight);
+    }
+
+    // 沿法线取最深点，再换算成竖直抬脚距离。
+    private static float Penetration(in SolePoints foot, Vector3 point, Vector3 normal)
+    {
+        float Depth(Vector3 p) => Vector3.Dot(normal, point - p);
+        float depth = Mathf.Max(Mathf.Max(Depth(foot.anchor), Depth(foot.forefoot)),
+            Mathf.Max(Depth(foot.toe), Depth(foot.outside)));
+        return Mathf.Max(depth, Depth(foot.heel)) / normal.y;
+    }
+
+    // 仅对通过坡度检查的支撑面求值，法线竖直分量为正。
+    internal readonly float SurfaceY(Vector3 point)
+    {
+        Vector3 delta = point - queriedAnchor;
+        return queriedAnchor.y - (normal.x * delta.x + normal.z * delta.z) / normal.y;
+    }
+
+    // 忽略浮点舍入误差，平地且没有水平滑移时直接输出基础动画。
+    internal readonly bool NeedsCorrection => correction.sqrMagnitude > 1e-8f ||
+        (surfaceWeight > 0f && contact > 0f && normal != Vector3.up);
 }
 
 // 保存本角色骨盆已经施加的下降量和双向调整速度，供采样器与动画作业共享。
 public struct GroundPelvisState
 {
     public float appliedDrop; // 相对本帧基础动画的下降量，单位为米。
+    public float uphillDrop; // 由当前坡面和根节点的实际爬升量给出的下降目标下限。
     public float maxAdjustSpeed; // 米/秒。
+    public float response;
+
+    // 接近目标时平滑减速。向下跟随支撑脚更快，回正时缓和两脚交接引起的上下起伏。
+    internal void Adjust(float target, float dt)
+    {
+        float time = target > appliedDrop ? response * 0.5f : response;
+        float blend = time > 0f ? 1f - Mathf.Exp(-dt / time) : 1f;
+        float next = Mathf.Lerp(appliedDrop, target, blend);
+        appliedDrop = Mathf.MoveTowards(appliedDrop, next, maxAdjustSpeed * dt);
+        if (target == 0f && appliedDrop < 0.0001f) appliedDrop = 0f;
+    }
 }
 
 // 使用同一帧的基础姿势生成双足目标，并在细节 IK 之前一次调整骨盆。
+[Unity.Burst.BurstCompile]
 public struct FootGroundingJob : IWeightedAnimationJob
 {
     public ReadWriteTransformHandle pelvis;
@@ -43,34 +140,45 @@ public struct FootGroundingJob : IWeightedAnimationJob
     public void ProcessAnimation(AnimationStream stream)
     {
         float influence = jobWeight.Get(stream);
+        var state = pelvisState[0];
+        if (influence <= 0f)
+        {
+            left.Release(stream);
+            right.Release(stream);
+            state.appliedDrop = 0f;
+            pelvisState[0] = state;
+            // 主线程已在采样后清除 captured，本次未求值时不发布下一帧的脚位。
+            return;
+        }
+
         var l = frames[0];
         var r = frames[1];
-        l.contact = Mathf.Clamp01(leftSupport.Get(stream));
-        r.contact = Mathf.Clamp01(rightSupport.Get(stream));
-        l.captured = r.captured = influence > 0f;
-        var state = pelvisState[0];
-        bool needsCorrection = l.NeedsCorrection || r.NeedsCorrection;
-        // 即使已回到平地，也要在骨盆回正前保留两只有效脚的目标。
-        float weight = needsCorrection || state.appliedDrop > 0f ? influence : 0f;
-        float leftDrop = left.Prepare(stream, ref l, weight);
-        float rightDrop = right.Prepare(stream, ref r, weight);
-        float targetDrop = needsCorrection ? Mathf.Max(leftDrop, rightDrop) : 0f;
-        state.appliedDrop = influence > 0f ? Mathf.MoveTowards(state.appliedDrop, targetDrop,
-            state.maxAdjustSpeed * Mathf.Abs(stream.deltaTime)) : 0f;
-        if (state.appliedDrop > 0f)
-            pelvis.SetPosition(stream, pelvis.GetPosition(stream) + Vector3.down * state.appliedDrop);
-        pelvisState[0] = state;
+        Pose leftPose = left.Capture(stream, ref l, leftSupport.Get(stream));
+        Pose rightPose = right.Capture(stream, ref r, rightSupport.Get(stream));
         frames[0] = l;
         frames[1] = r;
+
+        // 即使已回到平地，也要在骨盆回正前保留两只有效脚的目标。
+        float weight = l.NeedsCorrection || r.NeedsCorrection || state.appliedDrop > 0f || state.uphillDrop > 0f
+            ? influence : 0f;
+        var lt = left.Prepare(stream, l, leftPose, weight);
+        var rt = right.Prepare(stream, r, rightPose, weight);
+        float drop = Mathf.Max(Mathf.Max(lt.drop, rt.drop), state.uphillDrop * weight);
+        state.Adjust(drop, Mathf.Abs(stream.deltaTime));
+        if (state.appliedDrop > 0f)
+            pelvis.SetPosition(stream, pelvis.GetPosition(stream) + Vector3.down * state.appliedDrop);
+        left.Commit(stream, lt, state.appliedDrop);
+        right.Commit(stream, rt, state.appliedDrop);
+        pelvisState[0] = state;
     }
 }
 
-// 将一侧鞋底贴合支撑面，交给既有双骨骼 IK 定位、脚掌约束定向。
+// 腿部在骨盆受击偏移之后求解。同一个双骨骼约束分别控制踝部位置和接触时的贴坡旋转。
 public struct GroundLegJob
 {
     private ReadOnlyTransformHandle thigh, calf, ankle;
     private ReadWriteTransformHandle goal;
-    private FloatProperty legWeight, footWeight;
+    private FloatProperty legWeight, rotationWeight;
     private SolePoints sole;
 
     // 绑定单侧骨链，并将该侧鞋底标定点换算为模型实际尺度。
@@ -84,61 +192,118 @@ public struct GroundLegJob
             calf = ReadOnlyTransformHandle.Bind(animator, leg.mid),
             ankle = ReadOnlyTransformHandle.Bind(animator, leg.tip),
             goal = ReadWriteTransformHandle.Bind(animator, leg.target),
-            legWeight = BindWeight(animator, binding.leg), footWeight = BindWeight(animator, binding.foot),
+            legWeight = FloatProperty.BindCustom(animator,
+                ConstraintsUtils.ConstructCustomPropertyName(binding.leg, "m_Weight")),
+            rotationWeight = FloatProperty.Bind(animator, binding.leg,
+                ((ITwoBoneIKConstraintData)leg).targetRotationWeightFloatProperty),
             sole = points
         };
     }
 
-    // 绑定包内已计算过 Rig 层权重的同名动画流属性。
-    private static FloatProperty BindWeight(Animator animator, Component constraint) =>
-        FloatProperty.BindCustom(animator, ConstraintsUtils.ConstructCustomPropertyName(constraint, "m_Weight"));
+    internal void Release(AnimationStream stream) => legWeight.Set(stream, 0f);
 
-    // 捕获 IK 前鞋底位置，校验上一帧探测范围，输出同一目标所需的踝部姿势和骨盆下降量。
-    public float Prepare(AnimationStream stream, ref GroundFootFrame frame, float influence)
+    internal Pose Capture(AnimationStream stream, ref GroundFootFrame frame, float support)
     {
-        ankle.GetGlobalTR(stream, out Vector3 anklePosition, out Quaternion ankleRotation);
-        var current = sole.TransformBy(Matrix4x4.TRS(anklePosition, ankleRotation, Vector3.one));
-        frame.localSample = current.TransformBy(frame.worldToCharacter);
-        float weight = influence * frame.surfaceWeight;
-        if (weight > 0f && Drifted(current, frame.queriedWorld, frame.maxDrift))
-        {
-            weight = 0f;
-            frame.surfaceWeight = 0f;
-        }
-        float positionWeight = weight * legWeight.Get(stream);
+        ankle.GetGlobalTR(stream, out Vector3 position, out Quaternion rotation);
+        frame.Capture(sole.TransformBy(Matrix4x4.TRS(position, rotation, Vector3.one)),
+            Mathf.Clamp01(support), Mathf.Abs(stream.deltaTime));
+        return new Pose(position, rotation);
+    }
+
+    internal struct Target
+    {
+        internal Vector3 position, hip, ankle;
+        internal Quaternion rotation;
+        internal float weight, drop;
+        internal LegBend bend;
+    }
+
+    internal Target Prepare(AnimationStream stream, in GroundFootFrame frame, Pose pose, float influence)
+    {
+        // 即使摆动脚没有可靠地面，也要抵消另一侧带来的骨盆下降。
+        float positionWeight = influence * legWeight.Get(stream);
         legWeight.Set(stream, positionWeight);
-        footWeight.Set(stream, weight * frame.contact * footWeight.Get(stream));
-        if (weight <= 0f)
-            return 0f;
+        if (positionWeight <= 0f)
+            return default;
 
-        // 两个目标都有同一竖直高差，接触权重只混合绕鞋底主点贴坡产生的偏移。
-        Quaternion rotation = Quaternion.FromToRotation(Vector3.up, frame.normal) * ankleRotation;
-        Vector3 heightOffset = Vector3.up * frame.heightOffset;
-        Vector3 supportTarget = current.anchor + heightOffset - rotation * sole.anchor;
-        goal.SetGlobalTR(stream, Vector3.Lerp(anklePosition + heightOffset, supportTarget, frame.contact), rotation);
-        if (frame.contact <= 0f)
-            return 0f;
-
+        // TwoBoneIK 会将旋转权重乘以总权重，这里只写接触曲线。
+        float contact = frame.contact * frame.surfaceWeight;
+        rotationWeight.Set(stream, contact);
+        Quaternion rotation = contact > 0f ? Quaternion.FromToRotation(Vector3.up, frame.normal) * pose.rotation : pose.rotation;
+        Vector3 pivotOffset = pose.rotation * sole.anchor - rotation * sole.anchor;
         Vector3 hip = thigh.GetPosition(stream);
         Vector3 knee = calf.GetPosition(stream);
-        float reach = Vector3.Distance(hip, knee) + Vector3.Distance(knee, anklePosition);
-        // 骨盆仍按原有的支撑目标和接触权重计算下降量。
-        Vector3 delta = hip - Vector3.Lerp(anklePosition, supportTarget, positionWeight * frame.contact);
+        var target = new Target
+        {
+            hip = hip, ankle = pose.position, weight = positionWeight, rotation = rotation,
+            position = pose.position + frame.correction + pivotOffset * contact,
+            bend = new LegBend(knee - hip, pose.position - knee, thigh.GetLocalScale(stream), thigh.GetRotation(stream))
+        };
+        if (contact <= 0f) return target;
+        float reach = target.bend.Reach;
+        Vector3 delta = hip - Vector3.Lerp(pose.position, target.position, positionWeight);
         float horizontalSquared = delta.x * delta.x + delta.z * delta.z;
         float verticalReach = Mathf.Sqrt(Mathf.Max(0f, reach * reach - horizontalSquared));
-        return Mathf.Clamp(delta.y - verticalReach, 0f, frame.maxDrop);
+        target.drop = Mathf.Clamp(delta.y - verticalReach, 0f, frame.maxDrop);
+        return target;
     }
 
-    // 在快速迈步或转身后淘汰已经离开原水平采样范围的平面。
-    private static bool Drifted(SolePoints now, SolePoints previous, float limit)
+    // 骨盆的实际位移受速度限制。等两腿共用的下降量确定后，再换算给双骨骼求解器的目标。
+    internal void Commit(AnimationStream stream, in Target target, float drop)
     {
-        float squared = limit * limit;
-        return HorizontalSquared(now.anchor - previous.anchor) > squared ||
-            HorizontalSquared(now.forefoot - previous.forefoot) > squared ||
-            HorizontalSquared(now.toe - previous.toe) > squared ||
-            HorizontalSquared(now.outside - previous.outside) > squared;
+        if (target.weight <= 0f) return;
+        Vector3 displacement = Vector3.down * drop;
+        Vector3 offset = Vector3.Lerp(target.ankle + displacement, target.position, target.weight)
+            - (target.hip + displacement);
+        Vector3 correction = target.bend.Correction(offset);
+        goal.SetGlobalTR(stream, target.position + correction / target.weight, target.rotation);
+    }
+}
+
+// 动画对大腿做横向缩放时，膝盖弯曲也会改变小腿的世界长度。
+// 在腿的弯曲平面内求真实角度，再把同一角度换算成 TwoBoneIK 采用的定长三角形。
+internal readonly struct LegBend
+{
+    internal readonly float Reach;
+    private readonly float thigh, calfSquared, along, across, lateralScale, straightSquared;
+
+    internal LegBend(Vector3 upper, Vector3 lower, Vector3 scale, Quaternion rotation) : this()
+    {
+        thigh = upper.magnitude;
+        calfSquared = lower.sqrMagnitude;
+        Reach = thigh + Mathf.Sqrt(calfSquared);
+        if (thigh < 1e-5f || calfSquared < 1e-8f || scale.x <= 0f || scale.y <= 0f || scale.z <= 0f ||
+            (Mathf.Abs(scale.x - scale.y) + Mathf.Abs(scale.x - scale.z) < 1e-4f)) return;
+
+        Vector3 axis = upper / thigh;
+        along = Vector3.Dot(axis, lower);
+        Vector3 side = lower - along * axis;
+        across = side.magnitude;
+        if (across < 1e-5f) return;
+        var inverse = Quaternion.Inverse(rotation);
+        var reciprocal = new Vector3(1f / scale.x, 1f / scale.y, 1f / scale.z);
+        float axial = Vector3.Scale(inverse * axis, reciprocal).magnitude;
+        float lateral = Vector3.Scale(inverse * (side / across), reciprocal).magnitude;
+        lateralScale = axial / lateral;
+        float natural = across / lateralScale;
+        straightSquared = along * along + natural * natural;
+        Reach = thigh + Mathf.Sqrt(straightSquared);
     }
 
-    // 取世界水平面上的距离平方。
-    private static float HorizontalSquared(Vector3 v) => v.x * v.x + v.z * v.z;
+    internal Vector3 Correction(Vector3 offset)
+    {
+        float distanceSquared = offset.sqrMagnitude;
+        if (straightSquared <= 0f || distanceSquared < 1e-8f) return Vector3.zero;
+        // d² = (大腿长 + x)² + 横向缩放² × (小腿原长² - x²)，x 为目标小腿沿大腿的投影。
+        float k2 = lateralScale * lateralScale;
+        float f = Mathf.Min(distanceSquared, Reach * Reach) - thigh * thigh - k2 * straightSquared;
+        float x = f / (thigh + Mathf.Sqrt(Mathf.Max(0f, thigh * thigh + (1f - k2) * f)));
+        float y = Mathf.Sqrt(Mathf.Max(0f, straightSquared - x * x));
+        float natural = across / lateralScale;
+        float cos = (along * x + natural * y) / straightSquared;
+        float sin = (along * y - natural * x) / straightSquared;
+        float projected = along * cos - across * sin;
+        float solveSquared = thigh * thigh + calfSquared + 2f * thigh * projected;
+        return offset * (Mathf.Sqrt(Mathf.Max(0f, solveSquared) / distanceSquared) - 1f);
+    }
 }

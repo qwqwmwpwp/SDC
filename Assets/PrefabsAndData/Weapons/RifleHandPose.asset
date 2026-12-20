@@ -1,0 +1,92 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d9c9c625788c4d7b88c2cda74bb0db01, type: 3}
+  m_Name: RifleHandPose
+  m_EditorClassIdentifier:
+  left:
+  - path: index_metacarpal_l
+    rotation: {x: 0.015747549, y: -0.012359998, z: 0.017303998, w: 0.9996499}
+  - path: index_metacarpal_l/index_01_l
+    rotation: {x: -0.080019705, y: 0.16080196, z: 0.09793417, w: 0.9788506}
+  - path: index_metacarpal_l/index_01_l/index_02_l
+    rotation: {x: -0.0162362558, y: 0.0640823381, z: -0.516720958, w: 0.85359785}
+  - path: index_metacarpal_l/index_01_l/index_02_l/index_03_l
+    rotation: {x: -0.011536048, y: 0.068453014, z: -0.5192727, w: 0.8517846}
+  - path: middle_metacarpal_l
+    rotation: {x: 0.005951107, y: 0.016785217, z: 0.03283793, w: 0.999302}
+  - path: middle_metacarpal_l/middle_01_l
+    rotation: {x: -0.22882807, y: 0.18393514, z: -0.26850173, w: 0.9174489}
+  - path: middle_metacarpal_l/middle_01_l/middle_02_l
+    rotation: {x: -0.00204436952, y: 0.0929115288, z: -0.521120032, w: 0.848408616}
+  - path: middle_metacarpal_l/middle_01_l/middle_02_l/middle_03_l
+    rotation: {x: -0.013275647, y: 0.09836119, z: -0.40736088, w: 0.90785795}
+  - path: pinky_metacarpal_l
+    rotation: {x: -0.0396741, y: 0.08133182, z: 0.06894145, w: 0.99350804}
+  - path: pinky_metacarpal_l/pinky_01_l
+    rotation: {x: -0.020905305, y: 0.06891075, z: -0.48051363, w: 0.8740257}
+  - path: pinky_metacarpal_l/pinky_01_l/pinky_02_l
+    rotation: {x: -0.0267313634, y: -0.0890768007, z: -0.322610063, w: 0.941951965}
+  - path: pinky_metacarpal_l/pinky_01_l/pinky_02_l/pinky_03_l
+    rotation: {x: -0.07425159, y: -0.0873745, z: -0.246742, w: 0.9622738}
+  - path: ring_metacarpal_l
+    rotation: {x: -0.028382225, y: 0.07217626, z: 0.045808326, w: 0.9959351}
+  - path: ring_metacarpal_l/ring_01_l
+    rotation: {x: -0.24149294, y: 0.19641711, z: -0.47087008, w: 0.8254592}
+  - path: ring_metacarpal_l/ring_01_l/ring_02_l
+    rotation: {x: 0.0230424768, y: 0.0704471719, z: -0.365084079, w: 0.928019318}
+  - path: ring_metacarpal_l/ring_01_l/ring_02_l/ring_03_l
+    rotation: {x: -0.006653045, y: 0.034760583, z: -0.22965147, w: 0.97262925}
+  - path: thumb_01_l
+    rotation: {x: 0.720514653, y: -0.272709307, z: 0.0683546633, w: 0.633889508}
+  - path: thumb_01_l/thumb_02_l
+    rotation: {x: 0.0599445813, y: 0.0638917387, z: -0.0321526721, w: 0.995635826}
+  - path: thumb_01_l/thumb_02_l/thumb_03_l
+    rotation: {x: 0.0884100189, y: 0.0114486517, z: 0.0101693763, w: 0.995966456}
+  right:
+  - path: index_metacarpal_r
+    rotation: {x: 0.015747549, y: -0.0123599982, z: 0.0173039977, w: 0.9996499}
+  - path: index_metacarpal_r/index_01_r
+    rotation: {x: -0.0146629727, y: 0.0183181446, z: 0.0368935131, w: 0.9990437}
+  - path: index_metacarpal_r/index_01_r/index_02_r
+    rotation: {x: 0.0076055713, y: -0.00265557063, z: 0.0128071671, w: 0.999885559}
+  - path: index_metacarpal_r/index_01_r/index_02_r/index_03_r
+    rotation: {x: 0.00567040546, y: -0.03939712, z: -0.142222941, w: 0.9890341}
+  - path: middle_metacarpal_r
+    rotation: {x: 0.005951107, y: 0.0167852174, z: 0.03283793, w: 0.999302}
+  - path: middle_metacarpal_r/middle_01_r
+    rotation: {x: -0.134757727, y: 0.1877243, z: -0.474322259, w: 0.8494812}
+  - path: middle_metacarpal_r/middle_01_r/middle_02_r
+    rotation: {x: -0.08066079, y: 0.123741589, z: -0.343746752, w: 0.9273727}
+  - path: middle_metacarpal_r/middle_01_r/middle_02_r/middle_03_r
+    rotation: {x: -0.109032243, y: 0.156473562, z: -0.5519037, w: 0.8118068}
+  - path: pinky_metacarpal_r
+    rotation: {x: -0.0396741, y: 0.08133182, z: 0.06894145, w: 0.993508041}
+  - path: pinky_metacarpal_r/pinky_01_r
+    rotation: {x: -0.08708435, y: 0.2920261, z: -0.5943439, w: 0.7442395}
+  - path: pinky_metacarpal_r/pinky_01_r/pinky_02_r
+    rotation: {x: 0.0257880855, y: 0.0155387772, z: -0.264629245, w: 0.9638802}
+  - path: pinky_metacarpal_r/pinky_01_r/pinky_02_r/pinky_03_r
+    rotation: {x: 0.0162800886, y: 0.1274584, z: -0.484036446, w: 0.86556226}
+  - path: ring_metacarpal_r
+    rotation: {x: -0.028382225, y: 0.07217626, z: 0.0458083265, w: 0.9959351}
+  - path: ring_metacarpal_r/ring_01_r
+    rotation: {x: -0.210242629, y: 0.3014256, z: -0.5840091, w: 0.7237915}
+  - path: ring_metacarpal_r/ring_01_r/ring_02_r
+    rotation: {x: -0.004259346, y: 0.06485943, z: -0.22369121, w: 0.9724903}
+  - path: ring_metacarpal_r/ring_01_r/ring_02_r/ring_03_r
+    rotation: {x: -0.0184918866, y: 0.09575075, z: -0.419024169, w: 0.9027229}
+  - path: thumb_01_r
+    rotation: {x: 0.677759945, y: -0.290673822, z: -0.04185311, w: 0.6740909}
+  - path: thumb_01_r/thumb_02_r
+    rotation: {x: 0.00166524423, y: 0.08817059, z: -0.299497634, w: 0.9500128}
+  - path: thumb_01_r/thumb_02_r/thumb_03_r
+    rotation: {x: 0.008210853, y: 0.00505576935, z: -0.0144930389, w: 0.9998485}

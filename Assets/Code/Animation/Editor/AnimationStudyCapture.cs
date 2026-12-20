@@ -60,6 +60,10 @@ internal sealed class AnimationStudyCapture : IDisposable
             sourceFrame = Time.frameCount, time = Time.unscaledTimeAsDouble,
             delta = animator.updateMode == AnimatorUpdateMode.UnscaledTime ? Time.unscaledDeltaTime : Time.deltaTime,
             speed = animator.speed, position = root.position, rotation = root.rotation,
+            direction = new Vector2(animator.GetFloat(CharacterMotionLayers.MoveX), animator.GetFloat(CharacterMotionLayers.MoveZ)),
+            runWeight = animator.GetFloat(CharacterMotionLayers.RunWeight),
+            arcWeight = animator.GetFloat(CharacterMotionLayers.ArcWeight),
+            gaitSpeed = animator.GetFloat(CharacterMotionLayers.GaitSpeed),
             stopTime = animator.GetFloat(AnimationStudyClip.StopTime), turnTime = animator.GetFloat(AnimationStudyClip.TurnTime),
             raiseTime = animator.GetFloat(AnimationStudyClip.RaiseTime), upperWeight = animator.GetLayerWeight(1),
             body = StudyLayer.Read(animator, 0), upper = StudyLayer.Read(animator, 1)

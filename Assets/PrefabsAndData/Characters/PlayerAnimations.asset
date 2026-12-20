@@ -16,8 +16,6 @@ MonoBehaviour:
     forwardSpeed: 2
     backwardSpeed: 1.5
     sideSpeed: 1.8
-    leftTurnRate: 28.81
-    rightTurnRate: 28.43
   run:
     forwardSpeed: 5
     backwardSpeed: 3

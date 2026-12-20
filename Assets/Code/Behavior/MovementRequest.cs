@@ -1,8 +1,5 @@
 using UnityEngine;
 
-// 上身可以请求自由或定向移动，最终选择交给本轮实际占用下身的行为。
-internal enum MovementMode { Free, Directional }
-
 // 只传递上身提出的移动要求，零朝向和空速度表示沿用下身决定，显式零速度表示停步。
 internal readonly struct MovementRequest
 {

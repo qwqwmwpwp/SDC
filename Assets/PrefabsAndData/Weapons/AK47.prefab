@@ -51,45 +51,7 @@ MonoBehaviour:
   rightGrip: {fileID: 1031}
   aimAxis: {fileID: 1041}
   shotView: {fileID: 1003}
-  leftFingerPose:
-  - path: index_metacarpal_l
-    rotation: {x: 0.015747549, y: -0.012359998, z: 0.017303998, w: 0.9996499}
-  - path: index_metacarpal_l/index_01_l
-    rotation: {x: -0.080019705, y: 0.16080196, z: 0.09793417, w: 0.9788506}
-  - path: index_metacarpal_l/index_01_l/index_02_l
-    rotation: {x: 0.010071054, y: 0.105502486, z: -0.37382084, w: 0.92142594}
-  - path: index_metacarpal_l/index_01_l/index_02_l/index_03_l
-    rotation: {x: -0.011536048, y: 0.068453014, z: -0.5192727, w: 0.8517846}
-  - path: middle_metacarpal_l
-    rotation: {x: 0.005951107, y: 0.016785217, z: 0.03283793, w: 0.999302}
-  - path: middle_metacarpal_l/middle_01_l
-    rotation: {x: -0.22882807, y: 0.18393514, z: -0.26850173, w: 0.9174489}
-  - path: middle_metacarpal_l/middle_01_l/middle_02_l
-    rotation: {x: -0.015625566, y: 0.10342726, z: -0.3326515, w: 0.9372308}
-  - path: middle_metacarpal_l/middle_01_l/middle_02_l/middle_03_l
-    rotation: {x: -0.013275647, y: 0.09836119, z: -0.40736088, w: 0.90785795}
-  - path: pinky_metacarpal_l
-    rotation: {x: -0.0396741, y: 0.08133182, z: 0.06894145, w: 0.99350804}
-  - path: pinky_metacarpal_l/pinky_01_l
-    rotation: {x: -0.020905305, y: 0.06891075, z: -0.48051363, w: 0.8740257}
-  - path: pinky_metacarpal_l/pinky_01_l/pinky_02_l
-    rotation: {x: -0.03950623, y: -0.035355624, z: -0.17213967, w: 0.98364484}
-  - path: pinky_metacarpal_l/pinky_01_l/pinky_02_l/pinky_03_l
-    rotation: {x: -0.07425159, y: -0.0873745, z: -0.246742, w: 0.9622738}
-  - path: ring_metacarpal_l
-    rotation: {x: -0.028382225, y: 0.07217626, z: 0.045808326, w: 0.9959351}
-  - path: ring_metacarpal_l/ring_01_l
-    rotation: {x: -0.24149294, y: 0.19641711, z: -0.47087008, w: 0.8254592}
-  - path: ring_metacarpal_l/ring_01_l/ring_02_l
-    rotation: {x: -0.0033570265, y: 0.04690698, z: -0.16702785, w: 0.98483}
-  - path: ring_metacarpal_l/ring_01_l/ring_02_l/ring_03_l
-    rotation: {x: -0.006653045, y: 0.034760583, z: -0.22965147, w: 0.97262925}
-  - path: thumb_01_l
-    rotation: {x: 0.57110304, y: -0.4225287, z: 0.08648928, w: 0.6984486}
-  - path: thumb_01_l/thumb_02_l
-    rotation: {x: -0.002227846, y: -0.0049744598, z: -0.1156655, w: 0.99327326}
-  - path: thumb_01_l/thumb_02_l/thumb_03_l
-    rotation: {x: 0.014770963, y: -0.04025389, z: 0.079165205, w: 0.9959389}
+  handPose: {fileID: 11400000, guid: 5bd1456a4a21438fac36cb635655469b, type: 2}
 --- !u!1 &1010
 GameObject:
   m_ObjectHideFlags: 0
@@ -202,7 +164,7 @@ Transform:
   m_GameObject: {fileID: 1020}
   serializedVersion: 2
   m_LocalRotation: {x: 0.33916238, y: 0.82047254, z: 0.45795813, w: -0.045476172}
-  m_LocalPosition: {x: -0.001, y: -0.00086, z: 0.00027}
+  m_LocalPosition: {x: -0.00092, y: -0.00118, z: 0.00037}
   m_LocalScale: {x: 0.01, y: 0.01, z: 0.01}
   m_ConstrainProportionsScale: 0
   m_Children: []

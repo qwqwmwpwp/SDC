@@ -1,20 +1,22 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// 保存最近物理步得到的局部水平速度和绕世界竖轴的转速。
+// 由相邻物理状态生成只读表现快照，插值结果不参与刚体驱动。
 public readonly struct MotionSnapshot
 {
+    public readonly Vector3 Forward;
     public readonly float SideSpeed;
     public readonly float ForwardSpeed;
     public readonly float TurnRate;
     public readonly float TravelTurnRate; // 世界水平速度方向的转速，度/秒。
     public readonly bool CanStand, BlockedAtRest;
-    public readonly float SurfaceSpeed; // 刚体求解后的沿支撑面速度，米/秒。
+    public readonly float SurfaceSpeed; // 沿支撑面表现速度，米/秒。
 
     // 以米每秒和度每秒记录动画所需的有符号运动量。
     public MotionSnapshot(float sideSpeed, float forwardSpeed, float turnRate, bool canStand = false,
-        float surfaceSpeed = 0f, bool blockedAtRest = false, float travelTurnRate = 0f)
+        float surfaceSpeed = 0f, bool blockedAtRest = false, float travelTurnRate = 0f, Vector3 forward = default)
     {
+        Forward = forward;
         SideSpeed = sideSpeed;
         ForwardSpeed = forwardSpeed;
         TurnRate = turnRate;
@@ -25,32 +27,28 @@ public readonly struct MotionSnapshot
     }
 }
 
-// 固定步的只读运动条件，沿面速度已剔除本步回收的落地残速。
+// 固定步只向运动规则公开主动速度与支撑条件，外力和重力由物理侧处理。
 internal readonly struct MotionStep
 {
     internal readonly float Seconds;
-    internal readonly Vector3 Forward, SupportChange;
-    internal readonly bool CanStand, Recovering;
-    private readonly Vector3 plane, active, actual;
-    internal Vector3 ActiveVelocity => Vector3.ProjectOnPlane(active, plane);
-    internal Vector3 SurfaceVelocity => Vector3.ProjectOnPlane(actual, plane);
+    internal readonly Vector3 Forward, SupportChange, ActiveVelocity;
+    internal readonly bool CanStand;
+    private readonly Vector3 plane;
 
-    // 主动速度与刚体实速分别保存，供运动规则按当前控制方式选取计算起点。
-    internal MotionStep(float seconds, Vector3 forward, Vector3 plane, Vector3 active, Vector3 velocity,
-        bool canStand, Vector3 landingRecovery, Vector3 supportChange)
+    // 将主动速度约束到当前运动平面。
+    internal MotionStep(float seconds, Vector3 forward, Vector3 plane, Vector3 active,
+        bool canStand, Vector3 supportChange)
     {
         Seconds = seconds;
         Forward = forward;
         this.plane = plane;
-        this.active = active;
-        actual = velocity - landingRecovery;
+        ActiveVelocity = Vector3.ProjectOnPlane(active, plane);
         CanStand = canStand;
-        Recovering = landingRecovery.sqrMagnitude > 0f;
         SupportChange = supportChange;
     }
 
-    // 将目标投影到支撑面并保留目标速率，无支撑时使用水平面。
-    internal Vector3 AlongSurface(Vector3 target) => Vector3.ProjectOnPlane(target, plane).normalized * target.magnitude;
+    // 输入方向与实际发力方向使用同一支撑面，无支撑时使用水平面。
+    internal Vector3 SurfaceDirection(Vector3 target) => Vector3.ProjectOnPlane(target, plane).normalized;
 }
 
 // 描述本步主动速度记录、施加给刚体的速度增量与绕世界竖轴的转速。
@@ -68,7 +66,7 @@ internal readonly struct MotionChange
     }
 }
 
-// 负责刚体接触、承重与重力校正，统一应用已生效行为计算的运动变化。
+// 负责刚体接触、承重与重力校正，统一应用固定步计算的运动变化。
 public sealed class CharacterPhysics
 {
     private readonly Rigidbody body;
@@ -93,11 +91,12 @@ public sealed class CharacterPhysics
     }
 
     private readonly List<ContactPoint> contacts = new List<ContactPoint>(8);
-    private Vector3 movementVelocity; // 主动移动的速度记录，松手站稳时同步为制动后的实际切向速度。
+    private Vector3 movementVelocity; // 经过接触修正的主动速度，不包含额外冲量。
     private Vector3 gravityVelocity; // 尚未被支撑抵消的重力增量，用于着地交接。
     private Vector3 standingNormal; // 最近物理步确认可以站稳的支撑法线。
     private Vector3 preStepVelocity;
-    private float pendingStepSeconds, travelTurnRate;
+    private Quaternion preStepRotation;
+    private float preStepYaw, stepSeconds;
     public Vector3 Forward => body.rotation * Vector3.forward;
 
     // 绑定竖直角色根节点上的刚体。
@@ -150,22 +149,30 @@ public sealed class CharacterPhysics
         movementVelocity = Vector3.zero;
         gravityVelocity = Vector3.zero;
         standingNormal = Vector3.zero;
-        pendingStepSeconds = travelTurnRate = 0f;
+        stepSeconds = 0f;
     }
 
     // 先校正被碰撞挡住的速度，求出本步支撑条件与需要一并施加的重力补偿。
-    internal MotionStep PrepareStep(float seconds, float groundSupport)
+    internal MotionStep PrepareStep(float seconds, float groundSupport, float externalDeceleration)
     {
         preStepVelocity = body.velocity;
-        pendingStepSeconds = seconds;
+        preStepRotation = body.rotation;
+        preStepYaw = body.angularVelocity.y;
+        stepSeconds = seconds;
         Vector3 gravityStep = body.useGravity ? Physics.gravity * seconds : Vector3.zero;
         Vector3 support = ReadSupport(preStepVelocity + gravityStep);
         Vector3 supportChange = ResolveGravity(gravityStep, support, groundSupport * seconds,
             out bool canStand, out Vector3 landingRecovery);
         standingNormal = canStand ? support : Vector3.zero;
         Vector3 plane = support == Vector3.zero ? Vector3.up : support;
-        return new MotionStep(seconds, Forward, plane, movementVelocity, preStepVelocity,
-            canStand, landingRecovery, supportChange);
+        if (canStand)
+        {
+            // 零摩擦胶囊不会自行耗散水平冲量。单独限幅回收实速中的残差，
+            // 不把推力并入玩家速度，也不在着地时重复扣除沿坡重力。
+            var external = Vector3.ProjectOnPlane(preStepVelocity - landingRecovery - movementVelocity, plane);
+            supportChange -= Vector3.ClampMagnitude(external, externalDeceleration * seconds);
+        }
+        return new MotionStep(seconds, Forward, plane, movementVelocity, canStand, supportChange);
     }
 
     // 每个固定步只提交一次主动和支撑增量，角速度在刚体入口统一换算为弧度。
@@ -173,7 +180,10 @@ public sealed class CharacterPhysics
     {
         movementVelocity = change.Velocity;
         body.AddForce(change.Delta + step.SupportChange, ForceMode.VelocityChange);
-        body.angularVelocity = Vector3.up * (change.TurnRate * Mathf.Deg2Rad);
+        float yaw = change.TurnRate * Mathf.Deg2Rad;
+        // 定向转身可超过刚体默认角速度上限。
+        if (Mathf.Abs(yaw) > body.maxAngularVelocity) body.maxAngularVelocity = Mathf.Abs(yaw);
+        body.angularVelocity = Vector3.up * yaw;
     }
 
     // 根据接触校正已被碰撞挡住的移动分量，并从脚下承重接触中选取支撑面。
@@ -193,10 +203,11 @@ public sealed class CharacterPhysics
             }
 
             Vector3 normal = contact.normal;
-            if (Vector3.Dot(freeVelocity, normal) > 0f)
-                continue;
+            // 求解后可能带有微小的离墙速度，仍须丢弃已被挡下的主动法向分量。
             if (Vector3.Dot(movementVelocity, normal) < 0f)
                 movementVelocity = Vector3.ProjectOnPlane(movementVelocity, normal);
+            if (Vector3.Dot(freeVelocity, normal) > 0f)
+                continue;
             if (Vector3.Dot(gravityVelocity, normal) < 0f)
                 gravityVelocity = Vector3.ProjectOnPlane(gravityVelocity, normal);
             if (contact.point.y < center.y && normal.y > bestUp)
@@ -238,44 +249,41 @@ public sealed class CharacterPhysics
         return -held - landingRecovery;
     }
 
-    // 从最近一次物理步前后的水平速度读取路线转速，静止起步及原路反向均无弧线。
-    private float ReadTravelTurnRate(Vector3 velocity)
+    // 路线转速只描述同向弧线，起步和直接反向不产生弧线权重。
+    private float TravelTurnRate(Vector3 velocity)
     {
-        if (pendingStepSeconds <= 0f) return travelTurnRate;
         Vector3 before = preStepVelocity;
         before.y = velocity.y = 0f;
-        const float minimumSpeedSquared = 0.1f * 0.1f;
         float dot = Vector3.Dot(before, velocity);
-        travelTurnRate = 0f;
-        if (before.sqrMagnitude >= minimumSpeedSquared && velocity.sqrMagnitude >= minimumSpeedSquared && dot > 0f)
-        {
-            float cross = Vector3.Cross(before, velocity).y;
-            travelTurnRate = Mathf.Atan2(cross, dot) * Mathf.Rad2Deg / pendingStepSeconds;
-        }
-        pendingStepSeconds = 0f;
-        return travelTurnRate;
+        if (stepSeconds <= 0f || before.sqrMagnitude < 0.01f || velocity.sqrMagnitude < 0.01f || dot <= 0f)
+            return 0f;
+        return Mathf.Atan2(Vector3.Cross(before, velocity).y, dot) * Mathf.Rad2Deg / stepSeconds;
     }
 
-    // 从求解后的速度读取局部位移、身体转向和同一物理步的路线转向。
+    // 和刚体插值使用同一对物理端点。高帧率下重复读取不会消费或推进物理状态。
     public MotionSnapshot ReadMotion()
     {
-        Vector3 velocity = body.velocity;
-        Vector3 local = Quaternion.Inverse(body.rotation) * velocity;
+        Vector3 solved = body.velocity;
+        bool interpolate = stepSeconds > 0f && body.interpolation == RigidbodyInterpolation.Interpolate;
+        float t = interpolate ? Mathf.Clamp01((float)(Time.timeAsDouble - Time.fixedTimeAsDouble) / stepSeconds) : 1f;
+        Vector3 velocity = Vector3.Lerp(preStepVelocity, solved, t);
+        Quaternion rotation = interpolate ? Quaternion.Slerp(preStepRotation, body.rotation, t) : body.rotation;
+        Vector3 forward = rotation * Vector3.forward;
+        Vector3 local = Quaternion.Inverse(rotation) * velocity;
+        float yaw = Mathf.Lerp(preStepYaw, body.angularVelocity.y, t) * Mathf.Rad2Deg;
         bool canStand = standingNormal != Vector3.zero && contacts.Count > 0;
-        float speed = canStand ? Vector3.ProjectOnPlane(body.velocity, standingNormal).magnitude : 0f;
+        float speed = canStand ? Vector3.ProjectOnPlane(velocity, standingNormal).magnitude : 0f;
         bool blocked = false;
         if (canStand && speed < 0.05f)
         {
-            Vector3 forward = Vector3.ProjectOnPlane(Forward, standingNormal).normalized;
+            Vector3 tangent = Vector3.ProjectOnPlane(forward, standingNormal).normalized;
             foreach (var contact in contacts)
-            {
-                if (Vector3.Dot(contact.normal, forward) >= -0.7f)
-                    continue;
-                blocked = true;
-                break;
-            }
+                if (Vector3.Dot(contact.normal, tangent) < -0.7f)
+                {
+                    blocked = true;
+                    break;
+                }
         }
-        return new MotionSnapshot(local.x, local.z, body.angularVelocity.y * Mathf.Rad2Deg, canStand,
-            speed, blocked, ReadTravelTurnRate(velocity));
+        return new MotionSnapshot(local.x, local.z, yaw, canStand, speed, blocked, TravelTurnRate(solved), forward);
     }
 }

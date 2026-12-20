@@ -30,83 +30,67 @@ public sealed class RunStopTiming
     }
 }
 
-// 在正前跑松键后等待制动距离匹配，驱动一次停步并允许移动输入随时打断。
+// 仅在自由前跑松键时启动，先等待剩余位移进入片段覆盖范围，停车后放完收势。
 internal sealed class ForwardRunStop
 {
-    private readonly RunStopTiming[] timings; // 左脚制动、右脚制动。
-    private bool hadInput, waiting;
+    private static readonly int StopTime = Animator.StringToHash(CharacterMotionLayers.StopTime);
+    private readonly RunStopTiming[] timings;
     private RunStopTiming playing;
-    private CharacterMotion variant;
-    private float seconds;
-    internal bool Waiting => waiting;
-    internal bool HadInput => hadInput;
-    internal float NormalizedTime => playing == null ? 0f : seconds / playing.duration;
+    private CharacterMotion motion;
+    private float seconds, stalled;
+    private bool waiting;
+    internal bool Active => waiting || playing != null;
 
-    // 使用绑定器从左右两个停步状态提取的时间和距离数据。
-    internal ForwardRunStop(RunStopTiming[] timings)
-    {
-        if (timings == null || timings.Length != 2 || Array.Exists(timings, t => t == null || !t.IsValid()))
-            throw new ArgumentException("角色缺少有效的左右脚停步标定。");
-        this.timings = timings;
-    }
+    // 数据无效时仅停用对应脚的特殊表现。
+    internal ForwardRunStop(RunStopTiming[] timings) => this.timings = timings;
 
-    // 每帧只消费一次移动目标的松开沿，沿面制动进度取自物理解算后的速度。
-    internal CharacterMotion Select(CharacterMotion previous, bool leftSupports, CharacterMotion gait,
-        MotionSnapshot motion, bool hasInput, float resistance, float dt)
-    {
-        bool released = hadInput && !hasInput;
-        hadInput = hasInput;
-        if (hasInput || !motion.CanStand || motion.BlockedAtRest || !(resistance > 0f))
-        {
-            Cancel();
-            return gait;
-        }
-
-        if (released && previous == CharacterMotion.RunForward)
-            waiting = true;
-        float distance = motion.SurfaceSpeed * motion.SurfaceSpeed / (2f * resistance);
-        if (waiting)
-        {
-            // 与斜向步态共用 30° 入界；即使自由移动尚未切到侧跑，也要排除斜移。
-            bool straight = Mathf.Abs(motion.SideSpeed) < motion.ForwardSpeed * 0.5773503f;
-            if (!straight || (gait != CharacterMotion.RunForward && gait != CharacterMotion.WalkForward))
-            {
-                Cancel();
-                return gait;
-            }
-            // 在真正切入的帧选脚，允许跑步循环在等待期间继续换脚。
-            var timing = timings[leftSupports ? 1 : 0];
-            if (distance > timing.remainingMeters[0])
-                return CharacterMotion.RunForward;
-            waiting = false;
-            playing = timing;
-            seconds = 0f;
-            variant = leftSupports ? CharacterMotion.RunStopRightFoot : CharacterMotion.RunStopLeftFoot;
-        }
-        if (playing == null)
-            return gait;
-
-        if (motion.SurfaceSpeed > 0.05f)
-            seconds = Mathf.Max(seconds, playing.TimeAtDistance(distance));
-        else
-            seconds = Mathf.Max(seconds, playing.TimeAtDistance(0f)) + dt;
-        if (seconds < playing.duration)
-            return variant;
-        Cancel();
-        return gait;
-    }
-
-    // 全身受击接管时清除制动段和旧移动输入沿。
+    // 撤销等待状态或撤销当前制动动作。
     internal void Reset()
-    {
-        hadInput = false;
-        Cancel();
-    }
-
-    // 撤销等待或正在播放的停步，松键沿只由新的移动输入重新武装。
-    private void Cancel()
     {
         waiting = false;
         playing = null;
+        seconds = stalled = 0f;
+    }
+
+    // 松键沿只接收一次，重新输入、失去支撑或撞墙由调度入口统一打断。
+    internal AnimationPlaybackRequest? Select(in AnimationFrame frame, bool released,
+        GaitPhase phase, AnimationPlayback playback)
+    {
+        if (released) waiting = true;
+        if (waiting)
+        {
+            var m = frame.Motion;
+            if (!frame.Straight || m.SurfaceSpeed < 0.05f || !float.IsFinite(frame.StopDistance))
+            {
+                Reset();
+                return null;
+            }
+            bool left = phase.LeftSupports(playback);
+            int index = left ? 1 : 0;
+            var timing = timings != null && index < timings.Length ? timings[index] : null;
+            motion = left ? CharacterMotion.RunStopRightFoot : CharacterMotion.RunStopLeftFoot;
+            if (timing == null || !timing.IsValid() || !playback.Available(motion))
+            {
+                Reset();
+                return null;
+            }
+            if (frame.StopDistance > timing.remainingMeters[0]) return null;
+            playing = timing;
+            waiting = false;
+        }
+        if (playing == null) return null;
+        // 外力打断原有制动轨迹时交回普通步态，避免持续推挤导致姿势冻结。
+        float sample = playing.TimeAtDistance(frame.StopDistance);
+        bool stopped = frame.Motion.SurfaceSpeed < 0.05f;
+        stalled = stopped || sample > seconds ? 0f : stalled + frame.Delta;
+        seconds = Mathf.Max(seconds, sample);
+        if (stopped) seconds += frame.Delta;
+        if ((!stopped && !frame.Straight) || stalled > 0.15f || seconds >= playing.duration)
+        {
+            Reset();
+            return null;
+        }
+        return new AnimationPlaybackRequest(motion, frame.Fade, timeParameter: StopTime,
+            sample: seconds / playing.duration);
     }
 }

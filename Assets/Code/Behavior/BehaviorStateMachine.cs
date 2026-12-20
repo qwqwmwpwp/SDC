@@ -90,8 +90,8 @@ internal sealed class BehaviorStateMachine
             lower = movement.Update(lowerFrame);
         }
         if (current.Upper == null) return lower;
-        var animation = new AnimationDemand(lower.Animation.Base, upper.Animation.Upper, lower.Animation.Progress);
-        return new BehaviorOutput(animation, lower.Motion, lower.Rule, lower.Capsule, upper.UsesAimCamera);
+        var animation = new AnimationDemand(upper.Animation.Upper, lower.Animation.Progress);
+        return new BehaviorOutput(animation, lower.Motion, lower.Capsule, upper.UsesAimCamera);
     }
 
     // 先清空占用再通知退出，防止同步停用造成重复结束。

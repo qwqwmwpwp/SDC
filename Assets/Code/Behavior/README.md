@@ -1,39 +1,37 @@
 # 角色行为系统
 
-每个角色持有独立的行为调度器。上半身和下半身可以各运行一个行为，全身行为同时占用两个槽位。具体行为决定何时能进入、是否愿意退出，调度器决定槽位归属。**本帧末批准的切换，在下一次角色更新开始时生效。**
+[Player](../Player.cs) 为每个角色创建独立的行为实例。[BehaviorPlanner](BehaviorPlanner.cs) 决定下一轮由谁占用身体，[BehaviorStateMachine](BehaviorStateMachine.cs) 负责实际切换与执行。**普通计划在帧末形成，到下一次角色更新时才交接。**
 
-## 代码入口
+查看当前动作时读 `Player.CurrentBehaviors`。它返回读取当时的 [BehaviorSlots](BehaviorSlots.cs) 副本。`Upper` 和 `Lower` 分别表示上下身，指向同一非空实例时表示全身行为。全身行为每轮只更新一次。
 
-| 类型 | 职责 |
-| --- | --- |
-| [Player（角色入口）](../Player.cs) | 为每个角色创建调度器和行为实例，把 Unity 的启用、更新和停用转交给调度器。 |
-| [BehaviorSystem（行为调度器）](BehaviorSystem.cs) | 保存当前组合、下帧计划和候选顺序，审批接管请求，调用行为生命周期方法。 |
-| [BehaviorSlots（行为槽位）](BehaviorSlots.cs) | 记录 `Upper`（上半身）和 `Lower`（下半身）的占用者。全身行为在两个槽位中指向同一实例。 |
-| [BehaviorBase（行为基类）](BehaviorBase.cs) | 定义占用部位、进入与退出条件、运行回调。同文件的 `BehaviorExitRequest`（退出请求）告诉当前行为是谁申请接管。 |
-| [IdleBehavior（默认待机）](IdleBehavior.cs) | 只占用下半身，随时可以进入，接受打断并持续待机。当前生命周期回调为空。 |
+## 从申请到执行
 
-现有玩家预制体已挂载 `Player`，其 `Awake()`（初始化）向调度器注册默认待机、上半身瞄准和下半身移动。首帧更新完成后，上半身为空，下半身处于待机。外部系统可在角色行为更新后读取 `Player.CurrentBehaviors`（当前行为组合）。这个属性返回当时的槽位副本，需要最新状态时重新读取。[玩家预制体](../../PrefabsAndData/Characters/player.prefab)
+| 时机 | 发生的事 | 排查入口 |
+| --- | --- | --- |
+| 第 N 帧提交 | `Player.LateUpdate` 在模型求值后复核并提交本轮武器操作。提交过程中可能触发其他角色受伤或死亡。 | [CharacterWeaponExecution.Commit](CharacterWeaponExecution.cs) |
+| 第 N 帧末判断 | [CharacterPlanPhase.LateUpdate](CharacterPlanPhase.cs) 在各角色提交后调用 `Player.FinishFrame`。存活且完成本轮提交的角色用输入和待处理冲击生成计划。 | [BehaviorPlan](BehaviorPlan.cs) 保存目标槽位、重启标记、武器指令、选槽和冲击 |
+| 下一次交接 | `Player.Update` 优先处理死亡。普通计划由 `ApplyPlan` 对照实际占用，依次退出、续接、进入。首次启用或恢复时若没有下身计划，就用默认输入补做判断。 | [CharacterPlanHandoff](CharacterPlanHandoff.cs) 持有待交付计划并使失效帧的回调停止写入 |
+| 本轮执行 | `UpdateActive` 依据实际占用决定受击表现，采集最新输入并处理选槽，再由状态机推进上身和独立下身。 | [BehaviorFrame 与 BehaviorOutput](BehaviorOutput.cs) 区分实时参数和执行结果 |
 
-## 一帧内的执行顺序
+例如，角色边瞄准边横移时，[瞄准行为](AimBehavior.cs) 提出朝向、定向移动模式和可选速度，[移动行为](MoveBehavior.cs) 保留实时位移方向与输入强度，生成运动目标。[MovementRequest](MovementRequest.cs) 中速度留空表示沿用下身选择，显式给零表示停步。物理固定步使用最近的运动目标，不消费下轮行为计划。
 
-1. **启用时安排首帧。** `Player.OnEnable()` 调用调度器的 `Start()`，将满足进入条件的默认待机写入下帧计划。实际进入发生在第一次 `Update()`。
-2. **帧首先交接。** 调度器比较 `current`（当前组合）和 `next`（下帧计划）。先释放所有离开的实例并调用 `End()`（结束），再给新增实例分配槽位并调用 `Enter()`（进入）。继续运行的实例保留原状态。
-3. **更新当前行为。** 先调用上半身的 `Update()`（逐帧更新），再更新独立的下半身行为。全身行为每帧只更新一次，进入当帧也会更新。
-4. **帧末计划。** 先从计划中释放自然结束的行为，再按注册顺序审批候选。候选处理完后，若下半身仍为空且默认行为允许进入，安排默认行为补位。上半身可以留空。
+## 谁能打断谁
 
-角色停用时，`Player.OnDisable()` 调用 `Stop()`。调度器立即清空当前组合和下帧计划，对每个已进入的实例调用一次结束回调。如果某个候选刚获准就发生停用，它的进入和结束回调都不会触发。再次启用时重新安排默认待机。
+1. 规划器先对正在运行的实例调用 `Evaluate`。返回空申请表示自然结束，只在槽位副本上释放。运行中的候选参与本轮竞争时复用这次结果。
+2. 按 `Player.Awake` 的注册顺序处理 **击倒 → 硬直 → 武器动作 → 瞄准**。本轮已经预留的部位不能重复申请。若所需部位仍由其他行为占用，申请者需要得到每个冲突者的同意，具体由 `CanBeInterruptedBy` 判断。
+3. 上身可以为空，下身空缺由 `MoveBehavior` 补齐，静止时也保留此行为。切换全身与分部占用时两个部位一起交接。计划中的 `Restart` 标记能让同一实例退出再进入。
 
-## 多个行为如何竞争槽位
+例如，[硬直](InjuryBehavior.cs) 占用上身时，下身仍可移动。普通武器动作不能打断硬直，[击倒](KnockdownBehavior.cs) 可以接管全身。击倒期间再次受击仍会扣血，倒地进度继续推进。卧地时间到达后还要确认有站立空间。
 
-- **自然结束。** 调度器用 `CanExit(default)` 询问当前行为是否已经完成。返回真就从下帧计划中释放它的全部槽位，后续候选可以直接申请这些部位。已经运行的实例会跳过本轮候选审批。
-- **请求打断。** 候选的 `CanEnter()`（能否进入）通过后，调度器向计划中仍有冲突的占用者询问 `CanExit(request)`（能否退出）。此时 `request.IsInterruption` 为真，`request.RequestingBehavior` 指向申请者。所有冲突者都同意后才修改计划。
-- **同轮竞争。** 先获准的候选预留所需部位。后续候选若与预留部位重叠，本轮跳过。申请其他部位的候选仍可获准。候选被拒绝时不会预留部位。
+## 计划获准后仍可能失效
 
-例如，角色同时瞄准和移动时，一个新的全身行为需要两个槽位。任一占用者拒绝让位，两个行为都会继续运行。若两者在第 N 帧末都同意，第 N+1 帧先结束瞄准和移动，再进入全身行为并更新一次。之后若只有上半身行为成功打断它，全身行为整体结束，空出的下半身可由本轮其他候选或默认待机接管。
+- **换装或撤销输入**　[攻击行为](AttackBehavior.cs) 把申请时的武器实例和操作保存在 `WeaponOrder` 中。进入或续接时用 `IsValid` 复核，执行期间用 `CanContinue` 复核。失效后释放占用，本轮不重新竞争。即使已抬枪，帧末仍要核对视线来源、装备和开火许可。
+- **停用与恢复**　`Player.OnDisable` 撤销待交付计划并停止状态机。未进入的申请不会收到 `Exit`。重新启用时，仍在有效期内的硬直或击倒可以沿用原有进度。
+- **致死**　[CharacterHealth](CharacterHealth.cs) 立即结算数值并记录首次致死方向。存活时每轮判断取走最强的待处理非致死冲击。死亡后由 `Player.UpdateDeath` 直接让 [DeathBehavior](DeathBehavior.cs) 接管全身，跳过普通竞争。动画与布娃娃交接见 [设计决策](../../../Docs/Decisions.md)。
 
-## 接入一个新行为
+## 接入普通行为
 
-1. 继承 `BehaviorBase`，在构造函数中固定 `BehaviorParts`（占用部位）为 `UpperBody`、`LowerBody` 或 `FullBody`。为每个角色创建独立实例，将该行为需要的输入或执行依赖通过构造函数传入。
-2. 实现 `CanEnter()` 和 `CanExit(request)`。这两个方法只读取条件。对于点按触发的行为，应保留请求到实际进入时再消费，因为申请可能被拒绝，也可能在生效前遇到角色停用。
-3. 在 `Enter()` 初始化本次运行状态，在 `Update()` 推进行为，在 `End()` 清理。调度器会复用同一个实例，因此每次进入所需的重置逻辑应放在 `Enter()`。
-4. 在 `Player.Awake()` 中构造行为，并传给调度器。构造函数的第一个参数是默认下半身行为，其余参数按审批顺序排列。当前玩家的注册顺序相当于 `new BehaviorSystem(idle, aim, move)`。默认行为单独传入一次，候选顺序在构造时固定。
+1. 继承 [BehaviorBase](BehaviorBase.cs)，在 `Player.Awake` 为每个角色创建实例，按期望的申请顺序传入规划器。默认移动单独传入。
+2. 在 `Evaluate` 里只读条件，用 `BehaviorRequest` 声明本次需要的部位和重启意图。需要保护进行中动作时，重写 `CanBeInterruptedBy`。一次性操作留到获准后消费。
+3. 用 `Enter` 初始化、`Continue` 更新获准参数、`Update` 输出本帧需求、`Exit` 释放本次状态。可被外部撤销的条件分别在交接和执行时复核。
+4. 顺着调用检查正常续接、被打断和获准后失效三种情况。涉及全身占用时，确认同一实例每轮只执行一次，退出后下身能恢复移动。

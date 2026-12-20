@@ -109,7 +109,12 @@ internal sealed class AnimationStudyPreview : IDisposable
             {
                 var cmd = clip.switches[i].command;
                 float fade = i == change ? duration : cmd.duration;
-                if ((i == change || cmd.fading) && fade > 0f)
+                if ((i == change || cmd.fading) && fade > 0f && cmd.target == (int)CharacterMotion.Locomotion)
+                {
+                    float length = controller.GetCurrentAnimatorStateInfo(cmd.layer).length;
+                    controller.CrossFade(hashes[cmd.target], fade / Mathf.Max(0.01f, length), cmd.layer, cmd.phase);
+                }
+                else if ((i == change || cmd.fading) && fade > 0f)
                     controller.CrossFadeInFixedTime(hashes[cmd.target], fade, cmd.layer, cmd.offsetSeconds);
                 else
                     controller.Play(hashes[cmd.target], cmd.layer, cmd.phase);
@@ -146,6 +151,14 @@ internal sealed class AnimationStudyPreview : IDisposable
         controller.SetFloat(AnimationStudyClip.StopTime, frame.stopTime);
         if (clip.version >= 3) controller.SetFloat(AnimationStudyClip.TurnTime, frame.turnTime);
         if (clip.version >= 5) controller.SetFloat(AnimationStudyClip.RaiseTime, frame.raiseTime);
+        if (clip.version >= 7)
+        {
+            controller.SetFloat(CharacterMotionLayers.MoveX, frame.direction.x);
+            controller.SetFloat(CharacterMotionLayers.MoveZ, frame.direction.y);
+            controller.SetFloat(CharacterMotionLayers.RunWeight, frame.runWeight);
+            controller.SetFloat(CharacterMotionLayers.ArcWeight, frame.arcWeight);
+            controller.SetFloat(CharacterMotionLayers.GaitSpeed, frame.gaitSpeed);
+        }
         controller.SetLayerWeight(1, frame.upperWeight);
     }
 

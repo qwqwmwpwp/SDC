@@ -1,7 +1,7 @@
 using RPG4.Combat;
 using UnityEngine;
 
-// 保存武器预制体上的双腕握点、瞄准轴、枪口视图和可选的左手指握姿。
+// 保存武器预制体上的双腕握点、瞄准轴、枪口视图和可选的双手握姿。
 [DisallowMultipleComponent]
 public sealed class WeaponGrips : MonoBehaviour
 {
@@ -9,11 +9,10 @@ public sealed class WeaponGrips : MonoBehaviour
     [SerializeField] private Transform rightGrip;
     [SerializeField] private Transform aimAxis; // 局部 +Z 指向模型前端，原点位于靠近枪托的轴线上。
     [SerializeField] private WeaponView shotView;
-    [SerializeField] private FingerRotation[] leftFingerPose = System.Array.Empty<FingerRotation>();
-    private Transform[] leftFingerBones;
+    [SerializeField] private WeaponHandPose handPose;
+    private Pose leftPose, rightPose, axisPose;
 
-    internal Transform LeftGrip => leftGrip;
-    internal Transform RightGrip => rightGrip;
+    internal WeaponHandPose HandPose => handPose;
     internal Transform AimAxis => aimAxis;
     internal WeaponView ShotView => shotView;
 
@@ -23,37 +22,22 @@ public sealed class WeaponGrips : MonoBehaviour
         leftGrip != transform && rightGrip != transform &&
         leftGrip.IsChildOf(transform) && rightGrip.IsChildOf(transform);
 
-    // 装备时在当前角色的左腕下解析骨骼路径，换装后由新武器持有自己的绑定。
-    internal void BindLeftFingers(Transform wrist)
+    // 握点可能位于带缩放的模型子级。装备时统一转入挂点空间，枪口仍由武器视图实时提供。
+    internal void Bind(Transform mount)
     {
-        leftFingerBones = new Transform[leftFingerPose.Length];
-        for (int i = 0; i < leftFingerPose.Length; i++)
-        {
-            string path = leftFingerPose[i].path;
-            if (!string.IsNullOrEmpty(path))
-                leftFingerBones[i] = wrist.Find(path);
-        }
+        Quaternion inverse = Quaternion.Inverse(mount.rotation);
+        Pose LocalPose(Transform marker) =>
+            new Pose(mount.InverseTransformPoint(marker.position), inverse * marker.rotation);
+        leftPose = LocalPose(leftGrip);
+        rightPose = LocalPose(rightGrip);
+        if (aimAxis) axisPose = LocalPose(aimAxis);
     }
 
-    // 在腕部 IK 求解后按握持权重叠加指节的标定旋转。
-    internal void ApplyLeftFingerPose(float weight)
+    // 每次提交都使用缓存的局部标定，Animator 重绑后也能恢复常驻目标。
+    internal void ApplyTargets(Transform left, Transform right, Transform axis)
     {
-        if (weight <= 0f || leftFingerBones == null)
-            return;
-
-        for (int i = 0; i < leftFingerBones.Length; i++)
-        {
-            Transform bone = leftFingerBones[i];
-            if (bone)
-                bone.localRotation = Quaternion.Slerp(bone.localRotation, leftFingerPose[i].rotation, weight);
-        }
-    }
-
-    // 用相对腕骨的路径和指节的局部旋转描述握住该武器时的手形。
-    [System.Serializable]
-    private struct FingerRotation
-    {
-        public string path;
-        public Quaternion rotation;
+        left.SetLocalPositionAndRotation(leftPose.position, leftPose.rotation);
+        right.SetLocalPositionAndRotation(rightPose.position, rightPose.rotation);
+        if (axis && aimAxis) axis.SetLocalPositionAndRotation(axisPose.position, axisPose.rotation);
     }
 }

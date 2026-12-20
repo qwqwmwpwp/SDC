@@ -16,27 +16,36 @@ public struct WeaponAimData : IAnimationJobData
     [SyncSceneToStream, HideInInspector] public float shoulderWeight, targetWeight, recoil;
     [SyncSceneToStream, Range(0f, 1f)] public float pitchShare, yawShare;
     [SyncSceneToStream, Range(0f, 90f)] public float maxChestYaw;
+    [SyncSceneToStream, Min(0f)] public float chestYawSpeed; // 躯干附加转角的速度上限，度/秒。零表示不限速。
+    [SyncSceneToStream, Range(0f, 45f)] public float lowPitch; // 低持时枪口额外下压的角度。
+    [SyncSceneToStream, Range(0f, 0.2f)] public float lowDrop; // 枪托下移量，单位米。
 
     // 武器随胸口移动，瞄准轴与双手目标共用挂点的局部空间。
     public bool IsValid() => chest && mount && axis && mount.IsChildOf(chest) && axis.parent == mount;
 
-    // 以胸口承担主要俯仰、少量水平转动作为初始姿态。
+    // 胸部承担主要转角，减少横移时前握点相对支撑肩的转动。
     public void SetDefaultValues()
     {
         this = default;
         pitchShare = 0.8f;
-        yawShare = 0.45f;
-        maxChestYaw = 35f;
+        yawShare = 0.8f;
+        maxChestYaw = 68f;
+        chestYawSpeed = 720f;
+        lowPitch = 13f;
+        lowDrop = 0.048f;
     }
 }
 
 // 在同一个动画流中先转胸口，再绕武器标定点消除剩余角差。
+[Unity.Burst.BurstCompile]
 public struct WeaponAimJob : IWeightedAnimationJob
 {
     public ReadWriteTransformHandle chest, mount;
     public ReadOnlyTransformHandle axis;
     public Vector3Property target;
-    public FloatProperty pitchShare, yawShare, maxChestYaw, shoulderWeight, targetWeight, recoil;
+    public FloatProperty pitchShare, yawShare, maxChestYaw, chestYawSpeed, lowPitch, lowDrop;
+    public FloatProperty shoulderWeight, targetWeight, recoil;
+    private float chestYaw;
     public FloatProperty jobWeight { get; set; }
 
     // 角色根运动继续由刚体控制。
@@ -48,16 +57,15 @@ public struct WeaponAimJob : IWeightedAnimationJob
         mount.SetLocalPosition(stream, Vector3.zero);
         mount.SetLocalRotation(stream, Quaternion.identity);
         float weight = jobWeight.Get(stream);
-        if (weight <= 0f)
-        {
-            AnimationRuntimeUtils.PassThrough(stream, chest);
-            return;
-        }
-
         float aimWeight = weight * targetWeight.Get(stream);
-        if (aimWeight > 0f) AimAtTarget(stream, aimWeight);
-        else AnimationRuntimeUtils.PassThrough(stream, chest);
-        ApplyStockPose(stream, weight);
+        if (aimWeight > 0f)
+            AimAtTarget(stream, aimWeight);
+        else
+        {
+            chestYaw = 0f;
+            AnimationRuntimeUtils.PassThrough(stream, chest);
+        }
+        if (weight > 0f) ApplyStockPose(stream, weight, aimWeight);
     }
 
     // 先绕枪托标定点完成瞄准，抬枪和后坐共用随后求值的武器轴。
@@ -77,23 +85,30 @@ public struct WeaponAimJob : IWeightedAnimationJob
         desired = point - pivot;
         if (desired.sqrMagnitude < 1e-8f)
             return;
-        Quaternion residual = Quaternion.FromToRotation(orientation * Vector3.forward, desired);
-        Quaternion correction = Quaternion.Slerp(Quaternion.identity, residual, weight);
+        // 枪轴当帧吃完胸部未承担的角差。急转穿过正后方时，保持枪身相对于竖直方向的侧倾。
+        Vector3 current = orientation * Vector3.forward;
+        Vector3 direction = desired.normalized;
+        Quaternion residual = Mathf.Abs(current.y) < 0.9999f && Mathf.Abs(direction.y) < 0.9999f
+            ? Quaternion.LookRotation(direction) * Quaternion.Inverse(Quaternion.LookRotation(current))
+            : Quaternion.FromToRotation(current, direction);
+        Quaternion correction = weight >= 1f ? residual : Quaternion.Slerp(Quaternion.identity, residual, weight);
         mount.GetGlobalTR(stream, out Vector3 position, out Quaternion rotation);
         mount.SetGlobalTR(stream, pivot + correction * (position - pivot), correction * rotation);
     }
 
-    // 低持时枪托向下向前，抵肩后沿枪轴后移并绕枪托轻抬枪口，双腕随后解算。
-    private void ApplyStockPose(AnimationStream stream, float weight)
+    // 低持时绕枪托下压，避免把握点向前推到臂长之外。后坐沿枪轴后移并抬起枪口。
+    private void ApplyStockPose(AnimationStream stream, float weight, float aimWeight)
     {
         float lowered = (1f - shoulderWeight.Get(stream)) * weight;
         float kick = recoil.Get(stream) * weight;
+        if (lowered == 0f && kick == 0f) return;
         axis.GetGlobalTR(stream, out Vector3 pivot, out Quaternion basis);
         Vector3 forward = basis * Vector3.forward;
         Vector3 right = Vector3.Cross(Vector3.up, forward);
         if (right.sqrMagnitude < 0.0001f) right = basis * Vector3.right;
-        Quaternion pitch = Quaternion.AngleAxis(18f * lowered - 3f * kick, right.normalized);
-        Vector3 offset = Vector3.down * (0.085f * lowered) + forward * (0.035f * lowered - 0.035f * kick);
+        // 抵肩后相机反馈已进入世界目标，保留枪托后移，避免再给瞄准轴叠一次上跳。
+        Quaternion pitch = Quaternion.AngleAxis(lowPitch.Get(stream) * lowered - 3f * kick * (1f - aimWeight), right.normalized);
+        Vector3 offset = Vector3.down * (lowDrop.Get(stream) * lowered) - forward * (0.035f * kick);
         mount.GetGlobalTR(stream, out Vector3 position, out Quaternion rotation);
         mount.SetGlobalTR(stream, pivot + pitch * (position - pivot) + offset, pitch * rotation);
     }
@@ -105,7 +120,11 @@ public struct WeaponAimJob : IWeightedAnimationJob
         Vector3 heading = Vector3.ProjectOnPlane(desired, Vector3.up);
         float yaw = Vector3.SignedAngle(flat, heading, Vector3.up) * yawShare.Get(stream);
         float limit = maxChestYaw.Get(stream);
-        var horizontal = Quaternion.AngleAxis(Mathf.Clamp(yaw, -limit, limit) * weight, Vector3.up);
+        // 正后方的有符号夹角会在 ±180° 之间跳变。只约束躯干，绝不延迟枪口目标。
+        float requested = Mathf.Clamp(yaw, -limit, limit) * weight;
+        float speed = chestYawSpeed.Get(stream);
+        chestYaw = speed > 0f ? Mathf.MoveTowards(chestYaw, requested, speed * Mathf.Abs(stream.deltaTime)) : requested;
+        var horizontal = Quaternion.AngleAxis(chestYaw, Vector3.up);
         Vector3 right = Vector3.Cross(Vector3.up, horizontal * flat);
         float pitch = Mathf.Asin(Mathf.Clamp(desired.y, -1f, 1f)) - Mathf.Asin(Mathf.Clamp(forward.y, -1f, 1f));
         return Quaternion.AngleAxis(-pitch * Mathf.Rad2Deg * pitchShare.Get(stream) * weight, right) * horizontal;
@@ -128,8 +147,11 @@ public sealed class WeaponAimBinder : AnimationJobBinder<WeaponAimJob, WeaponAim
             shoulderWeight = BindFloat(animator, component, nameof(data.shoulderWeight)),
             targetWeight = BindFloat(animator, component, nameof(data.targetWeight)),
             recoil = BindFloat(animator, component, nameof(data.recoil)),
+            lowPitch = BindFloat(animator, component, nameof(data.lowPitch)),
+            lowDrop = BindFloat(animator, component, nameof(data.lowDrop)),
             pitchShare = BindFloat(animator, component, nameof(data.pitchShare)),
             yawShare = BindFloat(animator, component, nameof(data.yawShare)),
+            chestYawSpeed = BindFloat(animator, component, nameof(data.chestYawSpeed)),
             maxChestYaw = BindFloat(animator, component, nameof(data.maxChestYaw))
         };
     }
