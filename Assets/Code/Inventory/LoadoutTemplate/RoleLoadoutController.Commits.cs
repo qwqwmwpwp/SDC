@@ -22,7 +22,7 @@ namespace RPG4.LoadoutTemplate
                 || commit.RuntimeItemsChanged && commit.Changes.Count == 0) return true;
             foreach (var slot in WeaponFallbackOrder)
             {
-                string endpoint = (GetSlot(slot) as LoadoutSlotEndpoint)?.Id;
+                string endpoint = GetRoleSlot(slot)?.Id;
                 foreach (LoadoutEndpointChange change in commit.Changes)
                     if (change.EndpointId == endpoint) return true;
             }
@@ -34,21 +34,19 @@ namespace RPG4.LoadoutTemplate
         internal LoadoutOperationKey CreateOperationKey(LoadoutOperationChannel channel, int requestId = 0,
             string session = null)
         {
-            return new LoadoutOperationKey(0, CommitCoordinator.Epoch, session ?? CommitCoordinator.Epoch, channel, requestId);
+            return new LoadoutOperationKey(ActorId, CommitCoordinator.Epoch, session ?? CommitCoordinator.Epoch, channel, requestId);
         }
 
         internal LoadoutStateVersion CaptureStateVersion(LootSource source = null) => CommitCoordinator.Capture(source);
-        internal void QueueCommitted(LoadoutCommitRecord commit, Action publishEndpoints) => CommitCoordinator.Queue(commit, publishEndpoints);
-        internal void FlushCommitted() => CommitCoordinator.Flush();
 
         private void PublishRuntimeTransaction(LoadoutCommitRecord commit, Action publishEndpoints)
         {
-            QueueCommitted(commit, publishEndpoints);
-            FlushCommitted();
+            CommitCoordinator.Queue(commit, publishEndpoints);
+            CommitCoordinator.Flush();
         }
 
         // 枚举参与该次转移的角色槽位、储物区和战利品分区。
-        internal IEnumerable<ILoadoutEndpoint> TransferEndpoints(LootSource external)
+        internal IEnumerable<IRoleDisplayEndpoint> TransferEndpoints(LootSource external)
         {
             foreach (RoleSlotConfiguration slot in slots)
             {
@@ -58,17 +56,16 @@ namespace RPG4.LoadoutTemplate
             if (external == null) yield break;
             foreach (LootSection part in external.Sections)
             {
-                yield return part.Grid;
-                if (part.Body != null) yield return part.Body;
+                yield return part.GridEndpoint;
+                if (part.BodyEndpoint != null) yield return part.BodyEndpoint;
             }
         }
 
-        // 在同一事务内验证本次意图和依赖，先统一写入并排队，再由调用方发布回执与变更。
+        // 在同一事务内验证意图、写入并排队。调用方保存去重回执后再发布变化。
         internal LoadoutFailure CommitTransfer(ILoadoutEndpoint from, ILoadoutEndpoint to, LoadoutDropIntent intent,
             LoadoutOperationKey key, LoadoutStateVersion before, LootSource external,
-            out PreparedLoadoutOperation operation, out LoadoutCommitRecord commit)
+            out LoadoutCommitRecord commit)
         {
-            operation = null;
             commit = null;
             if (!IsAuthority || !isActiveAndEnabled)
                 return new LoadoutFailure(LoadoutResultCode.AccessDenied, "角色库存当前不可修改。");
@@ -77,10 +74,10 @@ namespace RPG4.LoadoutTemplate
             if (!CommitCoordinator.TryEnter(out IDisposable transaction, out LoadoutFailure failure)) return failure;
             using (transaction)
             {
-                if (!PreparedLoadoutOperation.TryPrepareDetailed(from, to, intent, out operation, out failure)) return failure;
+                if (!PreparedLoadoutOperation.TryPrepareDetailed(from, to, intent, out var operation, out failure)) return failure;
                 operation.TrackDependencies(TransferEndpoints(external));
                 if (!CommitCoordinator.TryCommit(operation, key, before, external, out commit, out failure)) return failure;
-                operation.StageChanges(external, this, commit);
+                CommitCoordinator.Queue(commit, () => operation.PublishChanges(external));
             }
             return default;
         }

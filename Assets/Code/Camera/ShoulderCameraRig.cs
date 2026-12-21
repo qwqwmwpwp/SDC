@@ -6,7 +6,7 @@ using UnityEngine;
 [DefaultExecutionOrder(-4)] // 在角色输入管线之后补刷未求值的镜头。
 public sealed class ShoulderCameraRig : MonoBehaviour
 {
-    [SerializeField] private Player player;
+    private Player player;
     [SerializeField] private CinemachineVirtualCamera virtualCamera;
     [SerializeField] private CinemachineBrain brain;
     [SerializeField] private Canvas aimReticle;
@@ -36,22 +36,34 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     private CinemachineBrain.UpdateMethod previousUpdate;
     private CinemachineBrain.BrainUpdateMethod previousBlend;
     internal Camera OutputCamera => brain && brain.isActiveAndEnabled ? brain.OutputCamera : null;
+    internal float SensitivityScale { get; set; } = 1f;
 
-    // 首次从角色朝向建立观察坐标，随后只接受玩家的观察输入。
+    // 场景相机先等待本机角色生成，远端角色不会接管观察目标。
     private void Awake()
     {
         follow = virtualCamera ? virtualCamera.GetCinemachineComponent<Cinemachine3rdPersonFollow>() : null;
         if (!brain && Camera.main)
             brain = Camera.main.GetComponent<CinemachineBrain>();
-        if (!player || !brain || !follow || virtualCamera.Follow != transform)
+        enabled = false;
+        if (!brain || !follow || virtualCamera.Follow != transform)
         {
-            Debug.LogError("肩视角需要玩家、输出相机 Brain 和跟随本观察目标的虚拟相机。", this);
-            enabled = false;
-            return;
+            Debug.LogError("肩视角需要输出相机 Brain 和跟随本观察目标的虚拟相机。", this);
         }
+    }
 
-        yaw = player.transform.eulerAngles.y;
+    // 重新入场时不继承上一角色的后坐、倒地跟随和镜头插值。
+    internal void Bind(Player owner)
+    {
+        enabled = false;
+        player = owner;
+        if (!owner || !brain || !follow || virtualCamera.Follow != transform) return;
+        pitch = aimWeight = 0f;
+        lastRefreshFrame = -1;
+        followingPelvis = false;
+        yaw = owner.transform.eulerAngles.y;
         ApplyPose();
+        virtualCamera.PreviousStateIsValid = false;
+        enabled = true;
     }
 
     // 接管鼠标及镜头求值时机。
@@ -69,6 +81,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     // 采集阶段只预测角度和水平前向，不改变读者正在使用的镜头。
     internal Vector3 ReadLook(Vector2 mouseDelta, out Vector2 angles)
     {
+        mouseDelta *= SensitivityScale;
         angles = new Vector2(Mathf.Repeat(yaw + mouseDelta.x * lookSensitivity, 360f),
             Mathf.Clamp(pitch - mouseDelta.y * lookSensitivity, -lookUpLimit, lookDownLimit));
         return Quaternion.Euler(0f, angles.x, 0f) * Vector3.forward;
@@ -134,7 +147,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     private void ApplyPose()
     {
         // 交接时保留上一帧镜头目标与骨盆的距离，尸体滚动、坠落时跟随位移而不跟随翻转。
-        Vector3 position = player.BodyPosition;
+        Vector3 position = player.BodyPosition + player.VisualOffset;
         if (player.RagdollActive && !followingPelvis)
             pelvisOffset = transform.position - position;
         followingPelvis = player.RagdollActive;

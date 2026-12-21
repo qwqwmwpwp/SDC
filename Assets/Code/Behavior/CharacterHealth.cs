@@ -10,6 +10,7 @@ public sealed class CharacterHealth : MonoBehaviour
     [SerializeField] private int faction = 1;
     private readonly float[] damageByRegion = new float[(int)HitRegion.Abdomen + 1]; // 沿用预制体的稀疏部位编号。
     private InjuryImpact strongest;
+    internal InjuryImpact PendingImpact => strongest;
     internal CharacterCombatStats Stats => stats;
     internal bool IsDead { get; private set; }
     internal Vector3 DeathDirection { get; private set; }
@@ -17,6 +18,25 @@ public sealed class CharacterHealth : MonoBehaviour
     public float CurrentHealth { get; private set; }
     public float MaxHealth => stats.maxHealth;
     public event Action Changed;
+
+    internal void SetFaction(int team) => faction = team;
+
+    // 只在初次同步和结算后读取部位值，镜头表现不参与伤害计算。
+    internal LifeState Snapshot(uint id) => new LifeState
+    {
+        Id = id, Health = CurrentHealth, Damage = damageByRegion, Direction = DeathDirection
+    };
+
+    // 副本直接采用主机已计算的总生命和七部位损伤，不再应用一次伤害倍率。
+    internal void Receive(in LifeState state)
+    {
+        if (MatchSession.IsServer || state.Damage == null || state.Damage.Length != damageByRegion.Length) return;
+        CurrentHealth = state.Health;
+        IsDead = state.Health <= 0f;
+        DeathDirection = state.Direction;
+        Array.Copy(state.Damage, damageByRegion, damageByRegion.Length);
+        NotifyChanged();
+    }
 
     // 外部可以在首次启用前主动结束生命，初始化时保留这个结果。
     private void Awake()
@@ -40,7 +60,7 @@ public sealed class CharacterHealth : MonoBehaviour
     // 同一发对本角色只结算和通知一次，伤害最大的一处接触代表本次反应。
     internal void ApplyDamage(in BulletImpact first, List<BulletImpact> additional)
     {
-        if (!isActiveAndEnabled || CurrentHealth <= 0f) return;
+        if (!MatchSession.IsServer || !isActiveAndEnabled || CurrentHealth <= 0f) return;
         var representative = first;
         float peak = DamageRegion(first);
         float total = peak;
@@ -84,7 +104,7 @@ public sealed class CharacterHealth : MonoBehaviour
     // 首次死亡固定方向并撤销普通受击，回调中再次调用或停用角色也不会丢失死亡。
     internal void Die(Vector3 localDirection)
     {
-        if (IsDead) return;
+        if (!MatchSession.IsServer || IsDead) return;
         CurrentHealth = 0f;
         IsDead = true;
         DeathDirection = localDirection;

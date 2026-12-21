@@ -147,7 +147,15 @@ namespace RPG4.LoadoutTemplate
             if (background != null) background.raycastTarget = receiveInput;
             if (icon != null) icon.raycastTarget = false;
             if (countLabel != null) countLabel.raycastTarget = false;
-            if (nameLabel != null) nameLabel.raycastTarget = false;
+            if (nameLabel != null)
+            {
+                nameLabel.raycastTarget = false;
+                nameLabel.enableWordWrapping = false;
+                nameLabel.fontSizeMax = nameLabel.fontSize;
+                nameLabel.fontSizeMin = 10;
+                nameLabel.enableAutoSizing = true;
+                nameLabel.overflowMode = TextOverflowModes.Ellipsis;
+            }
         }
 
         private void RefreshSelection()

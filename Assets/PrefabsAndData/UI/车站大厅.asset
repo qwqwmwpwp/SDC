@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9df38ff1e1d4d86a78bdd86595d554a, type: 3}
+  m_Name: 车站大厅
+  m_EditorClassIdentifier:
+  font: {fileID: 11400000, guid: f12b676d56524a258bf2c7b19fee6454, type: 2}
+  input: {fileID: 1455365149, guid: 8fb9e28e22ae4c188c349627ed79a4d8, type: 3}
+  inventory: {fileID: 600004, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
+  standard: {fileID: 5792361334192230262, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+  rabbit: {fileID: 5792361334192230262, guid: b7fc254e7ade60b45812275b2ffd5fe2, type: 3}
+  startingStock:
+  - definition: {fileID: 11400000, guid: 24150e1572cd41c19785d34f79f73958, type: 2}
+    origin: {x: 0, y: 0}
+    count: 1
+  - definition: {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+    origin: {x: 0, y: 2}
+    count: 1
+  - definition: {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+    origin: {x: 1, y: 2}
+    count: 1
+  - definition: {fileID: 11400000, guid: 1ede7fa861e2419fb65aecf2a9c8df86, type: 2}
+    origin: {x: 2, y: 2}
+    count: 60
+  - definition: {fileID: 11400000, guid: 5f8bbf9999fb497ebc14bbcb774866f9, type: 2}
+    origin: {x: 0, y: 4}
+    count: 1
+  - definition: {fileID: 11400000, guid: 825d65d52c4840c4a87150e1c09dc6bb, type: 2}
+    origin: {x: 1, y: 4}
+    count: 1
+  - definition: {fileID: 11400000, guid: 05840fb2ae12474ba79cc1dd4ad05030, type: 2}
+    origin: {x: 3, y: 4}
+    count: 1
+  station: {fileID: 21300000, guid: cab7b3d1ba34423a93eb7ad7bd1c5d55, type: 3}
+  repairShadow: {fileID: 21300000, guid: 39c88061d670486f95218561e23d77fc, type: 3}
+  patrolShadow: {fileID: 21300000, guid: 74da816a8cb9400ca8c73f27cbce1ba2, type: 3}
+  repair: {fileID: 21300000, guid: d9923aac5f43493a8f6fa0148a64c73c, type: 3}
+  patrol: {fileID: 21300000, guid: e25a12e8af094f64a7c1c0b3dca48068, type: 3}
+  conductor: {fileID: 21300000, guid: a88630f123024ec09edf6dc1710ae9b4, type: 3}
+  logo: {fileID: 21300000, guid: 06a958655f5a4e1a95ceb016fb1eecb9, type: 3}
+  submenu: {fileID: 21300000, guid: 811cebc2f1694a16a2ed717cdb69aa10, type: 3}
+  confirm: {fileID: 21300000, guid: 76b8e7ecb35d4e4c9164d0f2ac641931, type: 3}
+  back: {fileID: 21300000, guid: 2cb0886b871446d7bffd1468cea58f7f, type: 3}
+  focus: {fileID: 21300000, guid: e2f57b73912b44f5a72856519f46f311, type: 3}
+  emptyList: {fileID: 21300000, guid: 713e5da12d0f4702ab4709f23f85aff1, type: 3}
+  row: {fileID: 21300000, guid: 391077886d66477bb9e27bb7d7d30e55, type: 3}
+  selectedRow: {fileID: 21300000, guid: 2641ac7b055149888678e7141e08f82d, type: 3}
+  top: {fileID: 21300000, guid: 620718619d974936b9bac300efca3a44, type: 3}
+  bottom: {fileID: 21300000, guid: 7ec7bf04b98447e78cad592776ea68cd, type: 3}
+  footer: {fileID: 21300000, guid: 18454e2b6e2d416b8886ced9a6fbc6d7, type: 3}
+  mark: {fileID: 21300000, guid: 280dc727365c4793b38e18b794b9de07, type: 3}
+  enter: {fileID: 21300000, guid: b434938e603b4c11adb64ea7ba399d6a, type: 3}
+  esc: {fileID: 21300000, guid: c91ccac990f54d8e9abf4ae3f759c93e, type: 3}
+  normal:
+  - {fileID: 21300000, guid: 1d8a4605ffd64a07b5ff502ebdafaaa4, type: 3}
+  - {fileID: 21300000, guid: a40a31d6f032448eac402e3349d28c32, type: 3}
+  - {fileID: 21300000, guid: 95ea93e88225410db9e9d7728353072d, type: 3}
+  - {fileID: 21300000, guid: e2ecae10fc8c419b8e4f60a515eb956c, type: 3}
+  - {fileID: 21300000, guid: 927584db35b7466aaf576f42742b53a6, type: 3}
+  - {fileID: 21300000, guid: ad118a29ab2d46ed95d21f77869eeb19, type: 3}
+  active:
+  - {fileID: 21300000, guid: 212a1c93655843dca9fbde5414812381, type: 3}
+  - {fileID: 21300000, guid: f47b4c4c45e9412d828943311f20c4a4, type: 3}
+  - {fileID: 21300000, guid: 590513c1a9ce4f3ca088353530db9780, type: 3}
+  - {fileID: 21300000, guid: 99e7d237c7b9407b9f0ba96ac439b78d, type: 3}
+  - {fileID: 21300000, guid: 84204458dbde4b64aa0a03152ecbbd84, type: 3}
+  - {fileID: 21300000, guid: 19c061c8aac746f9bf877cc76f43f737, type: 3}

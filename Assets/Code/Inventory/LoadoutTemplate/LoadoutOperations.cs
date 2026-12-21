@@ -22,8 +22,9 @@ namespace RPG4.LoadoutTemplate
             bool same = source.EndpointToken == target.EndpointToken;
             if (same && !string.Equals(source.DependencySignature, target.DependencySignature, StringComparison.Ordinal))
                 return Fail(LoadoutResultCode.RevisionConflict, "同一端点的来源与目标快照不一致。", out failure);
-            if (!ValidateItemIdentities(source.Items, out failure)
-                || !ValidateItemIdentities(target.Items, out failure)) return false;
+            var identities = new HashSet<string>(StringComparer.Ordinal);
+            if (!ValidateItemIdentities(source.Items, identities, out failure)
+                || !same && !ValidateItemIdentities(target.Items, identities, out failure)) return false;
             if (!SameId(source.Id, intent.SourceContainerId) || !SameId(target.Id, intent.TargetContainerId)
                 || source.Revision != intent.SourceVersion || target.Revision != intent.TargetVersion)
                 return Fail(LoadoutResultCode.RevisionConflict, "端点身份或版本已改变。", out failure);
@@ -36,24 +37,16 @@ namespace RPG4.LoadoutTemplate
                 return Fail(LoadoutResultCode.ItemReserved, "物品或容器内的消耗品正被使用动作占用。", out failure);
             if (intent.IsSwap && (previous == null || previous.Origin != intent.TargetItemOrigin || SameId(previous.Id, moving.Id)))
                 return Fail(LoadoutResultCode.ItemUnavailable, "交换目标已改变。", out failure);
-            if (!same)
-            {
-                var identities = new HashSet<string>(StringComparer.Ordinal);
-                foreach (LoadoutRuleItem item in source.Items)
-                    if (item == null || !identities.Add(item.Id)) return Fail(LoadoutResultCode.SnapshotInvalid, "来源物品实例无效或重复。", out failure);
-                foreach (LoadoutRuleItem item in target.Items)
-                    if (item == null || !identities.Add(item.Id)) return Fail(LoadoutResultCode.SnapshotInvalid, "不同端点中存在重复物品实例。", out failure);
-            }
             if (target.WithdrawalOnly && !same) return Fail(LoadoutResultCode.AccessDenied, "暂不允许向战利品源放入或交换物品。", out failure);
             if (!same && source.WithdrawalOnly && intent.IsSwap) return Fail(LoadoutResultCode.AccessDenied, "拾取战利品需要空目标，不能交换。", out failure);
-            LoadoutRuleItem placed = moving.WithRotation(intent.Rotated ?? moving.Rotated);
             Vector2Int destination = target.IsSlot ? Vector2Int.zero : intent.Origin;
+            LoadoutRuleItem placed = moving.At(destination, intent.Rotated);
             if (same && destination == moving.Origin && placed.Rotated == moving.Rotated) return Fail(LoadoutResultCode.InvalidRequest, "物品仍在原位置。", out failure);
             if (previous != null && !target.IsSlot && !Overlap(destination, placed.Size, previous.Origin, previous.Size))
                 return Fail(LoadoutResultCode.InvalidRequest, "交换物品不在目标占地内。", out failure);
             sourceItems = CopyExcept(source.Items, moving.Id, same ? previous?.Id : null);
             targetItems = same ? sourceItems : CopyExcept(target.Items, previous?.Id, null);
-            targetItems.Add(placed.At(destination));
+            targetItems.Add(placed);
             if (previous != null) sourceItems.Add(previous.At(source.IsSlot ? Vector2Int.zero : moving.Origin));
             if (!ValidateRules(source, sourceItems, out failure)) return false;
             return same || ValidateRules(target, targetItems, out failure);
@@ -98,9 +91,9 @@ namespace RPG4.LoadoutTemplate
             return true;
         }
 
-        private static bool ValidateItemIdentities(IReadOnlyList<LoadoutRuleItem> items, out LoadoutFailure failure)
+        private static bool ValidateItemIdentities(IReadOnlyList<LoadoutRuleItem> items, HashSet<string> ids,
+            out LoadoutFailure failure)
         {
-            var ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (LoadoutRuleItem item in items)
                 if (item == null || string.IsNullOrWhiteSpace(item.Id) || !ids.Add(item.Id))
                     return Fail(LoadoutResultCode.SnapshotInvalid, "物品实例数据无效或重复。", out failure);

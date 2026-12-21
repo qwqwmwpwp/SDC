@@ -1,5 +1,4 @@
 using System;
-using RPG4.Backpack.Core;
 using RPG4.Backpack.Items;
 
 namespace RPG4.Backpack.Equipment
@@ -21,17 +20,19 @@ namespace RPG4.Backpack.Equipment
         private bool committing;
         private double shotTime;
         private double nextShotTime;
+        private double nextSendTime;
         private double attackEnds;
         private double reloadStarted;
+        private double latePressUntil;
         private ItemId selectedMagazine;
         private ItemId installedAtStart;
 
         private WeaponDefinitionFragment Definition => Item.WeaponState.Definition;
         public WeaponReloadStage ReloadStage { get; private set; }
         public float ReloadPhase { get; private set; }
-        public double ReloadStartedAt => reloadStarted;
         public string LastReloadError { get; private set; }
         public double NextShotTime => nextShotTime;
+        public bool Reloading => action == WeaponActionKind.Reload;
 
         // 绑定枪械的库存事务端。
         public FirearmActionState(RuntimeItem item, IFirearmInventory inventory)
@@ -50,7 +51,8 @@ namespace RPG4.Backpack.Equipment
                 return new WeaponActionPlan(WeaponActionKind.Reload, WeaponActionParts.UpperBody);
 
             bool held = input.FireHeld && Definition.FireMode == WeaponFireMode.Automatic;
-            bool request = !input.WithdrawFire && !shotRequested && (input.FirePressed || held) && now >= nextShotTime;
+            bool request = !input.WithdrawFire && !shotRequested && now >= nextShotTime &&
+                (input.FirePressed || held || latePressUntil > now);
             bool active = action == WeaponActionKind.Attack;
             bool available = (request || active && held) && inventory.CanFire(ItemId);
             bool keep = active && (shotRequested && !input.WithdrawFire || now < attackEnds || held && available);
@@ -68,6 +70,11 @@ namespace RPG4.Backpack.Equipment
             {
                 if (action == WeaponActionKind.None && input.ReloadPressed) BeginReload(now);
                 if (action == WeaponActionKind.Reload) AdvanceReload(now);
+                // 本地进度刚走完，主机完成回执可能仍在途。短暂保留这一次点按，
+                // 仍要在回执后重新通过行为申请，不能越过换弹提前开火。
+                if (input.WithdrawFire) latePressUntil = 0;
+                else if (!inventory.IsAuthority && input.FirePressed && ReloadPhase >= 1f)
+                    latePressUntil = now + 0.25;
                 return;
             }
             if (plan.Kind != WeaponActionKind.Attack || action == WeaponActionKind.Reload) return;
@@ -78,6 +85,7 @@ namespace RPG4.Backpack.Equipment
                 return;
             }
             if (!plan.RequestShot) return;
+            latePressUntil = 0;
             if (action == WeaponActionKind.None)
             {
                 ActionRevision++;
@@ -108,15 +116,32 @@ namespace RPG4.Backpack.Equipment
             shot = default;
             if (!HasPendingShot(frame)) return false;
             pendingFrame = -1;
+            return CommitRound(shotTime, pendingSustained, out shot);
+        }
+
+        // KCP 重传会让相隔数帧的射击一起到达。按原始发送间隔检查节拍，
+        // 同时用主机时钟累计冷却，最多补两发且不超过 350 毫秒，不能逐包透支射速。
+        public bool TryCommitRemoteShot(double now, double sent, float interval, out WeaponShot shot)
+        {
+            shot = default;
+            if (!inventory.IsAuthority || committing || Reloading ||
+                !(sent >= 0 && sent < double.PositiveInfinity) || sent + 0.015 < nextSendTime ||
+                now + Math.Min(0.35, 2d * interval) < nextShotTime) return false;
+            if (!CommitRound(Math.Max(now, nextShotTime), false, out shot)) return false;
+            nextSendTime = Math.Max(nextSendTime, sent) + interval;
+            return true;
+        }
+
+        private bool CommitRound(double time, bool sustained, out WeaponShot shot)
+        {
+            shot = default;
             // 事务可同步触发换枪，先固定动作身份并关闭二次提交入口。
             ItemId id = ItemId;
-            double time = shotTime;
             ulong revision = ActionRevision;
-            bool sustained = pendingSustained;
             committing = true;
             try
             {
-                if (!inventory.TryConsumeShot(id, out ConsumedRound round, out _)) return false;
+                if (!inventory.TryStartShot(id, out ConsumedRound round)) return false;
                 WeaponCombatParameters parameters = round.Parameters;
                 nextShotTime = time + parameters.Interval;
                 if (ActionRevision == revision)
@@ -139,9 +164,14 @@ namespace RPG4.Backpack.Equipment
         private bool CanChamber() => FirearmAmmoRules.CanChamber(Item.WeaponState, inventory.Catalog);
 
         // 锁定本次换入的弹匣身份，开始动作时尚不改变库存。
-        private void BeginReload(double now)
+        public void BeginReload(double now)
         {
-            if (!inventory.TrySelectReloadMagazine(Item, out selectedMagazine) && !CanChamber()) return;
+            if (action != WeaponActionKind.None || committing) return;
+            if (inventory.IsAuthority)
+            {
+                if (!inventory.TrySelectReloadMagazine(Item, out selectedMagazine) && !CanChamber()) return;
+            }
+            else if (!inventory.RequestReload(ItemId)) return;
             installedAtStart = Item.WeaponState.Magazine?.ItemId ?? ItemId.None;
             ActionRevision++;
             action = WeaponActionKind.Reload;
@@ -149,14 +179,16 @@ namespace RPG4.Backpack.Equipment
             ReloadPhase = 0f;
             LastReloadError = null;
             ReloadStage = WeaponReloadStage.Started;
-            PublishReload();
         }
 
         // 按定义的提交时点换匣、上膛并结束，各阶段通过同一角色库存分别提交。
-        private void AdvanceReload(double now)
+        public void AdvanceReload(double now)
         {
+            if (!Reloading) return;
             ulong revision = ActionRevision;
             ReloadPhase = (float)Math.Min(1d, (now - reloadStarted) / Definition.ReloadDuration);
+            // 客户端只播放进度。实际装入了哪只弹匣、膛内弹和完成时点均由主机回传。
+            if (!inventory.IsAuthority) return;
             if (ReloadStage == WeaponReloadStage.Started && ReloadPhase >= Definition.ReloadCommitFraction)
             {
                 if ((Item.WeaponState.Magazine?.ItemId ?? ItemId.None) != installedAtStart)
@@ -172,8 +204,6 @@ namespace RPG4.Backpack.Equipment
                 }
                 if (ActionRevision != revision) return;
                 ReloadStage = WeaponReloadStage.MagazineCommitted;
-                PublishReload();
-                if (ActionRevision != revision) return;
             }
             if (ReloadStage == WeaponReloadStage.MagazineCommitted && ReloadPhase >= Definition.ChamberFraction)
             {
@@ -191,17 +221,25 @@ namespace RPG4.Backpack.Equipment
                 }
                 if (ActionRevision != revision) return;
                 ReloadStage = WeaponReloadStage.Chambered;
-                PublishReload();
-                if (ActionRevision != revision) return;
             }
             if (ReloadPhase < 1f) return;
-            action = WeaponActionKind.None;
-            ReloadStage = WeaponReloadStage.Completed;
-            PublishReload();
+            FinishReload();
         }
 
-        // 通知观察者换弹动作阶段已经推进。
-        private void PublishReload() => EventBus.Global.Publish(InvChannels.WeaponActionChanged, this);
+        // 仅拥有者副本接收主机结论。迟到的消息由库存端按请求号拦截。
+        public void ResolveReload(bool completed)
+        {
+            if (inventory.IsAuthority || !Reloading) return;
+            if (completed) FinishReload();
+            else Cancel();
+        }
+
+        private void FinishReload()
+        {
+            action = WeaponActionKind.None;
+            ReloadStage = WeaponReloadStage.Completed;
+            ReloadPhase = 1f;
+        }
 
         // 撤回待发和未完成的换弹阶段，保留已经提交的弹药、序号与下一次可开火时间。
         public override void Cancel()
@@ -212,12 +250,13 @@ namespace RPG4.Backpack.Equipment
             pendingFrame = -1;
             shotRequested = false;
             attackEnds = 0d;
+            latePressUntil = 0;
             shotDuringHold = false;
             selectedMagazine = ItemId.None;
             if (!wasReloading) return;
+            if (!inventory.IsAuthority) inventory.CancelReload(ItemId);
             ReloadStage = WeaponReloadStage.None;
             ReloadPhase = 0f;
-            PublishReload();
         }
 
         // 事务通知内或射速冷却内换枪时保留此枪的时钟。

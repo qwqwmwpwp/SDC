@@ -1,6 +1,5 @@
 using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
-using RPG4.LoadoutContracts;
 using RPG4.LoadoutTemplate;
 using UnityEngine;
 
@@ -8,22 +7,33 @@ using UnityEngine;
 [DefaultExecutionOrder(10), DisallowMultipleComponent]
 public sealed class LocalWeaponHud : MonoBehaviour
 {
-    [SerializeField] private Player player;
-    [SerializeField] private CharacterEquipment equipment;
-    [SerializeField] private LocalRoleBackpack backpack;
+    private Player player;
+    private CharacterEquipment equipment;
+    private LocalRoleBackpack backpack;
     [SerializeField] private WeaponHudView view;
     [SerializeField, Min(0f)] private float slotHintSeconds = 1f;
     private RoleLoadoutController role;
     private ItemId shownWeapon;
     private LoadoutSlotId shownSlot;
-    private int spareMagazines;
+    private int spareMagazines, pendingShots;
     private bool visible, inventoryDirty, reservesDirty, hintVisible;
     private double hintEnds;
+
+    // HUD 留在场景中，角色退场时必须先解除旧库存订阅。
+    internal void Bind(Player owner)
+    {
+        enabled = false;
+        player = owner;
+        equipment = owner ? owner.GetComponent<CharacterEquipment>() : null;
+        backpack = owner ? owner.GetComponent<LocalRoleBackpack>() : null;
+        enabled = owner;
+    }
 
     // 订阅本机库存提交，首次可见帧从实际库存同步。
     private void OnEnable()
     {
-        if (!player || !equipment || !equipment.Role || !backpack || !view)
+        if (!player) { enabled = false; return; }
+        if (!equipment || !equipment.Role || !backpack || !view)
         {
             Debug.LogError("武器 HUD 缺少本机玩家、装备、背包或视图引用。", this);
             enabled = false;
@@ -51,7 +61,8 @@ public sealed class LocalWeaponHud : MonoBehaviour
             return;
         }
 
-        if (!visible || inventoryDirty || shownWeapon != gun.ItemId)
+        int pending = equipment.FirearmInventory.PendingShots(gun.Item);
+        if (!visible || inventoryDirty || shownWeapon != gun.ItemId || pendingShots != pending)
         {
             ItemDisplayData item = role.CurrentWeaponEntry(out LoadoutSlotId slot);
             if (item?.RuntimeItem?.ItemId != gun.ItemId)
@@ -61,14 +72,21 @@ public sealed class LocalWeaponHud : MonoBehaviour
             }
             bool switched = shownWeapon != gun.ItemId || shownSlot != slot;
             if (visible && switched) hintEnds = Time.unscaledTimeAsDouble + slotHintSeconds;
-            if (!visible || switched || reservesDirty) spareMagazines = equipment.CountSpareMagazines();
-            if (!visible || switched || reservesDirty) view.SetWeapon(item);
+            if (!visible || switched || reservesDirty)
+            {
+                spareMagazines = equipment.CountSpareMagazines();
+                view.SetWeapon(item);
+            }
             shownWeapon = gun.ItemId;
             shownSlot = slot;
-            WeaponHudSnapshot snapshot = ReadSnapshot(gun, item);
-            view.SetAmmo(snapshot.MagazineRounds, snapshot.ChamberCount > 0, snapshot.NonEmptyCompatibleMagazineCount);
-            view.SetSlotStrip(Time.unscaledTimeAsDouble < hintEnds, shownSlot);
+            pendingShots = pending;
+            // 预测射击优先消耗膛弹，弹匣里还有下一发时立即补膛。
+            WeaponItemState state = gun.Item.WeaponState;
+            int rounds = state.Magazine?.MagazineState?.RoundCount ?? 0;
+            bool chambered = !state.ChamberAmmo.IsEmpty && pending <= rounds;
+            view.SetAmmo(Mathf.Max(0, rounds - pending), chambered, spareMagazines);
             hintVisible = Time.unscaledTimeAsDouble < hintEnds;
+            view.SetSlotStrip(hintVisible, shownSlot);
             inventoryDirty = reservesDirty = false;
         }
         if (hintVisible && Time.unscaledTimeAsDouble >= hintEnds)
@@ -76,29 +94,9 @@ public sealed class LocalWeaponHud : MonoBehaviour
             hintVisible = false;
             view.SetSlotStrip(false, shownSlot);
         }
-        bool reloading = gun.ReloadStage is WeaponReloadStage.Started or WeaponReloadStage.MagazineCommitted or WeaponReloadStage.Chambered;
-        view.SetReload(reloading, gun.ReloadPhase);
+        view.SetReload(gun.Reloading, gun.ReloadPhase);
         if (!visible) view.SetVisible(true);
         visible = true;
-    }
-
-    // 从同一手持实例构造库存提交后的显示快照，换弹插值由动作实例维护。
-    private WeaponHudSnapshot ReadSnapshot(FirearmActionState gun, ItemDisplayData entry)
-    {
-        WeaponItemState state = gun.Item.WeaponState;
-        MagazineItemState magazine = state.Magazine?.MagazineState;
-        var item = new WeaponUiItem(gun.ItemId, entry.Name, entry.Icon);
-        var stage = gun.ReloadStage switch
-        {
-            WeaponReloadStage.Started => WeaponUiActionStage.Started,
-            WeaponReloadStage.MagazineCommitted => WeaponUiActionStage.MagazineCommitted,
-            WeaponReloadStage.Chambered => WeaponUiActionStage.Chambered,
-            WeaponReloadStage.Completed => WeaponUiActionStage.Completed,
-            _ => WeaponUiActionStage.None
-        };
-        return new WeaponHudSnapshot(item, state.ChamberAmmo.IsEmpty ? 0 : 1, magazine?.RoundCount ?? 0,
-            magazine?.Capacity ?? 0, state.Durability, state.Definition.MaxDurability, stage,
-            gun.ReloadStartedAt, state.Definition.ReloadDuration, spareMagazines);
     }
 
     // 关闭显示并清除短暂提示，恢复时从库存完整重读。
@@ -113,6 +111,7 @@ public sealed class LocalWeaponHud : MonoBehaviour
     private void OnDisable()
     {
         if (role) role.Committed -= OnCommitted;
+        role = null;
         if (view) Hide();
     }
 }

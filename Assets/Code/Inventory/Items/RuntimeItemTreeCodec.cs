@@ -10,43 +10,42 @@ namespace RPG4.Backpack.Items
     public static partial class RuntimeItemSnapshotCodec
     {
         /// <summary>抓取包含运行状态和装配子物品的完整快照。</summary>
-        public static bool TryCapture(RuntimeItem item, out RuntimeItemSnapshot snapshot, out string error)
+        public static bool TryCapture(RuntimeItem item, out RuntimeItemSnapshot snapshot, out string error) =>
+            TryCapture(item, false, out snapshot, out error);
+
+        // 公开外观保留装配关系，遍历时就略过耐久、膛弹、射击序号与弹匣内容。
+        internal static bool TryCapture(RuntimeItem item, bool visibleOnly, out RuntimeItemSnapshot snapshot, out string error)
         {
             int count = 0;
-            return TryCaptureTree(item, 0, new HashSet<RuntimeItem>(), new HashSet<ulong>(), ref count, out snapshot, out error);
+            return TryCaptureTree(item, visibleOnly, 0, new HashSet<RuntimeItem>(), new HashSet<ulong>(), ref count, out snapshot, out error);
         }
 
         /// <summary>递归抓取物品节点并校验树深、节点数和身份唯一性。</summary>
-        private static bool TryCaptureTree(RuntimeItem item, int depth, HashSet<RuntimeItem> seen,
+        private static bool TryCaptureTree(RuntimeItem item, bool visibleOnly, int depth, HashSet<RuntimeItem> seen,
             HashSet<ulong> ids, ref int count, out RuntimeItemSnapshot snapshot, out string error)
         {
             snapshot = default;
             if (item == null || depth > RuntimeItemSnapshot.MaxDepth || ++count > RuntimeItemSnapshot.MaxTreeItems
                 || !seen.Add(item) || (item.ItemId.IsValid && !ids.Add(item.ItemId.Value)) || (depth > 0 && !item.ItemId.IsValid))
             { error = "物品树超限、包含循环或重复/无效子物品标识。"; return false; }
-            if (!TryCaptureNumbers(item, out RuntimeItemSnapshot basic, out error)) return false;
+            if (!TryCaptureNumbers(item.Fragments, out var numbers, out error)) return false;
             WeaponStateSnapshot weapon = null;
-            MagazineStateSnapshot magazine = item.MagazineState == null ? null : new MagazineStateSnapshot(item.MagazineState.Rounds);
+            MagazineStateSnapshot magazine = item.MagazineState == null ? null :
+                new MagazineStateSnapshot(visibleOnly ? Array.Empty<BackpackTag>() : item.MagazineState.Rounds);
             if (item.WeaponState != null)
             {
                 WeaponItemState state = item.WeaponState;
-                weapon = new WeaponStateSnapshot(state.Durability, state.ChamberAmmo, state.ShotSequence);
+                weapon = visibleOnly ? new WeaponStateSnapshot(0, default, 0) :
+                    new WeaponStateSnapshot(state.Durability, state.ChamberAmmo, state.ShotSequence);
             }
             var children = new List<InstalledItemSnapshot>();
             foreach (var pair in item.Assembly.InstalledChildren)
             {
-                if (!TryCaptureTree(pair.Value, depth + 1, seen, ids, ref count, out RuntimeItemSnapshot child, out error)) return false;
+                if (!TryCaptureTree(pair.Value, visibleOnly, depth + 1, seen, ids, ref count, out var child, out error)) return false;
                 children.Add(new InstalledItemSnapshot(pair.Key, child));
             }
-            snapshot = new RuntimeItemSnapshot(basic.ItemId, basic.ItemType, basic.StackCount, CopyNumbers(basic.Numbers), weapon, magazine, children);
+            snapshot = new RuntimeItemSnapshot(item.ItemId, item.ItemType, item.StackCount, numbers, weapon, magazine, children);
             return true;
-        }
-
-        internal static FragmentNumberState[] CopyNumbers(IReadOnlyList<FragmentNumberState> numbers)
-        {
-            var copy = new FragmentNumberState[numbers.Count];
-            for (int i = 0; i < copy.Length; i++) copy[i] = numbers[i];
-            return copy;
         }
 
         public static bool TryEncodeSnapshot(RuntimeItemSnapshot snapshot, out byte[] payload, out string error)

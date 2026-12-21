@@ -48,6 +48,7 @@ namespace RPG4.LoadoutTemplate
         private string containerId;
 
         public ContainerKind ContainerType => containerType;
+        internal string StorageTitle { get; set; }
         public string ContainerId => initialized ? containerId : initialContainerId;
         public int BindingVersion { get; private set; }
         public Sprite ContainerIcon { get; private set; }
@@ -99,6 +100,8 @@ namespace RPG4.LoadoutTemplate
             }
             if (body != null || loot)
             {
+                if (loot && title != null && grid?.Kind == ContainerKind.None && !grid.WithdrawalOnly)
+                    title.text = StorageTitle ?? "附近地面（拖入丢弃，拖回拾取）";
                 containerSlot?.SetBodyVisible(body != null);
                 containerSlot?.BindDisplay(value, body);
             }

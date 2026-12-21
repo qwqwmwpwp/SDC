@@ -12,6 +12,7 @@ public sealed class LocalRoleBackpack : MonoBehaviour
     [SerializeField, Min(.1f)] private float interactionDistance = 3f;
     private LocalLoadoutWindow window;
     public RoleLoadoutController Role => role;
+    internal float InteractionDistance => Mathf.Clamp(interactionDistance, .1f, 20f);
     public bool IsOpen => window?.IsWindowOpen == true;
     public event Action WindowOpened;
 
@@ -23,8 +24,16 @@ public sealed class LocalRoleBackpack : MonoBehaviour
             Debug.LogError("本地背包缺少角色库存或面板路由。", this);
             return;
         }
+        var local = MatchSession.Local;
+        var connection = local && local.Inventory?.Role == role ? local.Inventory : null;
+        if (connection == null)
+        {
+            // 独立背包示例没有玩家和角色地址，只有此入口直接创建本地库存。
+            if (roleAddress || GetComponentInParent<Player>()) return;
+            if (!role.InitializeAuthority(0, out string error)) { Debug.LogError(error, this); return; }
+        }
         object route = roleAddress ? (object)roleAddress : string.Intern(ownerKey);
-        window = new LocalLoadoutWindow(role, route);
+        window = new LocalLoadoutWindow(role, route, connection);
         window.WindowOpened += OnWindowOpened;
         window.Connect();
     }

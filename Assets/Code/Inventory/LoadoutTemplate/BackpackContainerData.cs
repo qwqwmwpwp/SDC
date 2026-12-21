@@ -18,19 +18,20 @@ namespace RPG4.LoadoutTemplate
             internal IReadOnlyList<ItemDisplayData> Items;
         }
         private readonly HashSet<Vector2Int> cells;
-        private readonly IReadOnlyList<Vector2Int> cellList;
         private PreparedContents contents;
-        private BackpackContainerData(string id, ContainerKind kind, Sprite icon, List<Vector2Int> validCells, bool rejectContainers)
+        private BackpackContainerData(string id, ContainerKind kind, Sprite icon,
+            List<Vector2Int> shape, HashSet<Vector2Int> cells, bool rejectContainers)
         {
             Id = id; Kind = kind; Icon = icon; RejectContainers = rejectContainers;
-            cells = new HashSet<Vector2Int>(validCells); cellList = Array.AsReadOnly(validCells.ToArray());
+            this.cells = cells;
+            ValidCells = shape.AsReadOnly();
         }
         public string Id { get; }
         public ContainerKind Kind { get; }
         public Sprite Icon { get; }
         public bool RejectContainers { get; }
         public int Revision { get; private set; }
-        public IReadOnlyList<Vector2Int> ValidCells => cellList;
+        public IReadOnlyList<Vector2Int> ValidCells { get; }
         public IReadOnlyList<ItemDisplayData> Items => contents.Items;
         public bool IsValidCell(Vector2Int coordinate) => cells.Contains(coordinate);
         public bool TryGetItem(string id, out ItemDisplayData item)
@@ -52,7 +53,7 @@ namespace RPG4.LoadoutTemplate
                     return Fail("容器有效格坐标无效或重复；列坐标必须在 0 到 4 之间。", out error);
                 shape.Add(cell);
             }
-            var candidate = new BackpackContainerData(id, kind, icon, shape, rejectContainers);
+            var candidate = new BackpackContainerData(id, kind, icon, shape, unique, rejectContainers);
             if (!candidate.TryPrepare(items, out PreparedContents prepared, out error)) return false;
             candidate.contents = prepared; data = candidate; return true;
         }
@@ -69,10 +70,10 @@ namespace RPG4.LoadoutTemplate
                 for (int y = 0; y < item.Size.y; y++)
                 for (int x = 0; x < item.Size.x; x++) prepared.Occupied.Add(item.Origin + new Vector2Int(x, y), item.Id);
             }
-            prepared.Items = Array.AsReadOnly(ordered.ToArray()); return true;
+            prepared.Items = ordered.AsReadOnly(); return true;
         }
         internal void Commit(PreparedContents prepared) { contents = prepared; Revision++; }
-        internal static ItemDisplayData At(ItemDisplayData item, Vector2Int origin) => item.At(origin);
+        internal void RestoreRevision(int revision) => Revision = revision;
         private static bool Fail(string message, out string error) { error = message; return false; }
     }
 }

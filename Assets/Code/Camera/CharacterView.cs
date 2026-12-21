@@ -32,6 +32,7 @@ internal readonly struct ViewIntent
 // 本角色应用姿态后刷新观察来源，按需采集本帧的世界目标和操作射线。
 internal sealed class CharacterView
 {
+    internal Vector3 AimDirection { get; private set; }
     private readonly Transform root;
     private ReticleTarget reticle;
     private readonly CharacterInputPipeline[] pipelines;
@@ -51,6 +52,7 @@ internal sealed class CharacterView
     // 每个管线最多刷新一次，只有有效结果才能替换先前的射线来源。
     internal void Refresh(bool aimCamera, bool presented, FrameToken token)
     {
+        AimDirection = root.forward;
         bool needsPoint = mount && mount.NeedsAimPoint;
         bool needsSight = execution.PrepareSight(presented);
         if (!token.IsRunning) return;
@@ -61,13 +63,15 @@ internal sealed class CharacterView
             var intent = pipeline.View;
             if (!intent.IsCurrent) continue;
             Ray? line = intent.Sight;
+            if (line.HasValue) AimDirection = line.Value.direction;
             if (intent.Local)
             {
                 var shoulder = intent.Shoulder;
                 if (shoulder && shoulder.isActiveAndEnabled) shoulder.RefreshView(aimCamera, intent.Angles);
                 if (!token.IsRunning) return;
-                if (!needsPoint && !needsSight) continue;
                 Camera camera = shoulder && shoulder.isActiveAndEnabled ? shoulder.OutputCamera : Camera.main;
+                if (camera) AimDirection = camera.transform.forward;
+                if (!needsPoint && !needsSight) continue;
                 if (needsPoint)
                     point = camera ? (reticle ??= new ReticleTarget()).Resolve(camera, root) : (Vector3?)null;
                 if (needsSight && camera) line = camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));

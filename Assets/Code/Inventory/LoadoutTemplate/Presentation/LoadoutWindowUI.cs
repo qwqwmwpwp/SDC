@@ -1,4 +1,3 @@
-using RPG4.Backpack.Core;
 using SDC.Presentation;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -17,7 +16,7 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private UnityEngine.EventSystems.EventSystem pointerInput;
         [SerializeField] private bool initiallyOpen;
         [SerializeField] private bool showCursor = true;
-        private EventSubscription states;
+        private LoadoutWindowRoute route;
         private bool isOpen, cursorCaptured;
         public bool IsOpen => isOpen;
         public bool IsLootOpen => isOpen && lootRoot && lootRoot.activeSelf;
@@ -29,8 +28,9 @@ namespace RPG4.LoadoutTemplate
             { Debug.LogWarning("背包窗口缺少有效的面板绑定或独立显隐根。", this); return; }
             if (!bindings.ValidateConfiguration(out string error)) { Debug.LogWarning(error, this); return; }
             Display(false, false);
-            states = EventBus.Global.Subscribe<LoadoutWindowState>(LoadoutChannels.WindowChanged, bindings.Route, this, OnState);
-            EventBus.Global.Publish(LoadoutChannels.WindowStateRequested, bindings.Route);
+            route = LoadoutWindowRoute.For(bindings.Route);
+            route.Changed += OnState;
+            route.RequestState();
         }
 
         // 初始打开请求在控制器和视图均已启用后发出。
@@ -39,7 +39,7 @@ namespace RPG4.LoadoutTemplate
         // 将本地按键转换为窗口意图。
         private void Update()
         {
-            if (states.IsAlive && Keyboard.current != null && Keyboard.current.tabKey.wasPressedThisFrame)
+            if (Keyboard.current?.tabKey.wasPressedThisFrame == true && !LocalCursor.HasOtherPointer(cursorCaptured))
                 RequestOpen(!isOpen);
         }
 
@@ -49,11 +49,25 @@ namespace RPG4.LoadoutTemplate
         // 请求角色结束当前背包或拾取会话。
         public void Close() => RequestOpen(false);
 
-        // 通过角色地址传递开关意图。
-        private void RequestOpen(bool open)
+        // 整备页由大厅统一处理返回、确认和光标。背包仍使用原有的一套装备、容器和拖拽绑定。
+        public void ConfigureLobby()
         {
-            if (states.IsAlive) EventBus.Global.Publish(LoadoutChannels.WindowRequested, bindings.Route, open);
+            initiallyOpen = false;
+            showCursor = false;
+            bindings.UseLocalRoute(gameObject);
+            var canvas = windowRoot.GetComponent<Canvas>();
+            canvas.GetComponent<UnityEngine.UI.CanvasScaler>().enabled = false;
+            var root = (RectTransform)canvas.transform;
+            root.anchorMin = root.anchorMax = root.pivot = Vector2.one * 0.5f;
+            root.anchoredPosition3D = Vector3.zero;
+            root.sizeDelta = new Vector2(1920f, 1080f);
+            root.localScale = Vector3.one;
+            windowRoot.GetComponentInChildren<LoadoutLeftTabsUI>(true).EquipmentOnly();
+            lootRoot.GetComponentInChildren<ContainerUI>(true).StorageTitle = "本地仓库";
         }
+
+        // 通过角色地址传递开关意图。
+        private void RequestOpen(bool open) => route?.RequestOpen(open);
 
         // 只接受角色发布的状态，先激活根节点再填充对应面板。
         private void OnState(LoadoutWindowState update)
@@ -66,8 +80,10 @@ namespace RPG4.LoadoutTemplate
                 Close();
                 return;
             }
-            if (!ReferenceEquals(bindings.Session, update.Session)) lootBindings?.Clear();
-            Display(update.Session != null, update.HasLoot);
+            bool open = update.Session != null;
+            bool hadLoot = IsLootOpen;
+            if (hadLoot && (!update.HasLoot || !ReferenceEquals(bindings.Session, update.Session))) lootBindings?.Clear();
+            if (isOpen != open || hadLoot != update.HasLoot) Display(open, update.HasLoot);
             bindings.Apply(update);
             if (update.Loot != null) lootBindings.Bind(update.Loot, update.Session);
         }
@@ -90,7 +106,9 @@ namespace RPG4.LoadoutTemplate
         private void OnDisable()
         {
             if (isOpen) Close();
-            states.Dispose();
+            if (route != null) route.Changed -= OnState;
+            route = null;
+            if (!isOpen) return; // 正常关闭会同步收到空会话，只有路由已撤销时需要本地清理。
             bindings?.Disconnect();
             lootBindings?.Clear();
             if (windowRoot && !transform.IsChildOf(windowRoot.transform)) Display(false, false);

@@ -28,8 +28,7 @@ namespace RPG4.LoadoutTemplate
             EndpointToken = IdentityOf(endpointIdentity ?? source.EventSource ?? source);
             IsSlot = source.IsSlot; IsReady = source.IsReady; WithdrawalOnly = source.WithdrawalOnly;
             RejectContainers = source.RejectContainers; Rule = source.Rule == null ? null : source.Rule.CaptureRule();
-            ValidCells = Array.AsReadOnly(source.ValidCells == null ? Array.Empty<Vector2Int>()
-                : new List<Vector2Int>(source.ValidCells).ToArray());
+            ValidCells = source.ValidCells ?? Array.Empty<Vector2Int>();
             var captured = new List<LoadoutRuleItem>();
             foreach (ItemDisplayData item in items) captured.Add(LoadoutRuleItem.Capture(item, visited));
             Items = captured.AsReadOnly();
@@ -93,8 +92,8 @@ namespace RPG4.LoadoutTemplate
             IEnumerable<BackpackTag> allowed, IEnumerable<BackpackTag> denied)
         {
             Source = source; Match = match;
-            Allowed = Array.AsReadOnly(new List<BackpackTag>(allowed ?? Array.Empty<BackpackTag>()).ToArray());
-            Denied = Array.AsReadOnly(new List<BackpackTag>(denied ?? Array.Empty<BackpackTag>()).ToArray());
+            Allowed = new List<BackpackTag>(allowed ?? Array.Empty<BackpackTag>()).AsReadOnly();
+            Denied = new List<BackpackTag>(denied ?? Array.Empty<BackpackTag>()).AsReadOnly();
             var signature = new StringBuilder();
             LoadoutRuleSnapshot.Append(signature, source); LoadoutRuleSnapshot.Append(signature, match);
             LoadoutRuleSnapshot.Append(signature, Allowed.Count);
@@ -138,9 +137,7 @@ namespace RPG4.LoadoutTemplate
             Id = item.Id; DefinitionId = item.DefinitionId; Count = item.Count; Origin = item.Origin;
             OriginalSize = item.OriginalSize; Rotated = item.Rotated; ContainerType = item.ContainerType;
             ItemType = item.ItemType; EquipmentType = item.EquipmentType;
-            RuntimeValid = item.RuntimeItem == null || item.RuntimeItem.ItemId.IsValid
-                && item.RuntimeItem.StackCount == item.Count
-                && item.RuntimeItem.Size.X == item.OriginalSize.x && item.RuntimeItem.Size.Y == item.OriginalSize.y;
+            RuntimeValid = item.RuntimeItem == null;
             bool reserved = LoadoutRuntimeItems.IsReserved(item.RuntimeItem);
             var dependency = new StringBuilder();
             var runtimeIds = new List<ulong>();
@@ -155,8 +152,11 @@ namespace RPG4.LoadoutTemplate
                     LoadoutRuleSnapshot.Append(dependency, node.StructureRevision);
                     LoadoutRuleSnapshot.Append(dependency, node.StackCount);
                     LoadoutRuleSnapshot.Append(dependency, node.ItemType.Name);
-                    LoadoutRuleSnapshot.Append(dependency, node.Size.X);
-                    LoadoutRuleSnapshot.Append(dependency, node.Size.Y);
+                    var size = ItemDisplayData.RuntimeSize(node);
+                    if (node == item.RuntimeItem)
+                        RuntimeValid = node.ItemId.IsValid && node.StackCount == Count && size == OriginalSize;
+                    LoadoutRuleSnapshot.Append(dependency, size.x);
+                    LoadoutRuleSnapshot.Append(dependency, size.y);
                 }
             RuntimeItemIds = runtimeIds.AsReadOnly();
             RuntimeSignature = dependency.ToString();
@@ -231,8 +231,8 @@ namespace RPG4.LoadoutTemplate
         internal string DependencySignature { get; }
         internal static LoadoutRuleItem Capture(ItemDisplayData item, HashSet<BackpackContainerData> visited) =>
             item == null ? null : new LoadoutRuleItem(item, visited);
-        internal LoadoutRuleItem At(Vector2Int origin) => new LoadoutRuleItem(this, origin, Rotated);
-        internal LoadoutRuleItem WithRotation(bool rotated) => new LoadoutRuleItem(this, Origin, rotated);
+        internal LoadoutRuleItem At(Vector2Int origin, bool? rotated = null) =>
+            new LoadoutRuleItem(this, origin, rotated ?? Rotated);
         private string BuildSignature()
         {
             var result = new StringBuilder();

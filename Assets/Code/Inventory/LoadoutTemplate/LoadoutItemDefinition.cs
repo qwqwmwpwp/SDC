@@ -28,7 +28,7 @@ namespace RPG4.LoadoutTemplate
         {
             if (runtimeItem == null && createRuntime && itemManifest != null)
                 runtimeItem = itemManifest.CreateRuntimeItem(LoadoutRuntimeItems.SharedItemIds.Next(), count);
-            Vector2Int dimensions = runtimeItem == null ? size : new Vector2Int(runtimeItem.Size.X, runtimeItem.Size.Y);
+            Vector2Int dimensions = runtimeItem == null ? size : ItemDisplayData.RuntimeSize(runtimeItem);
             return new ItemDisplayData(id, origin, dimensions, icon, count, displayName, containerType,
                 itemManifest != null ? itemManifest.ItemType : itemType, equipmentType, storage, DefinitionId, runtimeItem: runtimeItem,
                 heldPrefab: heldPrefab ? heldPrefab : itemManifest ? itemManifest.HeldPrefab : null);

@@ -1,0 +1,437 @@
+{
+  "canvas": {
+    "width": 3840,
+    "height": 2160,
+    "unit": "px",
+    "origin": "top-left",
+    "x": "right",
+    "y": "down",
+    "order": "back-to-front"
+  },
+  "layers": [
+    {
+      "group": "00 站台",
+      "id": "station",
+      "name": "站台 · 无人物无界面",
+      "file": "00_Background/Station.png",
+      "x": 0,
+      "y": 0,
+      "w": 3840,
+      "h": 2160,
+      "visible": true
+    },
+    {
+      "group": "01 地面投影",
+      "id": "repair-shadow",
+      "name": "抢修员投影",
+      "file": "02_Shadows/repair-shadow.png",
+      "x": 1190,
+      "y": 2017,
+      "w": 1012,
+      "h": 143,
+      "visible": true
+    },
+    {
+      "group": "01 地面投影",
+      "id": "patrol-shadow",
+      "name": "巡检机投影",
+      "file": "02_Shadows/patrol-shadow.png",
+      "x": 3084,
+      "y": 1914,
+      "w": 756,
+      "h": 195,
+      "visible": true
+    },
+    {
+      "group": "02 大厅角色",
+      "id": "repair",
+      "name": "抢修员 · 跳线",
+      "file": "01_Characters/repair.png",
+      "x": 1181,
+      "y": 793,
+      "w": 531,
+      "h": 1301,
+      "visible": true
+    },
+    {
+      "group": "02 大厅角色",
+      "id": "patrol",
+      "name": "巡检机 · 闸门",
+      "file": "01_Characters/patrol.png",
+      "x": 2964,
+      "y": 601,
+      "w": 840,
+      "h": 1398,
+      "visible": true
+    },
+    {
+      "group": "02 大厅角色",
+      "id": "conductor",
+      "name": "检票长 · 单程",
+      "file": "01_Characters/conductor.png",
+      "x": 1913,
+      "y": 41,
+      "w": 1212,
+      "h": 2119,
+      "visible": true
+    },
+    {
+      "group": "03 标志",
+      "id": "sdc",
+      "name": "SDC",
+      "file": "03_Logo/sdc.png",
+      "x": 371,
+      "y": 487,
+      "w": 824,
+      "h": 209,
+      "visible": true
+    },
+    {
+      "group": "03 标志",
+      "id": "multiplayer",
+      "name": "MULTIPLAYER",
+      "file": "03_Logo/multiplayer.png",
+      "x": 372,
+      "y": 719,
+      "w": 808,
+      "h": 61,
+      "visible": true
+    },
+    {
+      "group": "04 菜单",
+      "id": "sub-bg",
+      "name": "子菜单半透明底",
+      "file": "04_Buttons/submenu-panel.png",
+      "x": 730,
+      "y": 1195,
+      "w": 424,
+      "h": 245,
+      "visible": true
+    },
+    {
+      "group": "04 菜单",
+      "id": "play-normal",
+      "name": "开始游戏 · 普通",
+      "file": "04_Buttons/play-normal.png",
+      "x": 386,
+      "y": 1084,
+      "w": 333,
+      "h": 85,
+      "button": "play",
+      "state": "normal",
+      "visible": true
+    },
+    {
+      "group": "04 菜单",
+      "id": "play-active",
+      "name": "开始游戏 · 选中",
+      "file": "04_Buttons/play-active.png",
+      "x": 386,
+      "y": 1084,
+      "w": 333,
+      "h": 85,
+      "button": "play",
+      "state": "active",
+      "visible": false
+    },
+    {
+      "group": "04 菜单",
+      "id": "lobby-normal",
+      "name": "联机大厅 · 普通",
+      "file": "04_Buttons/lobby-normal.png",
+      "x": 383,
+      "y": 1212,
+      "w": 340,
+      "h": 87,
+      "button": "lobby",
+      "state": "normal",
+      "visible": false
+    },
+    {
+      "group": "04 菜单",
+      "id": "lobby-active",
+      "name": "联机大厅 · 选中",
+      "file": "04_Buttons/lobby-active.png",
+      "x": 383,
+      "y": 1212,
+      "w": 340,
+      "h": 87,
+      "button": "lobby",
+      "state": "active",
+      "visible": true
+    },
+    {
+      "group": "04 菜单",
+      "id": "settings-normal",
+      "name": "设置 · 普通",
+      "file": "04_Buttons/settings-normal.png",
+      "x": 389,
+      "y": 1343,
+      "w": 169,
+      "h": 84,
+      "button": "settings",
+      "state": "normal",
+      "visible": true
+    },
+    {
+      "group": "04 菜单",
+      "id": "settings-active",
+      "name": "设置 · 选中",
+      "file": "04_Buttons/settings-active.png",
+      "x": 389,
+      "y": 1343,
+      "w": 169,
+      "h": 84,
+      "button": "settings",
+      "state": "active",
+      "visible": false
+    },
+    {
+      "group": "04 菜单",
+      "id": "quit-normal",
+      "name": "退出 · 普通",
+      "file": "04_Buttons/quit-normal.png",
+      "x": 380,
+      "y": 1464,
+      "w": 176,
+      "h": 89,
+      "button": "quit",
+      "state": "normal",
+      "visible": true
+    },
+    {
+      "group": "04 菜单",
+      "id": "quit-active",
+      "name": "退出 · 选中",
+      "file": "04_Buttons/quit-active.png",
+      "x": 380,
+      "y": 1464,
+      "w": 176,
+      "h": 89,
+      "button": "quit",
+      "state": "active",
+      "visible": false
+    },
+    {
+      "group": "04 菜单",
+      "id": "create-normal",
+      "name": "创建房间 · 普通",
+      "file": "04_Buttons/create-normal.png",
+      "x": 768,
+      "y": 1212,
+      "w": 345,
+      "h": 89,
+      "button": "create",
+      "state": "normal",
+      "visible": true
+    },
+    {
+      "group": "04 菜单",
+      "id": "create-active",
+      "name": "创建房间 · 选中",
+      "file": "04_Buttons/create-active.png",
+      "x": 768,
+      "y": 1212,
+      "w": 345,
+      "h": 89,
+      "button": "create",
+      "state": "active",
+      "visible": false
+    },
+    {
+      "group": "04 菜单",
+      "id": "join-normal",
+      "name": "加入房间 · 普通",
+      "file": "04_Buttons/join-normal.png",
+      "x": 757,
+      "y": 1333,
+      "w": 356,
+      "h": 89,
+      "button": "join",
+      "state": "normal",
+      "visible": false
+    },
+    {
+      "group": "04 菜单",
+      "id": "join-active",
+      "name": "加入房间 · 选中",
+      "file": "04_Buttons/join-active.png",
+      "x": 757,
+      "y": 1333,
+      "w": 356,
+      "h": 89,
+      "button": "join",
+      "state": "active",
+      "visible": true
+    },
+    {
+      "group": "05 键盘提示",
+      "id": "enter-rim",
+      "name": "Enter 外框",
+      "file": "05_Keys/Parts/enter-rim.png",
+      "x": 381,
+      "y": 1935,
+      "w": 122,
+      "h": 72,
+      "visible": true
+    },
+    {
+      "group": "05 键盘提示",
+      "id": "enter-type",
+      "name": "Enter 文字",
+      "file": "05_Keys/Parts/enter-type.png",
+      "x": 395,
+      "y": 1950,
+      "w": 98,
+      "h": 39,
+      "visible": true
+    },
+    {
+      "group": "05 键盘提示",
+      "id": "confirm",
+      "name": "确认",
+      "file": "05_Keys/confirm.png",
+      "x": 517,
+      "y": 1939,
+      "w": 109,
+      "h": 58,
+      "visible": true
+    },
+    {
+      "group": "05 键盘提示",
+      "id": "esc-rim",
+      "name": "Esc 外框",
+      "file": "05_Keys/Parts/esc-rim.png",
+      "x": 696,
+      "y": 1935,
+      "w": 96,
+      "h": 71,
+      "visible": true
+    },
+    {
+      "group": "05 键盘提示",
+      "id": "esc-type",
+      "name": "Esc 文字",
+      "file": "05_Keys/Parts/esc-type.png",
+      "x": 712,
+      "y": 1950,
+      "w": 64,
+      "h": 39,
+      "visible": true
+    },
+    {
+      "group": "05 键盘提示",
+      "id": "back",
+      "name": "返回",
+      "file": "05_Keys/back.png",
+      "x": 802,
+      "y": 1941,
+      "w": 107,
+      "h": 56,
+      "visible": true
+    }
+  ],
+  "alternates": [
+    {
+      "id": "enter",
+      "name": "Enter",
+      "file": "05_Keys/enter.png",
+      "x": 381,
+      "y": 1935,
+      "w": 122,
+      "h": 72
+    },
+    {
+      "id": "esc",
+      "name": "Esc",
+      "file": "05_Keys/esc.png",
+      "x": 696,
+      "y": 1935,
+      "w": 96,
+      "h": 71
+    },
+    {
+      "id": "logo",
+      "name": "完整标志",
+      "file": "03_Logo/sdc-multiplayer.png",
+      "x": 371,
+      "y": 487,
+      "w": 824,
+      "h": 293
+    },
+    {
+      "id": "enter-combined",
+      "name": "确认组合",
+      "file": "05_Keys/enter-confirm.png",
+      "x": 381,
+      "y": 1935,
+      "w": 245,
+      "h": 72
+    },
+    {
+      "id": "esc-combined",
+      "name": "返回组合",
+      "file": "05_Keys/esc-back.png",
+      "x": 696,
+      "y": 1935,
+      "w": 213,
+      "h": 71
+    }
+  ],
+  "composites": [
+    {
+      "file": "07_Composites/Scene-NoUI.png",
+      "x": 0,
+      "y": 0,
+      "w": 3840,
+      "h": 2160
+    },
+    {
+      "file": "07_Composites/Interface.png",
+      "x": 0,
+      "y": 0,
+      "w": 3840,
+      "h": 2160
+    },
+    {
+      "file": "07_Composites/Cast.png",
+      "x": 0,
+      "y": 0,
+      "w": 3840,
+      "h": 2160
+    }
+  ],
+  "lineup": {
+    "width": 1536,
+    "height": 1024,
+    "layers": [
+      {
+        "id": "patrol-full",
+        "name": "巡检机 · 全身",
+        "file": "06_FullBody/patrol-full.png",
+        "x": 44,
+        "y": 18,
+        "w": 529,
+        "h": 982
+      },
+      {
+        "id": "conductor-full",
+        "name": "检票长 · 全身",
+        "file": "06_FullBody/conductor-full.png",
+        "x": 593,
+        "y": 22,
+        "w": 383,
+        "h": 980
+      },
+      {
+        "id": "repair-full",
+        "name": "抢修员 · 全身",
+        "file": "06_FullBody/repair-full.png",
+        "x": 1083,
+        "y": 61,
+        "w": 387,
+        "h": 939
+      }
+    ]
+  }
+}

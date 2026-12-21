@@ -49,15 +49,27 @@ namespace RPG4.LoadoutTemplate
         public BackpackContainerData Storage { get; }
         public bool IsContainer => ContainerType != ContainerKind.None || Storage != null;
         // 移动库存条目并保留显示定义选定的外观。
-        public ItemDisplayData At(Vector2Int origin) => new ItemDisplayData(Id, origin, OriginalSize, Icon, Count,
-            Name, ContainerType, ItemType, EquipmentType, Storage, DefinitionId, Rotated, RuntimeItem, HeldPrefab);
+        public ItemDisplayData At(Vector2Int origin) => Place(origin, Rotated);
+        public ItemDisplayData WithRotation(bool rotated) => Place(Origin, rotated);
+        internal ItemDisplayData Place(Vector2Int origin, bool rotated) => origin == Origin && rotated == Rotated
+            ? this : new ItemDisplayData(Id, origin, OriginalSize, Icon, Count, Name, ContainerType, ItemType,
+                EquipmentType, Storage, DefinitionId, rotated, RuntimeItem, HeldPrefab);
+        // 尺寸计算需要遍历装配树，同一条目一次取齐宽高。
+        internal static Vector2Int RuntimeSize(RuntimeItem runtime)
+        {
+            var size = runtime.Size;
+            return new Vector2Int(size.X, size.Y);
+        }
+
         // 将条目绑定到事务副本并重新读取占格。
-        internal ItemDisplayData WithRuntime(RuntimeItem runtime) => new ItemDisplayData(Id, Origin,
-            runtime == null ? OriginalSize : new Vector2Int(runtime.Size.X, runtime.Size.Y), Icon,
-            runtime?.StackCount ?? Count, Name, ContainerType, ItemType, EquipmentType, Storage, DefinitionId, Rotated, runtime, HeldPrefab);
-        // 创建采用指定旋转方向的条目。
-        public ItemDisplayData WithRotation(bool rotated) => new ItemDisplayData(Id, Origin, OriginalSize, Icon, Count,
-            Name, ContainerType, ItemType, EquipmentType, Storage, DefinitionId, rotated, RuntimeItem, HeldPrefab);
+        internal ItemDisplayData WithRuntime(RuntimeItem runtime)
+        {
+            var size = runtime == null ? OriginalSize : RuntimeSize(runtime);
+            int count = runtime?.StackCount ?? Count;
+            if (runtime == RuntimeItem && count == Count && size == OriginalSize) return this;
+            return new ItemDisplayData(Id, Origin, size, Icon, count, Name, ContainerType, ItemType,
+                EquipmentType, Storage, DefinitionId, Rotated, runtime, HeldPrefab);
+        }
     }
 
     /// <summary>只读端点快照。EventSource 仅用于定向事件路由。</summary>
@@ -70,8 +82,8 @@ namespace RPG4.LoadoutTemplate
         {
             Id = id ?? string.Empty; Kind = kind; Icon = icon; EventSource = eventSource;
             WithdrawalOnly = withdrawalOnly; Revision = revision; IsSlot = isSlot; Rule = rule; RejectContainers = rejectContainers; IsReady = isReady;
-            Items = Array.AsReadOnly(items == null ? Array.Empty<ItemDisplayData>() : new List<ItemDisplayData>(items).ToArray());
-            ValidCells = validCells == null ? null : Array.AsReadOnly(new List<Vector2Int>(validCells).ToArray());
+            Items = items == null ? Array.Empty<ItemDisplayData>() : new List<ItemDisplayData>(items).AsReadOnly();
+            ValidCells = validCells == null ? null : new List<Vector2Int>(validCells).AsReadOnly();
         }
         public string Id { get; }
         public ContainerKind Kind { get; }
@@ -87,7 +99,7 @@ namespace RPG4.LoadoutTemplate
         public bool WithdrawalOnly { get; }
     }
 
-    // 提供角色窗口的轻量显示版本，包含端点所绑定的实例及内部储物变化。
+    // 用于角色窗口与转移查找，读取端点实例和版本无需复制整份内容。
     internal interface IRoleDisplayEndpoint : ILoadoutEndpoint
     {
         (string id, int revision, int contents, bool ready) DisplayVersion { get; }

@@ -24,7 +24,7 @@ namespace RPG4.Combat
             audioVolume = audioSource ? audioSource.volume : 0f;
         }
 
-        // 由本地单发结算发起一次视听反馈，换装后的枪声仍来自原枪口。
+        // 每次预测、主机本地开火或远端事件只播放一次，换装后的枪声仍来自原枪口。
         public void Play(Pose muzzle)
         {
             PlayParticle(muzzleFlash, muzzle);

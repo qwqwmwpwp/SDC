@@ -16,6 +16,9 @@ namespace SDC.Presentation
         // 界面持有指针时允许自由移动和点击。
         public static void SetPointerActive(bool active) => Change(ref pointers, active);
 
+        // 自己持有的指针允许用快捷键关窗，其他界面占用时不响应底层窗口快捷键。
+        internal static bool HasOtherPointer(bool ownsPointer) => pointers > (ownsPointer ? 1 : 0);
+
         // 观察镜头持有鼠标时，在所有窗口关闭后恢复锁定。
         public static void SetViewActive(bool active) => Change(ref views, active);
 

@@ -7,6 +7,13 @@ internal sealed class CharacterPoseState
     internal bool IsShouldered => Phase >= RifleRaiseMotion.ContactPhase;
     internal bool Interrupted { get; private set; }
 
+    // 远端已经从快照得到举枪进度，只在本地计算混合与约束。
+    internal void Observe(float phase, bool interrupt)
+    {
+        Phase = interrupt ? 0f : phase;
+        Interrupted = interrupt;
+    }
+
     // 每个生效组合只推进一次，同一姿态跨行为保持，硬中断立即撤回。
     internal void Advance(UpperAnimation upper, bool interrupt, float delta)
     {

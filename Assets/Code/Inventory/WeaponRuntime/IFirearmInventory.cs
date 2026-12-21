@@ -6,6 +6,7 @@ namespace RPG4.Backpack.Equipment
     public interface IFirearmInventory
     {
         ItemManifestCatalog Catalog { get; }
+        bool IsAuthority { get; }
 
         // 查询当前持有武器能否消耗有效的一发。
         bool CanFire(ItemId weaponId);
@@ -22,7 +23,11 @@ namespace RPG4.Backpack.Equipment
         // 从指定枪的弹匣将一发装入枪膛。
         bool TryChamberRound(ItemId weaponId, out string error);
 
-        // 原子消耗本发弹药，返回从同一工作副本取得的射击结果。
-        bool TryConsumeShot(ItemId weaponId, out ConsumedRound round, out string error);
+        // 主机在事务中扣弹，拥有者只推进尚未确认的弹序。
+        bool TryStartShot(ItemId weaponId, out ConsumedRound round);
+
+        // 拥有者只申请或撤回换弹，主机自行选匣并决定阶段提交时机。
+        bool RequestReload(ItemId weaponId);
+        void CancelReload(ItemId weaponId);
     }
 }

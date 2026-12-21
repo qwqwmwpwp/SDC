@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using RPG4.Backpack.Core;
 using RPG4.Backpack.Items;
-using RPG4.LoadoutContracts;
 using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
@@ -15,13 +14,11 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private LoadoutSlotId selectedWeaponSlot = LoadoutSlotId.PrimaryWeapon1;
         private readonly Dictionary<ItemId, ulong> consumableReservations = new Dictionary<ItemId, ulong>();
         public ItemManifestCatalog ManifestCatalog => manifestCatalog;
-        public bool IsAuthority => true;
+        public bool IsAuthority { get; private set; }
+        public uint ActorId { get; private set; }
         public LoadoutSlotId SelectedWeaponSlot => selectedWeaponSlot;
         public event Action Changed;
         public event Action RuntimeChanged;
-
-        internal IReadOnlyList<LoadoutItemDefinition> RuntimeDefinitions => runtimeItemDefinitions;
-        internal void ApplySelectedWeapon(LoadoutSlotId slot) { selectedWeaponSlot = slot; }
 
         public bool TryGetCurrentWeapon(out RuntimeItem item, out ItemManifestCatalog catalog)
         {
@@ -66,6 +63,12 @@ namespace RPG4.LoadoutTemplate
         }
         public bool TrySelectWeapon(LoadoutSlotId slot, out string error)
         {
+            if (!IsAuthority && initialized && isActiveAndEnabled && slot.Layout().IsWeapon && requestSelection != null)
+            {
+                error = null;
+                requestSelection(slot);
+                return true;
+            }
             if (!CanStartRuntime(out error) || !slot.Layout().IsWeapon) return Fail(error ?? "不是持握武器槽。", out error);
             if (slot == selectedWeaponSlot) return true;
             if (!CommitCoordinator.TryEnter(out IDisposable transaction, out LoadoutFailure failure))
@@ -123,11 +126,9 @@ namespace RPG4.LoadoutTemplate
         }
         public bool TryLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) => LoadMagazine(magazineId, ammoId, count, false, out error);
         public bool CanLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) => LoadMagazine(magazineId, ammoId, count, true, out error);
-        private bool LoadMagazine(ItemId magazineId, ItemId ammoId, int count, bool preview, out string error) =>
-            LoadMagazine(magazineId, ammoId, count, preview, out _, out error);
         // 在同一事务中向弹匣追加兼容弹药并扣除松散弹药堆叠。
         private bool LoadMagazine(ItemId magazineId, ItemId ammoId, int count, bool preview,
-            out LoadoutCommitRecord commit, out string error) => ExecuteRuntime(work =>
+            out string error) => ExecuteRuntime(work =>
         {
             RuntimeItem magazine = work.Find(magazineId), ammo = work.Find(ammoId);
             if (magazine?.MagazineState == null || ammo == null || magazineId == ammoId || !work.IsRoot(ammoId)
@@ -139,7 +140,7 @@ namespace RPG4.LoadoutTemplate
             if (count == ammo.StackCount) work.RemoveRoot(ammoId);
             else { ammo.SetStackCount(ammo.StackCount - count); ammo.AdvanceStateRevision(false); }
             return null;
-        }, out commit, out error, preview);
+        }, out error, preview);
 
         public bool TryExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) => ExchangeChild(weaponId, ItemAssemblySlots.Magazine, magazineId, false, out error);
         public bool CanExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) => ExchangeChild(weaponId, ItemAssemblySlots.Magazine, magazineId, true, out error);
@@ -148,10 +149,8 @@ namespace RPG4.LoadoutTemplate
         public bool CanExchangeWeaponAttachment(ItemId weaponId, WeaponAttachmentSlot slot, ItemId attachmentId, out string error)
             => slot == WeaponAttachmentSlot.Muzzle ? ExchangeChild(weaponId, ItemAssemblySlots.Muzzle, attachmentId, true, out error) : Fail("未知武器附件槽。", out error);
         public bool TryExchangeAssembly(ItemId parentId, string slotId, ItemId incomingId, out string error) => ExchangeChild(parentId, slotId, incomingId, false, out error);
-        private bool ExchangeChild(ItemId parentId, string slotId, ItemId incomingId, bool preview, out string error) =>
-            ExchangeChild(parentId, slotId, incomingId, preview, out _, out error);
         private bool ExchangeChild(ItemId parentId, string slotId, ItemId incomingId, bool preview,
-            out LoadoutCommitRecord commit, out string error) => ExecuteRuntime(work =>
+            out string error) => ExecuteRuntime(work =>
         {
             RuntimeItem parent = work.Find(parentId), incoming = work.Find(incomingId);
             if (parent == null || incomingId.IsValid && (incoming == null || !work.IsRoot(incomingId))
@@ -168,40 +167,15 @@ namespace RPG4.LoadoutTemplate
             if (!ItemAssemblyRules.TryValidateConflicts(new List<RuntimeItem>(ItemAssemblyTraversal.Enumerate(FindRoot(parent))), out _, out _, out string failure)) return failure;
             if (previous != null && !work.TryPlace(previous, preferred, origin, out failure)) return failure;
             return null;
-        }, out commit, out error, preview);
+        }, out error, preview);
         private static RuntimeItem FindRoot(RuntimeItem item) { while (item.ParentItem != null) item = item.ParentItem; return item; }
 
-        internal bool TryApplyWeaponOperation(WeaponOperation operation, out LoadoutCommitRecord commit, out string error)
-        {
-            commit = null;
-            switch (operation.Kind)
-            {
-                case WeaponOperationKind.ExchangeMagazine:
-                    return ExchangeChild(operation.TargetItemId, ItemAssemblySlots.Magazine, operation.CandidateItemId,
-                        false, out commit, out error);
-                case WeaponOperationKind.ExchangeAttachment:
-                    return ExchangeChild(operation.TargetItemId, ItemAssemblySlots.Muzzle, operation.CandidateItemId,
-                        false, out commit, out error);
-                case WeaponOperationKind.LoadMagazine:
-                    return LoadMagazine(operation.TargetItemId, operation.CandidateItemId, operation.Count,
-                        false, out commit, out error);
-                case WeaponOperationKind.ExchangeAssembly:
-                    return ExchangeChild(operation.TargetItemId, operation.AssemblySlotId, operation.CandidateItemId,
-                        false, out commit, out error);
-                default: return Fail("未知的武器操作。", out error);
-            }
-        }
-
-        private bool ExecuteRuntime(Func<RuntimeWorkspace, string> mutate, out string error, bool preview = false,
-            IReservedConsumeEffect effect = null, ItemId consumed = default) =>
-            ExecuteRuntime(mutate, out _, out error, preview, effect, consumed);
-
         // 将请求范围内的物品副本统一校验、提交并发布变更。
-        private bool ExecuteRuntime(Func<RuntimeWorkspace, string> mutate, out LoadoutCommitRecord commit,
+        private bool ExecuteRuntime(Func<RuntimeWorkspace, string> mutate,
             out string error, bool preview = false, IReservedConsumeEffect effect = null, ItemId consumed = default,
             ItemId? equippedWeapon = null)
         {
-            commit = null;
+            LoadoutCommitRecord commit = null;
             if (!CanStartRuntime(out error)) return false;
             if (!CommitCoordinator.TryEnter(out IDisposable transaction, out LoadoutFailure failure))
                 return Fail(failure.Reason, out error);
@@ -221,7 +195,9 @@ namespace RPG4.LoadoutTemplate
                         out Dictionary<ILoadoutEndpoint, object> states, out error)) return false;
                     prepared = new PreparedLoadoutOperation(changes, states, work.Dependencies);
                 }
-                if (!CommitCoordinator.ValidateVersion(before, out failure) || !prepared.ValidateDependencies(out failure))
+                // 普通操作在 TryCommit 内复核。预览不会提交，外部效果执行前也需先核验一次。
+                if ((preview || effect != null) &&
+                    (!CommitCoordinator.ValidateVersion(before, out failure) || !prepared.ValidateDependencies(out failure)))
                     return Fail(failure.Reason, out error);
                 if (preview) return true;
                 if (effect != null)
@@ -297,23 +273,23 @@ namespace RPG4.LoadoutTemplate
                         return Fail("武器已卸下。", out error);
                     work.equippedSlot = slot;
                     work.equippedId = equippedWeapon.Value;
-                    return work.Add(slot, out error);
+                    work.Add(slot);
+                    return true;
                 }
                 foreach (RoleSlotConfiguration config in role.slots)
                 {
-                    if (!work.Add(role.GetSlot(config.slotId), out error)) return false;
-                    if (config.slotId.HasStorage() && config.containerController.Container != null
-                        && !work.Add(config.containerController, out error)) return false;
+                    work.Add(role.GetSlot(config.slotId));
+                    if (config.slotId.HasStorage() && config.containerController.Container != null)
+                        work.Add(config.containerController);
                 }
                 return true;
             }
-            private bool Add(ILoadoutEndpoint endpoint, out string error)
+            private void Add(ILoadoutEndpoint endpoint)
             {
-                error = null; ContainerSnapshot snapshot = endpoint.Snapshot;
+                ContainerSnapshot snapshot = endpoint.Snapshot;
                 Dependencies.Add(endpoint, LoadoutRuleSnapshot.CaptureEndpoint(endpoint, snapshot));
-                original.Add(endpoint, snapshot); var copy = new List<ItemDisplayData>();
-                copy.AddRange(snapshot.Items);
-                items.Add(endpoint, copy); return true;
+                original.Add(endpoint, snapshot);
+                items.Add(endpoint, new List<ItemDisplayData>(snapshot.Items));
             }
             internal RuntimeItem Find(ItemId id)
             {

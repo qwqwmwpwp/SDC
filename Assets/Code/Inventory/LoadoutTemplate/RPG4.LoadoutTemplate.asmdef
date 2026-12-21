@@ -3,8 +3,7 @@
   "rootNamespace": "RPG4.LoadoutTemplate",
   "references": [
     "RPG4.Backpack.Core",
-    "RPG4.Backpack.Items",
-    "RPG4.LoadoutContracts"
+    "RPG4.Backpack.Items"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

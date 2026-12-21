@@ -1,18 +1,17 @@
-using System;
 using RPG4.Backpack.Equipment;
 using UnityEngine;
 
-// 为成功提交的每一发生成独立弹丸，整发查询结束后按角色立即结算。
+// 为同一发生成独立弹丸，查询本身不改变角色生命或播放效果。
 internal sealed class WeaponEmitter
 {
     private readonly CharacterRaycast query = new CharacterRaycast();
 
-    // 按发射参数生成弹丸，并把该发的枪口效果只播放一次。
-    internal void Fire(PhysicsScene scene, WeaponShotOrigin origin, Ray sight, Transform shooter, int faction, WeaponShot shot)
+    // 客户端按弹丸下标填报，未命中保留空位。主机本地射击直接汇总同目标接触。
+    internal BulletImpacts Trace(PhysicsScene scene, WeaponShotOrigin origin, Ray sight, Transform shooter, int faction,
+        WeaponShot shot, CombatContact[] claims, out Vector3 forward)
     {
-        // 动画已移动骨骼上的受击区，本发的所有弹丸共用这次姿势同步。
-        Physics.SyncTransforms();
         var path = new BulletPath(scene, query, origin.Muzzle, origin.Shoulder, sight, shooter, shot.Range);
+        forward = path.Forward;
         float cone = Mathf.Cos(Mathf.Clamp(shot.SpreadDegrees, 0f, 90f) * Mathf.Deg2Rad);
         var random = cone < 1f
             ? new System.Random(unchecked(shot.WeaponId.GetHashCode() * 397 ^ shot.Sequence.GetHashCode())) : null;
@@ -22,14 +21,13 @@ internal sealed class WeaponEmitter
         {
             Vector3 direction = random == null ? path.Forward : Scatter(random, cone, rotation);
             var bullet = new HitscanBullet(shooter, faction, shot, i, direction);
-            if (bullet.TryImpact(path, out BulletImpact impact))
-                impacts.Add(impact);
+            if (!bullet.TryImpact(path, out BulletImpact impact)) continue;
+            if (claims == null) impacts.Add(impact);
+            else if (impact.Target.TryGetComponent(out Player target))
+                claims[i] = target.DescribeContact(impact);
         }
 
-        try { origin.Effects.Play(origin.Muzzle); }
-        catch (Exception error) { Debug.LogException(error, shooter); }
-
-        impacts.ApplyDamage();
+        return impacts;
     }
 
     // 在给定散布半角内为本颗弹丸采样一个方向。

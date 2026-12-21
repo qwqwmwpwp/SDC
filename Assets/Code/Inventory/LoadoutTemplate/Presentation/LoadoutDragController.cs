@@ -1,4 +1,3 @@
-using RPG4.Backpack.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -16,11 +15,13 @@ namespace RPG4.LoadoutTemplate
         private ContainerUI highlightedGrid;
         private Vector2Int targetOrigin;
         private LoadoutWindowSession session;
-        private EventSubscription resultSubscription;
         private int sequence, pending;
+        private double deadline;
         private bool canDrop, previewed, previewRotation;
         public bool IsDragging => active != null && pending == 0;
         public bool IsWaiting => pending != 0;
+        private int cancelled = -1;
+        public bool CancelledThisFrame => cancelled == Time.frameCount;
         public string LockedItemId => item?.Id;
         public Vector2Int SourceOrigin => item?.Origin ?? Vector2Int.zero;
         public Vector2Int TargetOrigin => targetOrigin;
@@ -30,7 +31,7 @@ namespace RPG4.LoadoutTemplate
         // 仅用已显示的来源快照取得本次拖动的控制权。
         internal bool Begin(LoadoutDragVisual view, LoadoutWindowSession window, ContainerDisplaySnapshot from, ItemDisplaySnapshot selected)
         {
-            if (!isActiveAndEnabled || active != null || window == null || !window.IsActive || from == null || !from.IsReady || selected == null)
+            if (!isActiveAndEnabled || active != null || IsWaiting || window == null || !window.IsActive || from == null || !from.IsReady || selected == null)
                 return false;
             active = view;
             session = window;
@@ -79,9 +80,11 @@ namespace RPG4.LoadoutTemplate
         // 预览阶段响应旋转、取消和窗口失效。
         private void Update()
         {
-            if (active == null) return;
+            if (active == null && !IsWaiting) return;
             if (session == null || !session.IsActive || Keyboard.current?.escapeKey.wasPressedThisFrame == true)
             { CancelDrag(); return; }
+            if (IsWaiting && Time.unscaledTimeAsDouble >= deadline)
+            { Finish("背包操作回执超时，请核对库存。"); return; }
             if (IsDragging && Keyboard.current?.rKey.wasPressedThisFrame == true)
             {
                 item = item.WithRotation(!item.Rotated);
@@ -95,19 +98,15 @@ namespace RPG4.LoadoutTemplate
             if (!ReferenceEquals(view, active) || !IsDragging) return;
             if (!canDrop || !session.IsActive) { Finish(Feedback); return; }
             pending = ++sequence;
-            resultSubscription = EventBus.Global.Subscribe<LoadoutOperationResult>(
-                LoadoutChannels.OperationCompleted, session, this, OnResult);
-            var request = new LoadoutOperationRequest(session, pending, source.EventSource,
-                target.EventSource, CreateIntent(pending));
-            EventBus.Global.Publish(LoadoutChannels.OperationRequested, session, request);
-            if (pending == request.RequestId) Finish("背包会话未响应。");
+            deadline = Time.unscaledTimeAsDouble + 8;
+            session.Completed += OnResult;
+            session.Submit(CreateIntent(pending));
         }
 
-        // 处理当前操作的同步回执。
-        private void OnResult(LoadoutOperationResult result)
+        // 主机本机可以同步返回，远端等待同一会话和编号的回执。
+        private void OnResult(int requestId, LoadoutResultCode code, string reason)
         {
-            if (pending != 0 && pending == result.RequestId && ReferenceEquals(session, result.Session))
-                Finish(result.Success ? "操作完成。" : result.Reason);
+            if (pending == requestId) Finish(code == LoadoutResultCode.Success ? "操作完成。" : reason);
         }
 
         // 权威数据改变拖动的来源或当前目标时，撤回旧版本预览。
@@ -117,18 +116,32 @@ namespace RPG4.LoadoutTemplate
                 || ReferenceEquals(target?.EventSource, address))) CancelDrag();
         }
 
+        // 主机的状态包可能先于回执移除来源视图。释放图标后继续等待操作结果，不能把成功移动误报为取消。
+        internal void ReleaseVisual(LoadoutDragVisual view)
+        {
+            if (!ReferenceEquals(view, active)) return;
+            if (!IsWaiting) { CancelDrag(); return; }
+            active = null;
+            ClearHighlight();
+            view.Restore();
+        }
+
         // 外部刷新或用户取消时撤销当前拖动。
-        public void CancelDrag() => Finish("操作已取消。");
+        public void CancelDrag()
+        {
+            if (IsDragging || IsWaiting) cancelled = Time.frameCount;
+            Finish("操作已取消。");
+        }
 
         // 先释放交互，再还原布局，防止还原引发重复提交。
         private void Finish(string reason)
         {
-            if (active == null) return;
+            if (active == null && !IsWaiting) return;
             LoadoutDragVisual view = active;
             active = null;
             pending = 0;
             previewed = false;
-            resultSubscription.Dispose();
+            if (session != null) session.Completed -= OnResult;
             ClearHighlight();
             Feedback = reason;
             item = targetItem = null;
@@ -136,7 +149,7 @@ namespace RPG4.LoadoutTemplate
             session = null;
             canDrop = false;
             targetOrigin = default;
-            view.Restore();
+            view?.Restore();
         }
 
         // 失焦时释放拖动。

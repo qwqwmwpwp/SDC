@@ -46,11 +46,30 @@ namespace RPG4.Backpack.Items
         // 预检和事务提交都从膛内弹与当前配件计算本发参数。
         internal static bool TryGetShotParameters(RuntimeItem item, ItemManifestCatalog catalog, out WeaponCombatParameters parameters)
         {
-            parameters = default;
+            bool ready = TryPreviewShot(item, catalog, 0, out ConsumedRound round);
+            parameters = round.Parameters;
+            return ready;
+        }
+
+        // 跳过尚未收到主机回执的射击，按供弹顺序预读下一发。不会改动枪膛、弹匣或物品版本。
+        public static bool TryPreviewShot(RuntimeItem item, ItemManifestCatalog catalog, int pending, out ConsumedRound round)
+        {
+            round = default;
             WeaponItemState weapon = item?.WeaponState;
-            return weapon != null && weapon.Durability > 0f && weapon.Durability >= weapon.Definition.DurabilityPerShot
-                && weapon.ShotSequence < ulong.MaxValue && AcceptsAmmo(weapon.Definition.AmmoType, weapon.ChamberAmmo, catalog)
-                && WeaponParameterCalculator.TryCalculate(item, catalog, weapon.ChamberAmmo, out parameters);
+            if (weapon == null || pending < 0 || weapon.ChamberAmmo.IsEmpty ||
+                weapon.ShotSequence >= ulong.MaxValue - (ulong)pending) return false;
+            var magazine = weapon.Magazine?.MagazineState;
+            if (pending > (magazine?.RoundCount ?? 0)) return false;
+            BackpackTag ammo = pending == 0 ? weapon.ChamberAmmo : magazine.Rounds[pending - 1];
+            var definition = weapon.Definition;
+            float durability = weapon.Durability;
+            // 与逐发扣减采用相同的浮点舍入，避免耐久临界值多预测一发。
+            for (int i = 0; i < pending; i++) durability -= definition.DurabilityPerShot;
+            if (!(durability > 0f && durability >= definition.DurabilityPerShot) ||
+                !AcceptsAmmo(definition.AmmoType, ammo, catalog) ||
+                !WeaponParameterCalculator.TryCalculate(item, catalog, ammo, out var parameters)) return false;
+            round = new ConsumedRound(weapon, parameters, ammo, weapon.ShotSequence + (ulong)pending + 1);
+            return true;
         }
     }
 
@@ -64,9 +83,12 @@ namespace RPG4.Backpack.Items
 
         // 在供下一发之前固定当前工作副本的射击参数。
         internal ConsumedRound(WeaponItemState weapon, WeaponCombatParameters parameters)
+            : this(weapon, parameters, weapon.ChamberAmmo, weapon.ShotSequence + 1) { }
+
+        internal ConsumedRound(WeaponItemState weapon, WeaponCombatParameters parameters, BackpackTag ammo, ulong sequence)
         {
-            AmmoItemType = weapon.ChamberAmmo;
-            Sequence = weapon.ShotSequence + 1;
+            AmmoItemType = ammo;
+            Sequence = sequence;
             Parameters = parameters;
             Range = weapon.Definition.Range;
             RecoilPitch = weapon.Definition.RecoilPitch * parameters.Recoil;

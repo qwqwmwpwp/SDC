@@ -15,6 +15,12 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private Sprite idleTab;
         [SerializeField] private LoadoutDragController dragController;
 
+        internal void EquipmentOnly()
+        {
+            equipmentTab.transform.parent.gameObject.SetActive(false);
+            Display(false);
+        }
+
         // 每次开窗从装备页开始，接收本窗口的页签点击。
         private void OnEnable()
         {

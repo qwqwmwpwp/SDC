@@ -1,15 +1,57 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
-    // 本地窗口拥有会话身份；关闭后所有旧拖放请求立即失效。
+    // 窗口只持有当前会话，主机和本机玩家共用此请求入口。
+    public interface ILoadoutConnection
+    {
+        bool CanOpen { get; }
+        void Open(LocalLoadoutWindow window, string session);
+        void Close(string session);
+        void Submit(string session, LoadoutDropIntent intent);
+    }
+
+    // 视图和库存可以按任意顺序启用。按预制体地址配对，销毁角色时不持有它的引用。
+    public sealed class LoadoutWindowRoute
+    {
+        private static ConditionalWeakTable<object, LoadoutWindowRoute> routes = new();
+        internal LocalLoadoutWindow Window;
+        public event Action<LoadoutWindowState> Changed;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void Reset() => routes = new();
+
+        public static LoadoutWindowRoute For(object address) => routes.GetOrCreateValue(address);
+        public void RequestOpen(bool open) => Window?.SetWindowOpen(open);
+        public void RequestState() => Window?.SendFullState();
+
+        // 界面异常不能中断角色退场或库存提交。
+        internal void Publish(LoadoutWindowState state)
+        {
+            try { Changed?.Invoke(state); }
+            catch (Exception exception) { Debug.LogException(exception); }
+        }
+    }
+
+    // 拖放直接送回本次窗口，关闭后不再接收请求或迟到的回执。
     public sealed class LoadoutWindowSession
     {
+        private LocalLoadoutWindow window;
         public string Id { get; } = Guid.NewGuid().ToString("N");
-        public bool IsActive { get; private set; } = true;
-        // 结束会话并废止它的操作编号。
-        internal void Close() => IsActive = false;
+        public bool IsActive => window != null;
+        public event Action<int, LoadoutResultCode, string> Completed;
+
+        internal LoadoutWindowSession(LocalLoadoutWindow window) => this.window = window;
+        public void Submit(LoadoutDropIntent intent) => window?.SubmitDrop(this, intent);
+        internal void Complete(int id, LoadoutResultCode code, string message) => Completed?.Invoke(id, code, message);
+        internal void Close()
+        {
+            window = null;
+            Completed = null;
+        }
     }
 
     // 一个角色槽位中发生变化的显示数据，空字段表示该部分未更新。

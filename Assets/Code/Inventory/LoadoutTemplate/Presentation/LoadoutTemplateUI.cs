@@ -39,6 +39,8 @@ namespace RPG4.LoadoutTemplate
         };
         [SerializeField] private GameObject roleAddress;
         internal object Route => roleAddress != null ? (object)roleAddress : string.Intern(ownerKey);
+        internal void UseLocalRoute(GameObject address) => roleAddress = address;
+        public System.Collections.Generic.IReadOnlyList<LoadoutSlotBinding> EquipmentSlots => slots;
         public LoadoutWindowSession Session { get; private set; }
 
         // 切换会话时释放旧视图，同一会话只更新消息中提供的端点。

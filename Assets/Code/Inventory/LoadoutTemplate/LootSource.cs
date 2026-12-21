@@ -12,11 +12,13 @@ namespace RPG4.LoadoutTemplate
     /// <summary>顺序展示入口。本体与储物共用独立数据，不引用死亡角色组件。</summary>
     public sealed class LootSection
     {
-        internal LootSection(LootSectionKind kind, ILoadoutEndpoint grid, ILoadoutEndpoint body = null)
-        { Kind = kind; Grid = grid; Body = body; }
+        internal LootSection(LootSectionKind kind, LootEndpoint grid, LootEndpoint body = null)
+        { Kind = kind; GridEndpoint = grid; BodyEndpoint = body; }
         public LootSectionKind Kind { get; }
-        public ILoadoutEndpoint Grid { get; }
-        public ILoadoutEndpoint Body { get; }
+        internal LootEndpoint GridEndpoint { get; }
+        internal LootEndpoint BodyEndpoint { get; }
+        public ILoadoutEndpoint Grid => GridEndpoint;
+        public ILoadoutEndpoint Body => BodyEndpoint;
     }
 
     /// <summary>角色销毁后仍持有原物品和储物关联的战利品源。</summary>
@@ -27,26 +29,48 @@ namespace RPG4.LoadoutTemplate
         internal RoleLoadoutController PreparedOwner;
         internal readonly Dictionary<ILoadoutEndpoint, ContainerSnapshot> PreparedSlots = new Dictionary<ILoadoutEndpoint, ContainerSnapshot>();
         internal readonly Dictionary<BackpackContainerData, int> PreparedStorages = new Dictionary<BackpackContainerData, int>();
-        public string Id { get; } = "loot@" + Guid.NewGuid().ToString("N");
+        public string Id { get; }
         public int Revision { get; private set; }
         public LootAccessPolicy AccessPolicy { get; }
-        internal void AddGround(ILoadoutEndpoint endpoint)
-        { sections.Add(new LootSection(LootSectionKind.FixedGrid, endpoint)); endpoints.Add(endpoint.Snapshot.Id, endpoint); }
-        internal void Deactivate() { IsActive = false; }
         public LootSource(LootAccessPolicy accessPolicy = LootAccessPolicy.WithdrawalOnly)
+            : this(accessPolicy, "loot@" + Guid.NewGuid().ToString("N"), 0) { }
+        private LootSource(LootAccessPolicy accessPolicy, string id, int revision)
         {
             if (accessPolicy != LootAccessPolicy.WithdrawalOnly && accessPolicy != LootAccessPolicy.ReadWrite)
                 throw new ArgumentOutOfRangeException(nameof(accessPolicy));
             AccessPolicy = accessPolicy;
+            Id = id;
+            Revision = revision;
+            Sections = sections.AsReadOnly();
+        }
+
+        // 地面允许放下整个背包。背包内部仍按原网格规则禁止容器嵌套。
+        public static LootSource CreateGround() =>
+            CreateGround("ground@" + Guid.NewGuid().ToString("N"), 0, Array.Empty<ItemDisplayData>());
+
+        internal static LootSource CreateGround(string id, int revision, IEnumerable<ItemDisplayData> items, int rows = 6)
+        {
+            var cells = new List<Vector2Int>();
+            for (int y = 0; y < rows; y++)
+                for (int x = 0; x < BackpackContainerData.MaxColumns; x++)
+                    cells.Add(new Vector2Int(x, y));
+            if (!BackpackContainerData.TryCreate(id + "/grid", ContainerKind.None, null, cells, items,
+                out var data, out string error, rejectContainers: false)) throw new InvalidOperationException(error);
+            var source = new LootSource(LootAccessPolicy.ReadWrite, id, revision);
+            source.Add(LootSectionKind.FixedGrid, data);
+            source.Activate();
+            return source;
         }
         public bool IsActive { get; private set; }
-        public IReadOnlyList<LootSection> Sections => sections.AsReadOnly();
+        public IReadOnlyList<LootSection> Sections { get; }
+        internal IReadOnlyList<ItemDisplayData> GroundItems => sections[0].GridEndpoint.Items;
         public bool IsEmpty
         {
             get
             {
                 foreach (LootSection section in sections)
-                    if ((section.Grid.Snapshot.IsReady && section.Grid.Snapshot.Items.Count != 0) || section.Body?.Snapshot.Items.Count > 0) return false;
+                    if (section.GridEndpoint.IsReady && section.GridEndpoint.Items.Count != 0 ||
+                        section.BodyEndpoint?.HasBody == true) return false;
                 return true;
             }
         }
@@ -59,13 +83,14 @@ namespace RPG4.LoadoutTemplate
             LootEndpoint bodyEndpoint = body == null ? null : new LootEndpoint(this, body);
             if (bodyEndpoint != null) grid.ParentBody = bodyEndpoint;
             sections.Add(new LootSection(kind, grid, bodyEndpoint));
-            endpoints.Add(grid.Snapshot.Id, grid);
-            if (bodyEndpoint != null) endpoints.Add(bodyEndpoint.Snapshot.Id, bodyEndpoint);
+            endpoints.Add(grid.Id, grid);
+            if (bodyEndpoint != null) endpoints.Add(bodyEndpoint.Id, bodyEndpoint);
         }
         internal void Activate() { IsActive = true; PreparedOwner = null; PreparedSlots.Clear(); PreparedStorages.Clear(); }
         public bool TryGetEndpoint(string id, out ILoadoutEndpoint endpoint)
-        { endpoint = null; if (id == null || !endpoints.TryGetValue(id, out ILoadoutEndpoint found)) return false; endpoint = found; return true; }
-        internal bool Owns(ILoadoutEndpoint endpoint) => endpoint != null && endpoints.TryGetValue(endpoint.Snapshot.Id, out ILoadoutEndpoint value) && ReferenceEquals(value, endpoint);
+        { endpoint = null; return id != null && endpoints.TryGetValue(id, out endpoint); }
+        internal bool Owns(ILoadoutEndpoint endpoint) => endpoint is LootEndpoint loot &&
+            endpoints.TryGetValue(loot.Id, out var registered) && ReferenceEquals(registered, loot);
         internal void Bump() { Revision++; }
         internal void Publish()
         {
@@ -76,26 +101,30 @@ namespace RPG4.LoadoutTemplate
         }
     }
 
-    internal interface IExternalLootEndpoint : ILoadoutEndpoint { }
-
-    internal sealed class LootEndpoint : IExternalLootEndpoint
+    internal sealed class LootEndpoint : IRoleDisplayEndpoint
     {
-        internal readonly LootSource Owner;
+        private readonly LootSource owner;
         internal LootEndpoint ParentBody;
         private readonly BackpackContainerData data;
-        private readonly string id;
+        internal readonly string Id;
         private ItemDisplayData body;
         private readonly bool isBody;
         private readonly object address = new object();
         internal LootEndpoint(LootSource owner, BackpackContainerData data)
-        { Owner = owner; this.data = data; id = data.Id; }
+        { this.owner = owner; this.data = data; Id = data.Id; }
         internal LootEndpoint(LootSource owner, ItemDisplayData body)
-        { Owner = owner; this.body = body.At(Vector2Int.zero); isBody = true; id = owner.Id + "/body/" + (int)body.ContainerType; }
+        { this.owner = owner; this.body = body.At(Vector2Int.zero); isBody = true; Id = owner.Id + "/body/" + (int)body.ContainerType; }
         public object EventSource => address;
-        public ContainerSnapshot Snapshot => new ContainerSnapshot(id, isBody ? body?.ContainerType ?? ContainerKind.None : data.Kind,
-            isBody ? body?.Icon : data.Icon, isBody ? body == null ? Array.Empty<ItemDisplayData>() : new[] { body } : ParentBody != null && ParentBody.body == null ? Array.Empty<ItemDisplayData>() : data.Items,
-            isBody ? null : data.ValidCells, EventSource, Owner.Revision, isSlot: isBody, rejectContainers: !isBody,
-            isReady: Owner.IsActive && (ParentBody == null || ParentBody.body != null), withdrawalOnly: Owner.AccessPolicy == LootAccessPolicy.WithdrawalOnly);
+        internal bool HasBody => body != null;
+        internal bool IsReady => owner.IsActive && (ParentBody == null || ParentBody.HasBody);
+        (string id, int revision, int contents, bool ready) IRoleDisplayEndpoint.DisplayVersion =>
+            (Id, owner.Revision, body?.Storage?.Revision ?? 0, IsReady);
+        internal IReadOnlyList<ItemDisplayData> Items => isBody
+            ? body == null ? Array.Empty<ItemDisplayData>() : new[] { body }
+            : ParentBody != null && !ParentBody.HasBody ? Array.Empty<ItemDisplayData>() : data.Items;
+        public ContainerSnapshot Snapshot => new ContainerSnapshot(Id, isBody ? body?.ContainerType ?? ContainerKind.None : data.Kind,
+            isBody ? body?.Icon : data.Icon, Items, data?.ValidCells, EventSource, owner.Revision, isSlot: isBody,
+            rejectContainers: !isBody && data.RejectContainers, isReady: IsReady, withdrawalOnly: owner.AccessPolicy == LootAccessPolicy.WithdrawalOnly);
         public bool TryPrepare(IReadOnlyList<ItemDisplayData> items, out object prepared, out string error)
         {
             prepared = null; error = null;
@@ -109,7 +138,7 @@ namespace RPG4.LoadoutTemplate
             prepared = contents; return true;
         }
         public void Commit(object prepared)
-        { if (isBody) body = null; else data.Commit((BackpackContainerData.PreparedContents)prepared); Owner.Bump(); }
+        { if (isBody) body = null; else data.Commit((BackpackContainerData.PreparedContents)prepared); owner.Bump(); }
         // 分区变更由 LootSource 在整个事务提交后统一发布。
         public void PublishChanged() { }
     }
@@ -120,7 +149,7 @@ namespace RPG4.LoadoutTemplate
         public bool TryPrepareCorpseLoot(out LootSource source, out string error)
         {
             source = null;
-            if (!EnsureInitialized(out error)) return false;
+            if (!CanStartRuntime(out error)) return false;
             var candidate = new LootSource { PreparedOwner = this };
             var equipment = new List<ItemDisplayData>();
             foreach (LoadoutSlotId id in LoadoutSlots.All)

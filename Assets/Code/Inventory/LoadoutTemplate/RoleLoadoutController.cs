@@ -20,7 +20,7 @@ namespace RPG4.LoadoutTemplate
     {
         private readonly string id;
         private readonly Func<bool> available;
-        private readonly Action<ItemDisplayData> committed;
+        private readonly Action committed;
         private readonly Action changed;
         private readonly object eventSource = new object();
         private ItemDisplayData item;
@@ -28,7 +28,7 @@ namespace RPG4.LoadoutTemplate
         private RoleLoadoutController roleOwner;
         private LoadoutSlotRule independentRule;
         internal LoadoutSlotEndpoint(string id, LoadoutSlotRule rule, ItemDisplayData item,
-            Func<bool> available, Action<ItemDisplayData> committed = null, Action changed = null)
+            Func<bool> available, Action committed = null, Action changed = null)
         {
             this.id = id; Rule = rule; this.item = item?.At(Vector2Int.zero);
             this.available = available; this.committed = committed; this.changed = changed;
@@ -41,13 +41,20 @@ namespace RPG4.LoadoutTemplate
 
         // 单发事务原位更新物品后推进当前手持槽版本。
         internal void AdvanceShotRevision() => revision++;
+        // 只更新副本值，保留界面订阅使用的稳定端点身份。
+        internal void Restore(ItemDisplayData value, int version)
+        {
+            item = value;
+            revision = version;
+        }
         public LoadoutSlotRule Rule { get; private set; }
         public ItemDisplayData Item => item;
         internal RoleLoadoutController RoleOwner => roleOwner;
         internal bool IsAvailable => available() && (roleOwner == null || roleOwner.isActiveAndEnabled);
-        public ContainerSnapshot Snapshot => new ContainerSnapshot(id, item?.ContainerType ?? ContainerKind.None,
+        public ContainerSnapshot Snapshot => Capture(Rule);
+        internal ContainerSnapshot Capture(LoadoutSlotRule rule) => new ContainerSnapshot(id, item?.ContainerType ?? ContainerKind.None,
             item?.Icon, item == null ? Array.Empty<ItemDisplayData>() : new[] { item }, eventSource: EventSource,
-            revision: revision, isSlot: true, rule: Rule, rejectContainers: false, isReady: IsAvailable);
+            revision: revision, isSlot: true, rule: rule, rejectContainers: false, isReady: IsAvailable);
         internal bool CanAttachRole(RoleLoadoutController owner) => roleOwner == null || roleOwner == owner;
         internal void AttachRole(RoleLoadoutController owner, LoadoutSlotRule rule)
         {
@@ -66,7 +73,7 @@ namespace RPG4.LoadoutTemplate
             if (!LoadoutOperations.Validate(Snapshot, items, out error)) return false;
             prepared = items.Count == 0 ? null : items[0].At(Vector2Int.zero); return true;
         }
-        public void Commit(object prepared) { item = (ItemDisplayData)prepared; revision++; committed?.Invoke(item); }
+        public void Commit(object prepared) { item = (ItemDisplayData)prepared; revision++; committed?.Invoke(); }
         // 槽位提交后统一通知储物容器与角色。
         public void PublishChanged() { changed?.Invoke(); roleOwner?.PublishRuntimeChanged(); }
     }
@@ -82,12 +89,6 @@ namespace RPG4.LoadoutTemplate
         private bool initialized;
         internal IReadOnlyList<RoleSlotConfiguration> Configuration => slots;
 
-        // 初始化本地角色的槽位和储物容器。
-        private void Awake()
-        {
-            if (!EnsureInitialized(out string error)) Debug.LogWarning(error, this);
-        }
-
         // 库存停用时通知正在使用它的本地交互结束。
         private void OnDisable() => Unavailable?.Invoke();
 
@@ -99,13 +100,23 @@ namespace RPG4.LoadoutTemplate
         }
         public bool EnsureInitialized(out string error)
         {
-            error = null;
-            if (initialized) return true;
+            error = initialized ? null : "角色库存尚未就绪。";
+            return initialized;
+        }
 
-            if (slots == null || slots.Length != 10) return Fail("角色控制器需要配置十个槽位。", out error);
+        // 只有库存拥有者显式建库，查询和窗口打开都不能生成物品。
+        public bool InitializeAuthority(uint actorId, out string error, LoadoutKit kit = null)
+        {
+            error = null;
+            if (initialized)
+            {
+                if (IsAuthority && ActorId == actorId) return true;
+                return Fail("库存身份已绑定。", out error);
+            }
+
+            if (slots == null || slots.Length != LoadoutSlots.All.Count) return Fail("角色控制器需要配置十个槽位。", out error);
             var candidate = new Dictionary<LoadoutSlotId, LoadoutSlotEndpoint>();
             var controllerIds = new HashSet<BackpackContainerController>();
-            var storageIds = new HashSet<string>(StringComparer.Ordinal);
             var itemIds = new HashSet<string>(StringComparer.Ordinal);
             var endpointIds = new HashSet<string>(StringComparer.Ordinal);
             string instanceId = "loadout@" + Guid.NewGuid().ToString("N");
@@ -118,13 +129,12 @@ namespace RPG4.LoadoutTemplate
                 {
                     if (slot.containerController == null || !controllerIds.Add(slot.containerController))
                         return Fail("四个容器槽需要各自独立的容器控制器。", out error);
-                    if (!slot.containerController.EnsureInitialized(out error)) return false;
-                    endpoint = (LoadoutSlotEndpoint)slot.containerController.BodyEndpoint;
+                    if (!slot.containerController.TryPrepareBody(slot, kit, out endpoint, out error)) return false;
                     if (!endpoint.CanAttachRole(this)) return Fail("容器控制器已经被其他角色占用。", out error);
                     BackpackContainerData storage = endpoint.Item?.Storage;
                     if (storage != null)
                     {
-                        if (!storageIds.Add(storage.Id) || !endpointIds.Add(storage.Id))
+                        if (!endpointIds.Add(storage.Id))
                             return Fail("储物容器和槽位的实例编号必须唯一。", out error);
                         foreach (ItemDisplayData stored in storage.Items)
                             if (!itemIds.Add(stored.Id)) return Fail("容器内容存在重复物品实例编号。", out error);
@@ -132,20 +142,22 @@ namespace RPG4.LoadoutTemplate
                 }
                 else
                 {
-                    string itemId = instanceId + "/" + slot.slotId + "/" + (string.IsNullOrWhiteSpace(slot.initialItemId)
-                        ? "item" : slot.initialItemId);
-                    ItemDisplayData item = slot.initialItem == null ? null : slot.initialItem.Create(itemId, Vector2Int.zero);
+                    ItemDisplayData item = kit?.Items[slot.slotId];
+                    if (kit == null && slot.initialItem)
+                    {
+                        string suffix = string.IsNullOrWhiteSpace(slot.initialItemId) ? "item" : slot.initialItemId;
+                        item = slot.initialItem.Create(instanceId + "/" + slot.slotId + "/" + suffix, Vector2Int.zero);
+                    }
                     endpoint = new LoadoutSlotEndpoint(instanceId + "/slot/" + slot.slotId, slot.rule, item,
                         () => this != null && isActiveAndEnabled);
                 }
-                ContainerSnapshot snapshot = endpoint.Snapshot;
-                if (!endpointIds.Add(snapshot.Id)) return Fail("槽位实例编号必须唯一。", out error);
-                foreach (ItemDisplayData item in snapshot.Items)
-                    if (!itemIds.Add(item.Id)) return Fail("角色槽位存在重复物品实例编号。", out error);
-                var configured = new ContainerSnapshot(snapshot.Id, snapshot.Kind, snapshot.Icon, snapshot.Items,
-                    eventSource: snapshot.EventSource, revision: snapshot.Revision, isSlot: true,
-                    rule: slot.rule, rejectContainers: false, isReady: snapshot.IsReady);
-                if (!LoadoutOperations.Validate(configured, configured.Items, out error)) return false;
+                if (!endpointIds.Add(endpoint.Id)) return Fail("槽位实例编号必须唯一。", out error);
+                if (endpoint.Item != null)
+                {
+                    if (!itemIds.Add(endpoint.Item.Id)) return Fail("角色槽位存在重复物品实例编号。", out error);
+                    var configured = endpoint.Capture(slot.rule);
+                    if (!LoadoutOperations.Validate(configured, configured.Items, out error)) return false;
+                }
                 candidate.Add(slot.slotId, endpoint);
             }
             // 全部配置及初始内容通过后，才变更共享容器槽的归属和规则。
@@ -153,10 +165,12 @@ namespace RPG4.LoadoutTemplate
             {
                 LoadoutSlotEndpoint endpoint = candidate[slot.slotId];
                 endpoint.AttachRole(this, slot.rule);
-                if (slot.slotId.HasStorage()) slot.containerController.AttachRuntimeOwner(this);
+                if (slot.slotId.HasStorage()) slot.containerController.Bind(endpoint);
                 endpoints.Add(slot.slotId, endpoint);
             }
-            initialized = true;
+            ActorId = actorId;
+            if (kit != null) selectedWeaponSlot = kit.Selection;
+            IsAuthority = initialized = true;
             return true;
         }
         // 读取可参与库存事务的装备端点。
@@ -165,7 +179,7 @@ namespace RPG4.LoadoutTemplate
         // 读取拥有显示版本的角色槽，初始化失败时返回空。
         internal LoadoutSlotEndpoint GetRoleSlot(LoadoutSlotId id)
         {
-            if (!EnsureInitialized(out _) || !endpoints.TryGetValue(id, out LoadoutSlotEndpoint endpoint)) return null;
+            if (!initialized || !endpoints.TryGetValue(id, out LoadoutSlotEndpoint endpoint)) return null;
             return endpoint;
         }
         private static bool Fail(string message, out string error) { error = message; return false; }

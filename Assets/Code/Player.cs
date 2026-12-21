@@ -4,7 +4,7 @@ using UnityEngine;
 [RequireComponent(typeof(Rigidbody))]
 [RequireComponent(typeof(CharacterHealth), typeof(CharacterPlanPhase))]
 [DefaultExecutionOrder(-5)]
-public class Player : MonoBehaviour
+public partial class Player : MonoBehaviour
 {
     [SerializeField] private Animator modelAnimator;
     [UnityEngine.Serialization.FormerlySerializedAs("animationSet")]
@@ -38,6 +38,7 @@ public class Player : MonoBehaviour
     private BehaviorStateMachine stateMachine;
     private AttackBehavior attack;
     private CharacterInputControl controls;
+    private MoveBehavior movement;
     private CharacterEquipment equipment;
     private CharacterWeaponExecution execution;
     private CharacterHealth health;
@@ -95,13 +96,19 @@ public class Player : MonoBehaviour
         stagger = new StaggerBehavior(health.Stats);
         knockdown = new KnockdownBehavior(health.Stats, injuryTimings, posture.CanStand);
         controls = new CharacterInputControl(inputPipelines);
-        var movement = new MoveBehavior();
+        movement = new MoveBehavior();
         stateMachine = new BehaviorStateMachine(movement);
         equipment = GetComponent<CharacterEquipment>();
-        execution = new CharacterWeaponExecution(controls, stateMachine, equipment, health, WeaponMount, poseState);
-        view = new CharacterView(transform, inputPipelines, WeaponMount, execution);
-        attack = new AttackBehavior(equipment, controls, execution);
-        planner = new BehaviorPlanner(movement, knockdown, stagger, attack, new AimBehavior(execution));
+        if (DrivesActions)
+        {
+            execution = new CharacterWeaponExecution(controls, stateMachine, equipment, health, WeaponMount, poseState);
+            view = new CharacterView(transform, inputPipelines, WeaponMount, execution);
+            attack = new AttackBehavior(equipment, controls, execution);
+            planner = new BehaviorPlanner(movement, knockdown, stagger, attack, new AimBehavior(execution));
+        }
+        else if (MatchSession.IsServer)
+            planner = new BehaviorPlanner(movement, knockdown, stagger);
+        PrepareNetwork();
     }
 
     // 已交接的角色只恢复行为占用，不能重建动画图或再次赋予初速度。
@@ -112,13 +119,13 @@ public class Player : MonoBehaviour
             stateMachine.ApplyPlan(new BehaviorPlan(death));
             return;
         }
-        if (!health.IsDead) controls.Enable();
+        if (!health.IsDead && DrivesActions) controls.Enable();
         if (modelAnimator && gaitSettings)
             characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, gaitStartPhase,
                 gaitRightContactPhase, runStops, runTurns, rigPose);
         else if (modelAnimator)
             Debug.LogError("模型缺少步态标定资源。", this);
-        execution.Enable(characterAnimation != null);
+        execution?.Enable(characterAnimation != null);
         if (equipment) equipment.WeaponChanged += CancelWeaponInput;
         observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
     }
@@ -138,7 +145,9 @@ public class Player : MonoBehaviour
             }
 
             // 正常计划必有下身行为，空计划表示尚未完成过上一轮判断。
-            if (plan.Target.Lower == null) plan = DecidePlan(default);
+            if (!MatchSession.IsServer && control.Blocked) plan = ForcedPlan();
+            else if (plan.Target.Lower == null)
+                plan = planner != null ? DecidePlan(default) : new BehaviorPlan(default, movement.Default, default);
             if (token.IsRunning) UpdateActive(token, plan);
         }
         catch
@@ -153,12 +162,15 @@ public class Player : MonoBehaviour
     {
         stateMachine.ApplyPlan(plan);
         if (!token.IsRunning) return;
-        var reaction = DeliverImpact(plan);
+        var reaction = MatchSession.IsServer ? DeliverImpact(plan) : receivedHit;
+        receivedHit = null;
+        if (reaction.HasValue && MatchSession.IsOnline && MatchSession.IsServer)
+            ActorMessages.React(NetId, reaction.Value);
         // 采集会重置上一轮撤销标记，先丢弃已撤销的选槽输入。
         var selection = controls.AllowsWeapon ? plan.Selection : null;
         controls.Collect(characterPhysics.Forward, token);
         if (!token.IsRunning) return;
-        if (selection.HasValue && AllowsWeapon && equipment)
+        if (selection.HasValue && AllowsWeapon && CanUseWeapon && equipment && !MatchSession.MenuOpen)
             equipment.TrySelectWeapon(selection.Value, out _);
         // 选槽事务可能同步停用角色。空手时按住的输入不能传给后续装备。
         if (!token.IsRunning) return;
@@ -166,14 +178,18 @@ public class Player : MonoBehaviour
             controls.WaitForRelease();
 
         var frame = new BehaviorFrame(controls.Frame, walkSpeed, runSpeed, aimMovementSpeeds);
-        var result = stateMachine.Update(frame);
+        var result = !MatchSession.IsServer && control.Full ? ReplicatedBody() : stateMachine.Update(frame);
         if (!token.IsRunning) return;
         posture.Apply(result.Capsule);
 
         output = result;
+        if (MatchSession.IsServer && sync != null) PublishControl();
         UsesAimCamera = output.UsesAimCamera;
         Present(controls.TakePoseInterrupt() || stateMachine.InterruptedPose, reaction);
-        if (token.IsRunning) view.Refresh(UsesAimCamera, characterAnimation?.Presented == true, token);
+        if (!token.IsRunning) return;
+        if (DrivesActions) view.Refresh(UsesAimCamera, characterAnimation?.Presented == true, token);
+        else if (WeaponMount && WeaponMount.NeedsAimPoint)
+            WeaponMount.SetAimPoint(BodyPosition + Vector3.up * 1.5f + observed.Aim * 50f);
     }
 
     // 轻伤不占槽位。硬直必须实际获准才给出重反应，击倒期间忽略新的局部冲击。
@@ -204,7 +220,7 @@ public class Player : MonoBehaviour
         output = stateMachine.Update(default);
         poseState.Reset();
         if (equipment) equipment.WeaponChanged -= CancelWeaponInput;
-        execution.Disable();
+        execution?.Disable();
         // 释放手持显示和订阅，库存数据仍由原角色持有。
         if (equipment) equipment.enabled = false;
         if (!token.IsRunning) return;
@@ -215,12 +231,15 @@ public class Player : MonoBehaviour
     // 逻辑姿态在没有模型时仍推进，表现层按同一份结果选取动作。
     private void Present(bool interrupt, ReactionDemand? reaction)
     {
-        poseState.Advance(output.Animation.Upper, interrupt, Time.deltaTime);
+        if (Replica) observed = sync.Sample();
+        if (DrivesActions) poseState.Advance(output.Animation.Upper, interrupt, Time.deltaTime);
+        else poseState.Observe(control.Blocked ? 0f : observed.Phase, interrupt);
         if (characterAnimation == null) return;
-        var motion = characterPhysics.ReadMotion();
-        float distance = output.Motion.Velocity == Vector3.zero
+        var motion = Replica ? observed.Observed : characterPhysics.ReadMotion();
+        var target = Replica && !control.Full ? observed.Goal : output.Motion;
+        float distance = target.Velocity == Vector3.zero
             ? MoveRules.StoppingDistance(motion.SurfaceSpeed, braking, Time.fixedDeltaTime) : 0f;
-        var frame = new AnimationFrame(motion, output.Motion, distance, Time.deltaTime, poseFadeTime);
+        var frame = new AnimationFrame(motion, target, distance, Time.deltaTime, poseFadeTime);
         characterAnimation.Apply(output.Animation.Progress, frame, poseState, reaction, transform.position,
             controls.Frame.HasLocalControl);
     }
@@ -233,7 +252,7 @@ public class Player : MonoBehaviour
         if (output.IsDeath)
         {
             handoff.Invalidate();
-            bool release = characterAnimation == null || characterAnimation.CanReleaseBones(characterPhysics.Supported);
+            bool release = !PendingHandoff && (characterAnimation == null || characterAnimation.CanReleaseBones(characterPhysics.Supported));
             characterPhysics.SamplePose(release);
             if (release)
             {
@@ -251,14 +270,14 @@ public class Player : MonoBehaviour
             return;
         }
         observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
-        execution.Commit(token);
+        if (DrivesActions && CanUseWeapon) execution.Commit(token);
         handoff.MarkSubmitted(token);
     }
 
     // 各角色提交后统一判断一次。已死亡角色由下次更新直接接管。
     internal void FinishFrame()
     {
-        if (!handoff.NeedsPlan || health.IsDead) return;
+        if (planner == null || !handoff.NeedsPlan || health.IsDead || (!MatchSession.IsServer && control.Blocked)) return;
         handoff.Finish(DecidePlan(controls.Frame));
     }
 
@@ -277,7 +296,7 @@ public class Player : MonoBehaviour
     private void FixedUpdate()
     {
         // 生命结算可能晚于上次 Update。停止主动驱动和坡面补偿，保留引擎重力及碰撞。
-        if (health.IsDead) return;
+        if (health.IsDead || Replica) return;
         var step = characterPhysics.PrepareStep(Time.fixedDeltaTime, groundSupport, externalDeceleration);
         // 默认零目标同时覆盖首次行为交接前和击倒期间的地面制动。
         bool directional = output.Motion.Mode == MovementMode.Directional;
@@ -291,14 +310,14 @@ public class Player : MonoBehaviour
     // 登记新接触，供下一物理步预测刚体运动。
     private void OnCollisionEnter(Collision collision)
     {
-        if (isActiveAndEnabled)
+        if (isActiveAndEnabled && !Replica)
             characterPhysics.UpdateContacts(collision);
     }
 
     // 用求解后的接触点更新角色当前接触的表面。
     private void OnCollisionStay(Collision collision)
     {
-        if (isActiveAndEnabled)
+        if (isActiveAndEnabled && !Replica)
             characterPhysics.UpdateContacts(collision);
     }
 

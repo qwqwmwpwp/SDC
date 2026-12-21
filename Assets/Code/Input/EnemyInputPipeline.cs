@@ -8,7 +8,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     // 区分沿路线巡逻、短暂目击、确认目标和前往最后可见位置。
     private enum State { Patrol, Alert, Engage, Investigate }
 
-    [SerializeField] private Player observedPlayer;
+    private Player observedPlayer;
     [SerializeField] private Transform[] patrolPoints = System.Array.Empty<Transform>();
     [SerializeField, Min(0.1f)] private float sightRange = 18f;
     [SerializeField, Range(1f, 180f)] private float fieldOfView = 110f;
@@ -36,7 +36,8 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private Vector3 lastSeenFeet, lastSeenPoint, aimDirection;
     private Vector3? aimPoint;
 
-    private bool TargetAvailable => observedPlayer && observedPlayer.isActiveAndEnabled && !observedPlayer.IsDead;
+    private bool Available(Player target) => target && target.isActiveAndEnabled && !target.IsDead &&
+        target != owner && target.Faction != owner.Faction;
     public override bool AllowsShotCommit => base.AllowsShotCommit && fire.AllowsShot;
 
     // 在主线程绑定本角色的行为、装备和独享导航查询。
@@ -76,14 +77,14 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
             fire.Reset();
             aligned = false;
         }
-        bool available = TargetAvailable;
+        bool visible = FindTarget(characterForward);
+        bool available = Available(observedPlayer);
         if (!available)
         {
             SetState(State.Patrol);
             confirmation = 0f;
             recognized = false;
         }
-        bool visible = available && Observe(characterForward);
         UpdateContact(visible, seconds);
         frame.WantsWalk = true;
         frame.ViewForward = characterForward;
@@ -127,11 +128,36 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         aligned = Vector3.Angle(aimDirection, offset) <= (aligned ? Mathf.Max(fireAngle, stopFireAngle) : fireAngle);
     }
 
-    // 仅在视距、视锥与实体遮挡检查全部通过后发布新的目击位置。
-    private bool Observe(Vector3 forward)
+    // 优先保持可见的当前目标。换人时不能沿用上一人的确认时间或已获准的扳机。
+    private bool FindTarget(Vector3 forward)
     {
-        Transform target = observedPlayer.transform;
-        var observation = observedPlayer.Observation;
+        if (Available(observedPlayer) && Observe(observedPlayer, forward)) return true;
+        Player nearest = null;
+        float best = float.PositiveInfinity;
+        foreach (var candidate in MatchSession.Players)
+        {
+            if (candidate == observedPlayer || !Available(candidate)) continue;
+            float distance = (candidate.BodyPosition - transform.position).sqrMagnitude;
+            if (distance >= best || !Observe(candidate, forward)) continue;
+            nearest = candidate;
+            best = distance;
+        }
+        if (!nearest && (!observedPlayer || Available(observedPlayer))) return false;
+        observedPlayer = nearest;
+        SetState(State.Patrol);
+        confirmation = 0f;
+        recognized = aligned = false;
+        stopFireAt = -1d;
+        fire.Reset();
+        owner.CancelWeaponInput();
+        return nearest;
+    }
+
+    // 仅在视距、视锥与实体遮挡检查全部通过后发布新的目击位置。
+    private bool Observe(Player candidate, Vector3 forward)
+    {
+        Transform target = candidate.transform;
+        var observation = candidate.Observation;
         Vector3 point = observation.Target;
         Vector3 eye = transform.position + Vector3.up * EyeHeight;
         Vector3 ray = point - eye;
@@ -238,6 +264,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         stopFireAt = -1d;
         lastCollect = -1;
         state = State.Patrol;
+        observedPlayer = null;
         recognized = false;
         confirmation = searched = 0f;
         waypoint = 0;

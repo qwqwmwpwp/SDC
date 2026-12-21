@@ -133,7 +133,7 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 只取消本视图已取得的拖动。
-        internal void Cancel() { if (moving && !restoring) controller.CancelDrag(); }
+        internal void Cancel() { if (moving && !restoring) controller.ReleaseVisual(this); }
 
         // 过滤其他指针及按键。
         private bool Owns(PointerEventData pointer) => moving && pointer != null && pointer.pointerId == pointerId
@@ -199,6 +199,22 @@ namespace RPG4.LoadoutTemplate
             if (system != null)
             {
                 var pointer = new PointerEventData(system) { position = probe };
+                // 大件物品横跨数格，拖到单个装备槽时按鼠标所在位置选槽，
+                // 放入网格时仍以物品左上角判定真实占格。
+                if (!source.IsSlot)
+                {
+                    pointer.position = position;
+                    hits.Clear();
+                    system.RaycastAll(pointer, hits);
+                    var under = hits.Count == 0 ? null : hits[0].gameObject.GetComponentInParent<LoadoutSlotUI>();
+                    if (under && under.isActiveAndEnabled && ReferenceEquals(under.Session, session))
+                    {
+                        SetTargetScroll(under.GetComponentInParent<ScrollRect>());
+                        controller.Preview(under, null, Vector2Int.zero);
+                        return;
+                    }
+                    pointer.position = probe;
+                }
                 hits.Clear();
                 system.RaycastAll(pointer, hits);
                 if (hits.Count > 0 && hits[0].gameObject != null)

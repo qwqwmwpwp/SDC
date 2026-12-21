@@ -49,9 +49,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7112e99f37cc42e583caaab2e3f37ebc, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  player: {fileID: 0}
-  equipment: {fileID: 0}
-  backpack: {fileID: 0}
   view: {fileID: 1013}
   slotHintSeconds: 1
 --- !u!1 &1010

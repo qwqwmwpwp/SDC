@@ -72,9 +72,15 @@ public sealed class CharacterPhysics
 {
     private readonly Rigidbody body;
     private readonly CharacterRagdoll ragdoll;
+    private readonly RigidbodyInterpolation interpolation;
+    private readonly bool useGravity;
+    private double supportTime = double.NegativeInfinity;
     internal bool MotorReleased { get; private set; }
     internal bool RagdollActive => MotorReleased && ragdoll?.Ready == true;
     internal Vector3 Position => RagdollActive ? ragdoll.Position : body.transform.position;
+    internal CapsuleCollider Capsule => body.GetComponent<CapsuleCollider>();
+    internal Vector3 MotorPosition => body.position;
+    internal float MotorYaw => body.rotation.eulerAngles.y;
     internal Vector3 Velocity => body.velocity;
 
     // 死亡起势期间不再执行移动规则，直接查看最新接触，避免把陡坡或墙面当作脚下支撑。
@@ -82,6 +88,8 @@ public sealed class CharacterPhysics
     {
         get
         {
+            // 副本刚交还物理时还没有碰撞回调，只沿用交接当步的支撑。
+            if (supportTime == Time.fixedTimeAsDouble) return true;
             foreach (var contact in contacts)
                 if (contact.otherCollider && contact.otherCollider.enabled &&
                     contact.otherCollider.gameObject.activeInHierarchy && contact.normal.y > 0.5f &&
@@ -101,7 +109,12 @@ public sealed class CharacterPhysics
     public Vector3 Forward => body.rotation * Vector3.forward;
 
     // 绑定竖直角色根节点上的刚体。
-    public CharacterPhysics(Rigidbody body) => this.body = body;
+    public CharacterPhysics(Rigidbody body)
+    {
+        this.body = body;
+        interpolation = body.interpolation;
+        useGravity = body.useGravity;
+    }
 
     internal CharacterPhysics(Rigidbody body, CharacterRagdoll ragdoll) : this(body)
     {
@@ -110,6 +123,41 @@ public sealed class CharacterPhysics
     }
 
     internal void SamplePose(bool releasing) => ragdoll?.Sample(body, releasing);
+
+    // 副本直接使用网络插值后的位姿。还给本机时恢复预制体配置，避免再插值一遍。
+    internal void SetReplica(bool replica, Vector3 position, float yaw, Vector3 velocity, float turnRate,
+        bool supported)
+    {
+        if (MotorReleased) return;
+        ResetMotion();
+        body.interpolation = RigidbodyInterpolation.None;
+        body.isKinematic = replica;
+        body.useGravity = !replica && useGravity;
+        Place(position, yaw);
+        if (replica) return;
+        body.velocity = velocity;
+        SetYawRate(turnRate);
+        movementVelocity = supported ? velocity : Vector3.ProjectOnPlane(velocity, Vector3.up);
+        if (supported) supportTime = Time.fixedTimeAsDouble;
+        body.interpolation = interpolation;
+    }
+
+    internal void Place(Vector3 position, float yaw)
+    {
+        if (MotorReleased) return;
+        body.position = position;
+        body.rotation = Quaternion.Euler(0f, yaw, 0f);
+    }
+
+    // 受击方的末帧只修正位置，保留主机已经推进的制动、转向和重力。
+    internal void CorrectPosition(Vector3 position)
+    {
+        if (MotorReleased) return;
+        bool supported = Supported;
+        body.position = position;
+        contacts.Clear();
+        supportTime = supported ? Time.fixedTimeAsDouble : double.NegativeInfinity;
+    }
 
     // 交接前保持主刚体的实际运动。无有效骨架时保留主碰撞，避免角色穿出场景。
     internal void ReleaseMotor()
@@ -147,6 +195,7 @@ public sealed class CharacterPhysics
     public void ResetMotion()
     {
         contacts.Clear();
+        supportTime = double.NegativeInfinity;
         movementVelocity = Vector3.zero;
         gravityVelocity = Vector3.zero;
         standingNormal = Vector3.zero;
@@ -162,6 +211,10 @@ public sealed class CharacterPhysics
         stepSeconds = seconds;
         Vector3 gravityStep = body.useGravity ? Physics.gravity * seconds : Vector3.zero;
         Vector3 support = ReadSupport(preStepVelocity + gravityStep);
+        // 交接后第一次碰撞回调在本步求解之后。站立者先按水平面制动一次，避免白跑一整步。
+        if (support == Vector3.zero && Time.fixedTimeAsDouble - supportTime <= seconds + 0.000001)
+            support = Vector3.up;
+        supportTime = double.NegativeInfinity;
         Vector3 supportChange = ResolveGravity(gravityStep, support, groundSupport * seconds,
             out bool canStand, out Vector3 landingRecovery);
         standingNormal = canStand ? support : Vector3.zero;
@@ -181,7 +234,12 @@ public sealed class CharacterPhysics
     {
         movementVelocity = change.Velocity;
         body.AddForce(change.Delta + step.SupportChange, ForceMode.VelocityChange);
-        float yaw = change.TurnRate * Mathf.Deg2Rad;
+        SetYawRate(change.TurnRate);
+    }
+
+    private void SetYawRate(float degrees)
+    {
+        float yaw = degrees * Mathf.Deg2Rad;
         // 定向转身可超过刚体默认角速度上限。
         if (Mathf.Abs(yaw) > body.maxAngularVelocity) body.maxAngularVelocity = Mathf.Abs(yaw);
         body.angularVelocity = Vector3.up * yaw;
@@ -262,17 +320,20 @@ public sealed class CharacterPhysics
     }
 
     // 和刚体插值使用同一对物理端点。高帧率下重复读取不会消费或推进物理状态。
-    public MotionSnapshot ReadMotion()
+    public MotionSnapshot ReadMotion() => ReadMotion(false);
+
+    // 上传时与刚体位置同取物理端点，避免混入渲染插值造成的速度和朝向误差。
+    internal MotionSnapshot ReadMotion(bool solvedEndpoint)
     {
         Vector3 solved = body.velocity;
-        bool interpolate = stepSeconds > 0f && body.interpolation == RigidbodyInterpolation.Interpolate;
+        bool interpolate = !solvedEndpoint && stepSeconds > 0f && body.interpolation == RigidbodyInterpolation.Interpolate;
         float t = interpolate ? Mathf.Clamp01((float)(Time.timeAsDouble - Time.fixedTimeAsDouble) / stepSeconds) : 1f;
         Vector3 velocity = Vector3.Lerp(preStepVelocity, solved, t);
         Quaternion rotation = interpolate ? Quaternion.Slerp(preStepRotation, body.rotation, t) : body.rotation;
         Vector3 forward = rotation * Vector3.forward;
         Vector3 local = Quaternion.Inverse(rotation) * velocity;
         float yaw = Mathf.Lerp(preStepYaw, body.angularVelocity.y, t) * Mathf.Rad2Deg;
-        bool canStand = standingNormal != Vector3.zero && contacts.Count > 0;
+        bool canStand = (standingNormal != Vector3.zero && contacts.Count > 0) || supportTime == Time.fixedTimeAsDouble;
         float speed = canStand ? Vector3.ProjectOnPlane(velocity, standingNormal).magnitude : 0f;
         bool blocked = false;
         if (canStand && speed <= MotionSnapshot.RestSpeed)

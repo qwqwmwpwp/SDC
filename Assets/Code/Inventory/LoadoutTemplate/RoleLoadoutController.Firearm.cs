@@ -94,6 +94,6 @@ namespace RPG4.LoadoutTemplate
             BackpackTag next = state.Magazine.MagazineState.RemoveFirst();
             state.ApplyRuntime(state.Durability, next, state.ShotSequence);
             return null;
-        }, out _, out error, equippedWeapon: weaponId);
+        }, out error, equippedWeapon: weaponId);
     }
 }

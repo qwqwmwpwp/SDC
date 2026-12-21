@@ -7,14 +7,89 @@ using RPG4.LoadoutTemplate;
 internal sealed class CharacterFirearmInventory : IFirearmInventory
 {
     private readonly RoleLoadoutController role;
+    private readonly Player player;
     private readonly List<(RuntimeItem item, int count, int order)> candidates = new();
     public ItemManifestCatalog Catalog => role.ManifestCatalog;
+    public bool IsAuthority => role.IsAuthority;
+    private ItemId predictedWeapon;
+    private ulong predictedSequence, firstRequest, reloadRequest;
+    internal ulong RequestId { get; private set; }
 
     // 绑定本角色实际持有物品的库存端。
-    internal CharacterFirearmInventory(RoleLoadoutController role) => this.role = role;
+    internal CharacterFirearmInventory(RoleLoadoutController role, Player player)
+    {
+        this.role = role;
+        this.player = player;
+    }
 
-    // 从本角色的当前装备读取开火条件。
-    public bool CanFire(ItemId weaponId) => role && role.isActiveAndEnabled && role.CanFire(weaponId);
+    // 私有副本的权威弹序随库存事务推进。一次收到多发回执也只需保留最新预测序号。
+    internal int PendingShots(RuntimeItem weapon)
+    {
+        if (IsAuthority || weapon?.ItemId != predictedWeapon ||
+            predictedSequence <= weapon.WeaponState.ShotSequence) return 0;
+        return (int)(predictedSequence - weapon.WeaponState.ShotSequence);
+    }
+
+    public bool CanFire(ItemId weaponId)
+    {
+        if (!role || !role.isActiveAndEnabled) return false;
+        if (IsAuthority) return role.CanFire(weaponId);
+        return CombatNetwork.CanRequest(player) && TryPredict(weaponId, false, out _);
+    }
+
+    // 授权端只有这一处扣弹。拥有者在已确认弹药上追加一发预测，不改背包中的物品。
+    public bool TryStartShot(ItemId weaponId, out ConsumedRound round)
+    {
+        round = default;
+        if (!role || !role.isActiveAndEnabled) return false;
+        if (IsAuthority) return role.TryConsumeShot(weaponId, out round, out _);
+        return CombatNetwork.CanRequest(player) && TryPredict(weaponId, true, out round);
+    }
+
+    private bool TryPredict(ItemId weaponId, bool advance, out ConsumedRound round)
+    {
+        round = default;
+        RuntimeItem item = role.CurrentWeaponEntry()?.RuntimeItem;
+        if (item == null || item.ItemId != weaponId) return false;
+        int pending = PendingShots(item);
+        if (!FirearmAmmoRules.TryPreviewShot(item, Catalog, pending, out round)) return false;
+        if (!advance) return true;
+        RequestId++;
+        if (pending == 0) firstRequest = RequestId;
+        predictedWeapon = weaponId;
+        predictedSequence = round.Sequence;
+        return true;
+    }
+
+    // 某发被拒后，其后的预测均依赖错误的弹序。旧批次的迟到拒绝不能清除新一轮预测。
+    internal void RejectShot(ItemId weapon, ulong request)
+    {
+        if (weapon != predictedWeapon || request < firstRequest || request > RequestId) return;
+        predictedWeapon = ItemId.None;
+        predictedSequence = 0;
+    }
+
+    public bool RequestReload(ItemId weaponId)
+    {
+        if (IsAuthority || reloadRequest != 0 || !CombatNetwork.CanRequest(player)) return false;
+        reloadRequest = ++RequestId;
+        CombatNetwork.SendReload(player, weaponId, reloadRequest, false);
+        return true;
+    }
+
+    public void CancelReload(ItemId weaponId)
+    {
+        if (reloadRequest == 0) return;
+        CombatNetwork.SendReload(player, weaponId, reloadRequest, true);
+        reloadRequest = 0;
+    }
+
+    internal void ResolveReload(WeaponActionState current, ItemId weapon, ulong request, bool completed)
+    {
+        if (request == 0 || request != reloadRequest) return;
+        reloadRequest = 0;
+        if (current is FirearmActionState gun && gun.ItemId == weapon) gun.ResolveReload(completed);
+    }
 
     // 申请阶段找到首个非空兼容弹匣即返回，放置预检交给开始换弹的时点。
     public bool HasCompatibleMagazine(RuntimeItem weapon)
@@ -83,13 +158,5 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
     {
         error = "武器已卸下。";
         return IsEquipped(weaponId) && role.TryChamberRound(weaponId, out error);
-    }
-
-    // 库存事务复核当前持有身份并提交实际消耗的一发。
-    public bool TryConsumeShot(ItemId weaponId, out ConsumedRound round, out string error)
-    {
-        round = default;
-        error = "角色装备未启用。";
-        return role && role.isActiveAndEnabled && role.TryConsumeShot(weaponId, out round, out error);
     }
 }

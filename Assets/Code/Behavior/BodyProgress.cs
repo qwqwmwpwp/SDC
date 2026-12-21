@@ -8,6 +8,14 @@ internal readonly struct ReactionDemand
     internal readonly float Lateral;
     internal readonly bool Heavy;
 
+    internal ReactionDemand(HitRegion region, Vector3 direction, float lateral, bool heavy)
+    {
+        Region = region;
+        Direction = direction;
+        Lateral = lateral;
+        Heavy = heavy;
+    }
+
     // 固定命中方向和相对身体中心的横向偏移。
     internal ReactionDemand(in InjuryImpact impact, bool heavy)
     {

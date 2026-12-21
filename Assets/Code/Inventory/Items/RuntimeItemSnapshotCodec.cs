@@ -14,22 +14,13 @@ namespace RPG4.Backpack.Items
 
         public const int MaxPayloadBytes = 65536;
 
-        /// <summary>从运行时物品抓取完整快照；物品为空或存在仍处于「待随机化」的数值节点时失败。</summary>
-        private static bool TryCaptureNumbers(RuntimeItem item, out RuntimeItemSnapshot snapshot, out string error)
+        // 数值和装配在同一节点上合成快照，避免先构造一份不含装配的临时快照。
+        internal static bool TryCaptureNumbers(IReadOnlyList<ItemFragment> fragments,
+            out FragmentNumberState[] numbers, out string error)
         {
-            snapshot = default;
-            if (item == null)
-            {
-                error = "物品为空，无法抓取运行时快照。";
-                return false;
-            }
-
-            if (!TryCollectNodes(item, null, out List<NumberNode> nodes, out error))
-            {
-                return false;
-            }
-
-            FragmentNumberState[] numbers = new FragmentNumberState[nodes.Count];
+            numbers = null;
+            if (!TryCollectNodes(fragments, out var nodes, out error)) return false;
+            var captured = nodes.Count == 0 ? Array.Empty<FragmentNumberState>() : new FragmentNumberState[nodes.Count];
             for (int i = 0; i < nodes.Count; i++)
             {
                 NumberNode node = nodes[i];
@@ -40,10 +31,10 @@ namespace RPG4.Backpack.Items
                     return false;
                 }
 
-                numbers[i] = new FragmentNumberState(node.FragmentIndex, node.ModifierIndex, fragment.Value);
+                captured[i] = new FragmentNumberState(node.FragmentIndex, node.ModifierIndex, fragment.Value);
             }
 
-            snapshot = new RuntimeItemSnapshot(item.ItemId, item.ItemType, item.StackCount, numbers);
+            numbers = captured;
             error = null;
             return true;
         }
@@ -66,7 +57,7 @@ namespace RPG4.Backpack.Items
                 return false;
             }
 
-            if (!TryCollectNodes(item, null, out List<NumberNode> nodes, out error))
+            if (!TryCollectNodes(item.Fragments, out List<NumberNode> nodes, out error))
             {
                 return false;
             }
@@ -220,17 +211,13 @@ namespace RPG4.Backpack.Items
             return true;
         }
 
-        /// <summary>按「模板遍历顺序」收集全部数值节点：顶层 LabeledNumberFragment，以及 ConsumableFragment / EquipmentFragment 下的 Modifier；buffer 为 null 时新建，可复用则先清空。</summary>
+        /// <summary>按模板顺序收集顶层数值片段和消耗、装备片段下的数值项。</summary>
         private static bool TryCollectNodes(
-            RuntimeItem item,
-            List<NumberNode> buffer,
+            IReadOnlyList<ItemFragment> fragments,
             out List<NumberNode> nodes,
             out string error)
         {
-            nodes = buffer ?? new List<NumberNode>();
-            nodes.Clear();
-
-            IReadOnlyList<ItemFragment> fragments = item.Fragments;
+            nodes = new List<NumberNode>();
             for (int i = 0; i < fragments.Count; i++)
             {
                 ItemFragment fragment = fragments[i];

@@ -30,39 +30,37 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private LoadoutSlotRule containerSlotRule;
         [Header("容器初始物品（默认空）")]
         [SerializeField] private ContainerInitialContent[] contents = Array.Empty<ContainerInitialContent>();
-        private BackpackContainerData container;
         private LoadoutSlotEndpoint bodyEndpoint;
         private LoadoutSlotRule fallbackRule;
-        private string runtimeId;
         private string emptyId = "/empty";
-        private RoleLoadoutController runtimeOwner;
-        internal RoleLoadoutController RuntimeOwner => runtimeOwner;
-        internal void AttachRuntimeOwner(RoleLoadoutController owner) { runtimeOwner = owner; }
+        internal LoadoutItemDefinition BodyDefinition => containerItemDefinition;
+        internal IEnumerable<ContainerInitialContent> InitialContents => contents ?? Array.Empty<ContainerInitialContent>();
+        // 储物和角色归属都来自本体槽，副本直接绑定已恢复的槽位。
+        internal void Bind(LoadoutSlotEndpoint body, int? version = null)
+        {
+            bodyEndpoint = body;
+            if (version.HasValue) revision = version.Value;
+        }
         private int revision;
         private readonly object eventSource = new object();
 
-        public BackpackContainerData Container => container;
-        public bool IsReady => this != null && container != null && isActiveAndEnabled && (bodyEndpoint == null || bodyEndpoint.IsAvailable);
+        public BackpackContainerData Container => bodyEndpoint?.Item?.Storage;
+        public bool IsReady => this != null && Container != null && isActiveAndEnabled && bodyEndpoint.IsAvailable;
         public object EventSource => eventSource;
-        public ILoadoutEndpoint BodyEndpoint { get { EnsureInitialized(out _); return bodyEndpoint; } }
+        public ILoadoutEndpoint BodyEndpoint => bodyEndpoint;
         (string id, int revision, int contents, bool ready) IRoleDisplayEndpoint.DisplayVersion =>
-            (container?.Id ?? emptyId, revision, 0, IsReady);
-        public ContainerSnapshot Snapshot => container == null
+            (Container?.Id ?? emptyId, revision, 0, IsReady);
+        public ContainerSnapshot Snapshot => Container == null
             ? new ContainerSnapshot(emptyId, containerType, null, validCells: Array.Empty<Vector2Int>(),
                 eventSource: EventSource, revision: revision, isReady: false)
-            : new ContainerSnapshot(container.Id, container.Kind, container.Icon, container.Items, container.ValidCells,
-                EventSource, revision, rejectContainers: container.RejectContainers, isReady: IsReady);
+            : new ContainerSnapshot(Container.Id, Container.Kind, Container.Icon, Container.Items, Container.ValidCells,
+                EventSource, revision, rejectContainers: Container.RejectContainers, isReady: IsReady);
         public event Action<BackpackContainerController> Changed;
 
-        // 初始化本地容器及其本体槽。
-        private void Awake()
-        {
-            if (!EnsureInitialized(out string error)) Debug.LogWarning(error, this);
-        }
         // 启用时公布初始化完成的容器和本体槽。
         private void OnEnable()
         {
-            if (!EnsureInitialized(out string error)) { Debug.LogWarning(error, this); return; }
+            if (bodyEndpoint == null) return;
             PublishChanged(); bodyEndpoint.PublishChanged();
         }
         private void OnDisable()
@@ -74,20 +72,42 @@ namespace RPG4.LoadoutTemplate
             if (fallbackRule != null) Destroy(fallbackRule);
         }
 
-        // 按配置创建初始物品、有效格子和本体槽，重复调用沿用同一容器。
-        public bool EnsureInitialized(out string error)
+        // 只准备候选槽。角色整批校验通过后再绑定，失败重试不会沿用上一次的装备。
+        internal bool TryPrepareBody(RoleSlotConfiguration slot, LoadoutKit kit, out LoadoutSlotEndpoint endpoint, out string error)
         {
             error = null;
-            if (bodyEndpoint != null) return true;
+            endpoint = bodyEndpoint;
+            if (endpoint != null) return true;
 
             if (string.IsNullOrWhiteSpace(containerId)) return Fail("容器编号或编号前缀不能为空。", out error);
             if (containerItemDefinition != null && containerItemDefinition.ContainerType != containerType)
                 return Fail("容器定义与初始容器类别不匹配。", out error);
-            if (!TryBuildShape(out List<Vector2Int> shape, out error)) return false;
-            runtimeId = autoGenerateInstanceId ? containerId + "@" + Guid.NewGuid().ToString("N") : containerId;
+            string runtimeId = autoGenerateInstanceId ? containerId + "@" + Guid.NewGuid().ToString("N") : containerId;
             emptyId = runtimeId + "/empty";
+            ItemDisplayData bodyItem;
+            if (kit != null) bodyItem = kit.Items[slot.slotId];
+            else if (!CreateInitialBody(runtimeId, out bodyItem, out error)) return false;
+            LoadoutSlotRule rule = containerSlotRule;
+            if (rule == null)
+            {
+                if (fallbackRule == null) fallbackRule = LoadoutSlotRule.CreateRuntime(ContainerTag);
+                rule = fallbackRule;
+            }
+            // 角色侧统一校验完整物品，容器有独立标签规则时才补查一次。
+            if (rule != slot.rule && !rule.Accepts(bodyItem, out error)) return false;
+            endpoint = new LoadoutSlotEndpoint(runtimeId + "/slot", rule, bodyItem,
+                () => this != null && isActiveAndEnabled, () => revision++, PublishChanged);
+            return true;
+        }
+
+        private BackpackTag ContainerTag => new BackpackTag("GameItems.Equipment.Containers." + containerType);
+
+        private bool CreateInitialBody(string runtimeId, out ItemDisplayData bodyItem, out string error)
+        {
+            bodyItem = null;
+            if (!TryBuildShape(out var shape, out error)) return false;
             var initialItems = new List<ItemDisplayData>();
-            foreach (ContainerInitialContent content in contents ?? Array.Empty<ContainerInitialContent>())
+            foreach (ContainerInitialContent content in InitialContents)
             {
                 if (content == null || content.definition == null || content.count < 1)
                     return Fail("容器初始物品需要物品定义和正整数数量。", out error);
@@ -96,69 +116,43 @@ namespace RPG4.LoadoutTemplate
             }
             if (!BackpackContainerData.TryCreate(runtimeId, containerType, containerItemDefinition != null
                 ? containerItemDefinition.Icon : containerIcon, shape, initialItems, out BackpackContainerData created, out error)) return false;
-            var tag = new BackpackTag("GameItems.Equipment.Containers." + containerType);
-            ItemDisplayData bodyItem = containerItemDefinition != null
+            var tag = ContainerTag;
+            bodyItem = containerItemDefinition != null
                 ? containerItemDefinition.Create(runtimeId + "/body", Vector2Int.zero, storage: created)
                 : new ItemDisplayData(runtimeId + "/body", Vector2Int.zero, Vector2Int.one, containerIcon,
                     name: containerType.ToString(), containerType: containerType, itemType: tag, equipmentType: tag, storage: created);
-            LoadoutSlotRule rule = containerSlotRule;
-            if (rule == null)
-            {
-                if (fallbackRule == null) fallbackRule = LoadoutSlotRule.CreateRuntime(tag);
-                rule = fallbackRule;
-            }
-            container = created;
-            bodyEndpoint = new LoadoutSlotEndpoint(runtimeId + "/slot", rule, bodyItem,
-                () => this != null && isActiveAndEnabled, SetContainerItem, PublishChanged);
-            if (!LoadoutOperations.Validate(bodyEndpoint.Snapshot, bodyEndpoint.Snapshot.Items, out error))
-            {
-                bodyEndpoint = null;
-                container = null;
-                if (fallbackRule != null)
-                {
-                    Destroy(fallbackRule);
-                    fallbackRule = null;
-                }
-                return false;
-            }
             return true;
         }
-        private void SetContainerItem(ItemDisplayData value) { container = value?.Storage; revision++; }
-        private bool TryBuildShape(out List<Vector2Int> shape, out string error)
+
+        internal bool TryBuildShape(out IReadOnlyList<Vector2Int> shape, out string error)
         {
-            shape = new List<Vector2Int>(); error = null;
-            if (layoutMode == ContainerLayoutMode.Coordinates)
-            {
-                var unique = new HashSet<Vector2Int>();
-                foreach (Vector2Int cell in validCells ?? Array.Empty<Vector2Int>())
-                {
-                    if (!BackpackContainerData.IsSupportedCoordinate(cell) || !unique.Add(cell))
-                        return Fail("容器有效格坐标无效或重复；列坐标必须在 0 到 4 之间。", out error);
-                    shape.Add(cell);
-                }
-                return true;
-            }
+            // 显式格子的边界和重复检查由 BackpackContainerData.TryCreate 统一完成。
+            shape = validCells ?? Array.Empty<Vector2Int>();
+            error = null;
+            if (layoutMode == ContainerLayoutMode.Coordinates) return true;
             if (layoutMode != ContainerLayoutMode.Rectangle) return Fail("数据容器使用矩形或显式有效格配置。", out error);
             if (gridSize.x < 1 || gridSize.x > BackpackContainerData.MaxColumns || gridSize.y < 1
                 || (long)gridSize.x * gridSize.y > int.MaxValue)
                 return Fail("容器列数必须在 1 到 5 之间，行数须为正数且总格数不能超出索引范围。", out error);
+            var cells = new List<Vector2Int>(gridSize.x * gridSize.y);
             for (int y = 0; y < gridSize.y; y++)
-            for (int x = 0; x < gridSize.x; x++) shape.Add(new Vector2Int(x, y));
+            for (int x = 0; x < gridSize.x; x++) cells.Add(new Vector2Int(x, y));
+            shape = cells;
             return true;
         }
         public bool TryPrepare(IReadOnlyList<ItemDisplayData> items, out object prepared, out string error)
         {
             prepared = null;
             if (!IsReady) return Fail("容器当前不可用。", out error);
-            if (!container.TryPrepare(items, out BackpackContainerData.PreparedContents contents, out error)) return false;
+            if (!Container.TryPrepare(items, out BackpackContainerData.PreparedContents contents, out error)) return false;
             prepared = contents; return true;
         }
-        public void Commit(object prepared) { container.Commit((BackpackContainerData.PreparedContents)prepared); revision++; }
+        public void Commit(object prepared) { Container.Commit((BackpackContainerData.PreparedContents)prepared); revision++; }
         // 提交后通知容器观察者和所属角色。
         public void PublishChanged()
         {
             Changed?.Invoke(this);
-            runtimeOwner?.PublishRuntimeChanged();
+            bodyEndpoint?.RoleOwner?.PublishRuntimeChanged();
         }
         private static bool Fail(string message, out string error) { error = message; return false; }
     }

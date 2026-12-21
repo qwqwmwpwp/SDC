@@ -1,0 +1,962 @@
+{
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "unit": "px",
+    "origin": "top-left",
+    "x": "right",
+    "y": "down",
+    "order": "back-to-front",
+    "alpha": "straight",
+    "blend": "normal"
+  },
+  "source": "SDC-LastTrain-SystemLink-Focus-1920x1080.png",
+  "parts": {
+    "rasterText": true,
+    "uiOnly": "07_Composites/Interface.png",
+    "emptyUI": "07_Composites/Interface-Empty.png",
+    "template": "07_Composites/Interface-Template.png",
+    "brightScene": "07_Composites/Scene-Bright.png",
+    "focusedScene": "07_Composites/Scene-Focus.png",
+    "dimmer": "02_Masks/scene-dimmer.png",
+    "registration": "使用 Scene-Focus 搭配 Interface，或使用 Scene-Bright 搭配 Interface-Dimmed。两个组合均不需重复叠加遮罩。"
+  },
+  "layers": [
+    {
+      "group": "00 站台背景",
+      "id": "station",
+      "name": "车站空景",
+      "file": "00_Background/station.png",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080,
+      "visible": true,
+      "note": "人物遮挡区域与界面下的站台经补绘"
+    },
+    {
+      "group": "01 地面投影",
+      "id": "patrol-shadow",
+      "name": "闸门 · 投影",
+      "file": "01_Cast/shadows/patrol-shadow.png",
+      "x": 469,
+      "y": 908,
+      "w": 459,
+      "h": 73,
+      "visible": true
+    },
+    {
+      "group": "01 地面投影",
+      "id": "repair-shadow",
+      "name": "跳线 · 投影",
+      "file": "01_Cast/shadows/repair-shadow.png",
+      "x": 587,
+      "y": 931,
+      "w": 417,
+      "h": 51,
+      "visible": true
+    },
+    {
+      "group": "02 角色",
+      "id": "patrol",
+      "name": "巡检机 · 闸门",
+      "file": "01_Cast/patrol.png",
+      "x": 381,
+      "y": 621,
+      "w": 216,
+      "h": 331,
+      "visible": true
+    },
+    {
+      "group": "02 角色",
+      "id": "repair",
+      "name": "抢修员 · 跳线",
+      "file": "01_Cast/repair.png",
+      "x": 586,
+      "y": 636,
+      "w": 138,
+      "h": 324,
+      "visible": true
+    },
+    {
+      "group": "02 角色",
+      "id": "conductor",
+      "name": "检票长 · 单程",
+      "file": "01_Cast/conductor.png",
+      "x": 1031,
+      "y": 368,
+      "w": 565,
+      "h": 712,
+      "visible": true,
+      "note": "按亮版原画提取，手臂下方原分隔线已修复"
+    },
+    {
+      "group": "03 场景遮罩",
+      "id": "scene-dimmer",
+      "name": "场景压暗 · 可调不透明度",
+      "file": "02_Masks/scene-dimmer.png",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080,
+      "visible": true,
+      "note": "独立深蓝遮罩，透明度写入 PNG Alpha，隐藏后显示亮版场景"
+    },
+    {
+      "group": "04 面板",
+      "id": "header-plate",
+      "name": "标题与表头底板",
+      "file": "02_Masks/header-plate.png",
+      "x": 225,
+      "y": 32,
+      "w": 1472,
+      "h": 141,
+      "visible": true
+    },
+    {
+      "group": "04 面板",
+      "id": "footer-plate",
+      "name": "底部按键栏底板",
+      "file": "02_Masks/footer-plate.png",
+      "x": 0,
+      "y": 1000,
+      "w": 1920,
+      "h": 80,
+      "visible": true
+    },
+    {
+      "group": "05 标题",
+      "id": "top-rule",
+      "name": "顶部折线",
+      "file": "03_Header/top-rule.png",
+      "x": 0,
+      "y": 28,
+      "w": 1920,
+      "h": 20,
+      "visible": true
+    },
+    {
+      "group": "05 标题",
+      "id": "title-cn",
+      "name": "局域网联机",
+      "file": "03_Header/title-cn.png",
+      "x": 236,
+      "y": 48,
+      "w": 325,
+      "h": 61,
+      "visible": true
+    },
+    {
+      "group": "05 标题",
+      "id": "title-en",
+      "name": "SYSTEM LINK",
+      "file": "03_Header/title-en.png",
+      "x": 589,
+      "y": 66,
+      "w": 248,
+      "h": 23,
+      "visible": true
+    },
+    {
+      "group": "05 标题",
+      "id": "sdc",
+      "name": "SDC · 标志",
+      "file": "03_Header/sdc.png",
+      "x": 1533,
+      "y": 54,
+      "w": 167,
+      "h": 42,
+      "visible": true
+    },
+    {
+      "group": "06 列表表头",
+      "id": "column-host",
+      "name": "房主",
+      "file": "04_List/columns/column-host.png",
+      "x": 265,
+      "y": 125,
+      "w": 71,
+      "h": 34,
+      "visible": true
+    },
+    {
+      "group": "06 列表表头",
+      "id": "column-map",
+      "name": "地图",
+      "file": "04_List/columns/column-map.png",
+      "x": 650,
+      "y": 125,
+      "w": 73,
+      "h": 35,
+      "visible": true
+    },
+    {
+      "group": "06 列表表头",
+      "id": "column-count",
+      "name": "人数",
+      "file": "04_List/columns/column-count.png",
+      "x": 979,
+      "y": 125,
+      "w": 72,
+      "h": 34,
+      "visible": true
+    },
+    {
+      "group": "06 列表表头",
+      "id": "column-mode",
+      "name": "游戏模式",
+      "file": "04_List/columns/column-mode.png",
+      "x": 1189,
+      "y": 125,
+      "w": 140,
+      "h": 34,
+      "visible": true
+    },
+    {
+      "group": "06 列表表头",
+      "id": "column-status",
+      "name": "状态",
+      "file": "04_List/columns/column-status.png",
+      "x": 1521,
+      "y": 124,
+      "w": 71,
+      "h": 35,
+      "visible": true
+    },
+    {
+      "group": "07 房间行底板",
+      "id": "row-01",
+      "name": "房间 01 · 底板",
+      "file": "04_List/plates/row-01.png",
+      "x": 225,
+      "y": 173,
+      "w": 1472,
+      "h": 56,
+      "visible": true
+    },
+    {
+      "group": "07 房间行底板",
+      "id": "row-02",
+      "name": "房间 02 · 底板",
+      "file": "04_List/plates/row-02.png",
+      "x": 225,
+      "y": 229,
+      "w": 1472,
+      "h": 56,
+      "visible": true
+    },
+    {
+      "group": "07 房间行底板",
+      "id": "row-03",
+      "name": "房间 03 · 底板",
+      "file": "04_List/plates/row-03.png",
+      "x": 225,
+      "y": 285,
+      "w": 1472,
+      "h": 56,
+      "visible": true
+    },
+    {
+      "group": "07 房间行底板",
+      "id": "divider-02",
+      "name": "房间 02 · 分隔线",
+      "file": "04_List/plates/divider-02.png",
+      "x": 228,
+      "y": 281,
+      "w": 1467,
+      "h": 7,
+      "visible": true
+    },
+    {
+      "group": "07 房间行底板",
+      "id": "divider-03",
+      "name": "房间 03 · 分隔线",
+      "file": "04_List/plates/divider-03.png",
+      "x": 228,
+      "y": 337,
+      "w": 1467,
+      "h": 7,
+      "visible": true
+    },
+    {
+      "group": "07 房间行底板",
+      "id": "selected-fill",
+      "name": "选中行 · 底色",
+      "file": "04_List/plates/selected-fill.png",
+      "x": 225,
+      "y": 173,
+      "w": 1472,
+      "h": 56,
+      "visible": true
+    },
+    {
+      "group": "07 房间行底板",
+      "id": "selected-outline",
+      "name": "选中行 · 细边框",
+      "file": "04_List/plates/selected-outline.png",
+      "x": 225,
+      "y": 173,
+      "w": 1472,
+      "h": 56,
+      "visible": true
+    },
+    {
+      "group": "07 房间行底板",
+      "id": "selected-tab",
+      "name": "选中行 · 左侧标记",
+      "file": "04_List/plates/selected-tab.png",
+      "x": 227,
+      "y": 173,
+      "w": 20,
+      "h": 56,
+      "visible": true
+    },
+    {
+      "group": "08 房间 01 · NightRail",
+      "id": "room-01-host-active",
+      "name": "房主 · NightRail · 选中",
+      "file": "05_Rooms/01/room-01-host-active.png",
+      "x": 272,
+      "y": 184,
+      "w": 164,
+      "h": 37,
+      "visible": true
+    },
+    {
+      "group": "08 房间 01 · NightRail",
+      "id": "room-01-host-normal",
+      "name": "房主 · NightRail · 常规",
+      "file": "05_Rooms/01/room-01-host-normal.png",
+      "x": 272,
+      "y": 184,
+      "w": 164,
+      "h": 37,
+      "visible": false
+    },
+    {
+      "group": "08 房间 01 · NightRail",
+      "id": "room-01-map",
+      "name": "地图 · 末班车站",
+      "file": "05_Rooms/01/room-01-map.png",
+      "x": 650,
+      "y": 182,
+      "w": 138,
+      "h": 35,
+      "visible": true
+    },
+    {
+      "group": "08 房间 01 · NightRail",
+      "id": "room-01-count",
+      "name": "人数 · 3/8",
+      "file": "05_Rooms/01/room-01-count.png",
+      "x": 979,
+      "y": 185,
+      "w": 64,
+      "h": 29,
+      "visible": true
+    },
+    {
+      "group": "08 房间 01 · NightRail",
+      "id": "room-01-mode",
+      "name": "游戏模式 · 合作 PvE",
+      "file": "05_Rooms/01/room-01-mode.png",
+      "x": 1193,
+      "y": 182,
+      "w": 140,
+      "h": 35,
+      "visible": true
+    },
+    {
+      "group": "08 房间 01 · NightRail",
+      "id": "room-01-status",
+      "name": "状态 · 等待中",
+      "file": "05_Rooms/01/room-01-status.png",
+      "x": 1524,
+      "y": 181,
+      "w": 104,
+      "h": 36,
+      "visible": true
+    },
+    {
+      "group": "09 房间 02 · Echo_07",
+      "id": "room-02-host-normal",
+      "name": "房主 · Echo_07 · 常规",
+      "file": "05_Rooms/02/room-02-host-normal.png",
+      "x": 272,
+      "y": 240,
+      "w": 149,
+      "h": 36,
+      "visible": true
+    },
+    {
+      "group": "09 房间 02 · Echo_07",
+      "id": "room-02-host-active",
+      "name": "房主 · Echo_07 · 选中",
+      "file": "05_Rooms/02/room-02-host-active.png",
+      "x": 272,
+      "y": 240,
+      "w": 149,
+      "h": 36,
+      "visible": false
+    },
+    {
+      "group": "09 房间 02 · Echo_07",
+      "id": "room-02-map",
+      "name": "地图 · 货运码头",
+      "file": "05_Rooms/02/room-02-map.png",
+      "x": 651,
+      "y": 238,
+      "w": 137,
+      "h": 35,
+      "visible": true
+    },
+    {
+      "group": "09 房间 02 · Echo_07",
+      "id": "room-02-count",
+      "name": "人数 · 5/8",
+      "file": "05_Rooms/02/room-02-count.png",
+      "x": 979,
+      "y": 242,
+      "w": 65,
+      "h": 28,
+      "visible": true
+    },
+    {
+      "group": "09 房间 02 · Echo_07",
+      "id": "room-02-mode",
+      "name": "游戏模式 · 对战 PvP",
+      "file": "05_Rooms/02/room-02-mode.png",
+      "x": 1189,
+      "y": 239,
+      "w": 145,
+      "h": 34,
+      "visible": true
+    },
+    {
+      "group": "09 房间 02 · Echo_07",
+      "id": "room-02-status",
+      "name": "状态 · 游戏中",
+      "file": "05_Rooms/02/room-02-status.png",
+      "x": 1522,
+      "y": 238,
+      "w": 106,
+      "h": 35,
+      "visible": true
+    },
+    {
+      "group": "10 房间 03 · Kite",
+      "id": "room-03-host-normal",
+      "name": "房主 · Kite · 常规",
+      "file": "05_Rooms/03/room-03-host-normal.png",
+      "x": 272,
+      "y": 295,
+      "w": 70,
+      "h": 31,
+      "visible": true
+    },
+    {
+      "group": "10 房间 03 · Kite",
+      "id": "room-03-host-active",
+      "name": "房主 · Kite · 选中",
+      "file": "05_Rooms/03/room-03-host-active.png",
+      "x": 272,
+      "y": 295,
+      "w": 70,
+      "h": 31,
+      "visible": false
+    },
+    {
+      "group": "10 房间 03 · Kite",
+      "id": "room-03-map",
+      "name": "地图 · 旧城区",
+      "file": "05_Rooms/03/room-03-map.png",
+      "x": 653,
+      "y": 294,
+      "w": 105,
+      "h": 34,
+      "visible": true
+    },
+    {
+      "group": "10 房间 03 · Kite",
+      "id": "room-03-count",
+      "name": "人数 · 2/8",
+      "file": "05_Rooms/03/room-03-count.png",
+      "x": 979,
+      "y": 297,
+      "w": 65,
+      "h": 28,
+      "visible": true
+    },
+    {
+      "group": "10 房间 03 · Kite",
+      "id": "room-03-mode",
+      "name": "游戏模式 · 混合 PvPvE",
+      "file": "05_Rooms/03/room-03-mode.png",
+      "x": 1190,
+      "y": 293,
+      "w": 186,
+      "h": 35,
+      "visible": true
+    },
+    {
+      "group": "10 房间 03 · Kite",
+      "id": "room-03-status",
+      "name": "状态 · 等待中",
+      "file": "05_Rooms/03/room-03-status.png",
+      "x": 1525,
+      "y": 293,
+      "w": 104,
+      "h": 35,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "bottom-rule",
+      "name": "底部折线",
+      "file": "06_Keys/bottom-rule.png",
+      "x": 0,
+      "y": 996,
+      "w": 1920,
+      "h": 16,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "enter-rim",
+      "name": "Enter · 键帽框",
+      "file": "06_Keys/parts/enter-rim.png",
+      "x": 238,
+      "y": 1013,
+      "w": 72,
+      "h": 37,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "enter-type",
+      "name": "Enter · 键名",
+      "file": "06_Keys/parts/enter-type.png",
+      "x": 247,
+      "y": 1022,
+      "w": 56,
+      "h": 19,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "enter-action",
+      "name": "加入房间",
+      "file": "06_Keys/enter-action.png",
+      "x": 324,
+      "y": 1016,
+      "w": 111,
+      "h": 28,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "esc-rim",
+      "name": "Esc · 键帽框",
+      "file": "06_Keys/parts/esc-rim.png",
+      "x": 481,
+      "y": 1012,
+      "w": 60,
+      "h": 38,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "esc-type",
+      "name": "Esc · 键名",
+      "file": "06_Keys/parts/esc-type.png",
+      "x": 494,
+      "y": 1022,
+      "w": 35,
+      "h": 19,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "esc-action",
+      "name": "返回",
+      "file": "06_Keys/esc-action.png",
+      "x": 556,
+      "y": 1017,
+      "w": 58,
+      "h": 27,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "f5-rim",
+      "name": "F5 · 键帽框",
+      "file": "06_Keys/parts/f5-rim.png",
+      "x": 1574,
+      "y": 1013,
+      "w": 60,
+      "h": 37,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "f5-type",
+      "name": "F5 · 键名",
+      "file": "06_Keys/parts/f5-type.png",
+      "x": 1591,
+      "y": 1022,
+      "w": 26,
+      "h": 19,
+      "visible": true
+    },
+    {
+      "group": "11 操作提示",
+      "id": "f5-action",
+      "name": "刷新",
+      "file": "06_Keys/f5-action.png",
+      "x": 1649,
+      "y": 1016,
+      "w": 57,
+      "h": 28,
+      "visible": true
+    }
+  ],
+  "roomList": {
+    "rowOrigin": [
+      225,
+      173
+    ],
+    "rowPitch": 56,
+    "columns": [
+      "host",
+      "map",
+      "count",
+      "mode",
+      "status"
+    ],
+    "textLeftX": [
+      272,
+      652,
+      980,
+      1191,
+      1524
+    ],
+    "rows": [
+      {
+        "row": 1,
+        "state": "normal",
+        "x": 225,
+        "y": 173,
+        "width": 1472,
+        "height": 56,
+        "cells": [
+          "room-01-host-normal",
+          "room-01-map",
+          "room-01-count",
+          "room-01-mode",
+          "room-01-status"
+        ],
+        "file": "05_Rooms/Rows/room-01-normal.png"
+      },
+      {
+        "row": 2,
+        "state": "normal",
+        "x": 225,
+        "y": 229,
+        "width": 1472,
+        "height": 56,
+        "cells": [
+          "room-02-host-normal",
+          "room-02-map",
+          "room-02-count",
+          "room-02-mode",
+          "room-02-status"
+        ],
+        "file": "05_Rooms/Rows/room-02-normal.png"
+      },
+      {
+        "row": 3,
+        "state": "normal",
+        "x": 225,
+        "y": 285,
+        "width": 1472,
+        "height": 56,
+        "cells": [
+          "room-03-host-normal",
+          "room-03-map",
+          "room-03-count",
+          "room-03-mode",
+          "room-03-status"
+        ],
+        "file": "05_Rooms/Rows/room-03-normal.png"
+      },
+      {
+        "row": 1,
+        "state": "active",
+        "x": 225,
+        "y": 173,
+        "width": 1472,
+        "height": 56,
+        "cells": [
+          "room-01-host-active",
+          "room-01-map",
+          "room-01-count",
+          "room-01-mode",
+          "room-01-status"
+        ],
+        "file": "05_Rooms/Rows/room-01-active.png"
+      },
+      {
+        "row": 2,
+        "state": "active",
+        "x": 225,
+        "y": 229,
+        "width": 1472,
+        "height": 56,
+        "cells": [
+          "room-02-host-active",
+          "room-02-map",
+          "room-02-count",
+          "room-02-mode",
+          "room-02-status"
+        ],
+        "file": "05_Rooms/Rows/room-02-active.png"
+      },
+      {
+        "row": 3,
+        "state": "active",
+        "x": 225,
+        "y": 285,
+        "width": 1472,
+        "height": 56,
+        "cells": [
+          "room-03-host-active",
+          "room-03-map",
+          "room-03-count",
+          "room-03-mode",
+          "room-03-status"
+        ],
+        "file": "05_Rooms/Rows/room-03-active.png"
+      }
+    ]
+  },
+  "composites": [
+    {
+      "id": "Scene-Bright",
+      "name": "场景 · 无遮罩无界面",
+      "file": "07_Composites/Scene-Bright.png",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080
+    },
+    {
+      "id": "Scene-Focus",
+      "name": "场景 · 推荐遮罩无界面",
+      "file": "07_Composites/Scene-Focus.png",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080
+    },
+    {
+      "id": "Cast",
+      "name": "三名角色 · 透明合图",
+      "file": "07_Composites/Cast.png",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080
+    },
+    {
+      "id": "Interface",
+      "name": "完整界面 · 不含场景压暗",
+      "file": "07_Composites/Interface.png",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080
+    },
+    {
+      "id": "Interface-Empty",
+      "name": "空白列表 · 仅标题、表头与按键",
+      "file": "07_Composites/Interface-Empty.png",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080
+    },
+    {
+      "id": "Interface-Template",
+      "name": "列表模板 · 三行空白与第一行高亮",
+      "file": "07_Composites/Interface-Template.png",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080
+    },
+    {
+      "id": "Interface-Dimmed",
+      "name": "完整界面 · 含场景压暗",
+      "file": "07_Composites/Interface-Dimmed.png",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080
+    },
+    {
+      "id": "title-pair",
+      "name": "双语标题",
+      "file": "03_Header/title-pair.png",
+      "x": 236,
+      "y": 48,
+      "w": 601,
+      "h": 61
+    },
+    {
+      "id": "column-labels",
+      "name": "五列表头",
+      "file": "04_List/column-labels.png",
+      "x": 265,
+      "y": 124,
+      "w": 1327,
+      "h": 36
+    },
+    {
+      "id": "selection",
+      "name": "合并选中框",
+      "file": "04_List/selection.png",
+      "x": 225,
+      "y": 173,
+      "w": 1472,
+      "h": 56
+    },
+    {
+      "id": "enter",
+      "name": "Enter 键帽",
+      "file": "06_Keys/enter.png",
+      "x": 238,
+      "y": 1013,
+      "w": 72,
+      "h": 37
+    },
+    {
+      "id": "enter-prompt",
+      "name": "Enter 加入房间",
+      "file": "06_Keys/enter-prompt.png",
+      "x": 238,
+      "y": 1013,
+      "w": 197,
+      "h": 37
+    },
+    {
+      "id": "esc",
+      "name": "Esc 键帽",
+      "file": "06_Keys/esc.png",
+      "x": 481,
+      "y": 1012,
+      "w": 60,
+      "h": 38
+    },
+    {
+      "id": "esc-prompt",
+      "name": "Esc 返回",
+      "file": "06_Keys/esc-prompt.png",
+      "x": 481,
+      "y": 1012,
+      "w": 133,
+      "h": 38
+    },
+    {
+      "id": "f5",
+      "name": "F5 键帽",
+      "file": "06_Keys/f5.png",
+      "x": 1574,
+      "y": 1013,
+      "w": 60,
+      "h": 37
+    },
+    {
+      "id": "f5-prompt",
+      "name": "F5 刷新",
+      "file": "06_Keys/f5-prompt.png",
+      "x": 1574,
+      "y": 1013,
+      "w": 132,
+      "h": 37
+    },
+    {
+      "id": "row-normal",
+      "name": "空白房间行 · 常规",
+      "file": "04_List/row-normal.png",
+      "x": 225,
+      "y": 229,
+      "w": 1472,
+      "h": 56,
+      "note": "1472 × 56，顶部对齐，可按 56 px 等间距重复使用"
+    },
+    {
+      "id": "room-01-normal",
+      "name": "房间 01 · 常规",
+      "file": "05_Rooms/Rows/room-01-normal.png",
+      "x": 225,
+      "y": 173,
+      "w": 1472,
+      "h": 56
+    },
+    {
+      "id": "room-02-normal",
+      "name": "房间 02 · 常规",
+      "file": "05_Rooms/Rows/room-02-normal.png",
+      "x": 225,
+      "y": 229,
+      "w": 1472,
+      "h": 56
+    },
+    {
+      "id": "room-03-normal",
+      "name": "房间 03 · 常规",
+      "file": "05_Rooms/Rows/room-03-normal.png",
+      "x": 225,
+      "y": 285,
+      "w": 1472,
+      "h": 56
+    },
+    {
+      "id": "row-active",
+      "name": "空白房间行 · 选中",
+      "file": "04_List/row-active.png",
+      "x": 225,
+      "y": 173,
+      "w": 1472,
+      "h": 56,
+      "note": "1472 × 56，顶部对齐，可按 56 px 等间距重复使用"
+    },
+    {
+      "id": "room-01-active",
+      "name": "房间 01 · 选中",
+      "file": "05_Rooms/Rows/room-01-active.png",
+      "x": 225,
+      "y": 173,
+      "w": 1472,
+      "h": 56
+    },
+    {
+      "id": "room-02-active",
+      "name": "房间 02 · 选中",
+      "file": "05_Rooms/Rows/room-02-active.png",
+      "x": 225,
+      "y": 229,
+      "w": 1472,
+      "h": 56
+    },
+    {
+      "id": "room-03-active",
+      "name": "房间 03 · 选中",
+      "file": "05_Rooms/Rows/room-03-active.png",
+      "x": 225,
+      "y": 285,
+      "w": 1472,
+      "h": 56
+    }
+  ]
+}

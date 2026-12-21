@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using RPG4.Backpack.Core;
 using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
@@ -9,11 +8,11 @@ namespace RPG4.LoadoutTemplate
     public sealed class LocalLoadoutWindow : IDisposable
     {
         private readonly RoleLoadoutController role;
-        private readonly object route;
+        private readonly LoadoutWindowRoute route;
         private bool disposed;
-        private EventSubscription windowIntent, stateQuery, dropIntent;
         private LoadoutWindowSession windowSession;
-        private LocalLoadoutReceipts receipts;
+        private readonly ILoadoutConnection connection;
+        private LoadoutTransferSession standalone;
         private LocalLootSession lootSession;
         private LootSource lootSource;
         private bool inventoryDirty, lootDirty;
@@ -22,19 +21,20 @@ namespace RPG4.LoadoutTemplate
         public event Action WindowOpened;
 
         // 绑定窗口将要访问的角色库存和本机视图地址。
-        public LocalLoadoutWindow(RoleLoadoutController role, object route)
+        public LocalLoadoutWindow(RoleLoadoutController role, object route, ILoadoutConnection connection = null)
         {
             this.role = role;
-            this.route = route;
+            this.route = LoadoutWindowRoute.For(route);
+            this.connection = connection;
         }
 
         // 从本机路由接收窗口意图，并在角色库存停用时同步关闭会话。
         public void Connect()
         {
-            if (disposed || windowIntent.IsAlive) return;
+            if (disposed || ReferenceEquals(route.Window, this)) return;
+            if (route.Window != null) throw new InvalidOperationException("背包地址已绑定其他角色。");
+            route.Window = this;
             role.Unavailable += Close;
-            windowIntent = EventBus.Global.Subscribe<bool>(LoadoutChannels.WindowRequested, route, this, SetWindowOpen);
-            stateQuery = EventBus.Global.Subscribe(LoadoutChannels.WindowStateRequested, route, this, SendFullState);
             SendFullState();
         }
 
@@ -44,69 +44,78 @@ namespace RPG4.LoadoutTemplate
             if (disposed) return;
             disposed = true;
             role.Unavailable -= Close;
-            windowIntent.Dispose();
-            stateQuery.Dispose();
+            if (ReferenceEquals(route.Window, this)) route.Window = null;
             Close();
         }
 
         // 库存停用或本地入口退出时同步终止未完成的交互。
-        private void Close()
-        {
-            if (IsWindowOpen) SetWindowOpen(false);
-        }
+        private void Close() => SetWindowOpen(false);
 
         // 创建或终止本地窗口会话，并发布当前显示状态。
-        private void SetWindowOpen(bool open)
+        internal void SetWindowOpen(bool open)
         {
-            if (open && (disposed || !role || !role.isActiveAndEnabled)) return;
-            if (open && windowSession == null)
+            if (open == IsWindowOpen) return;
+            if (open)
             {
+                if (disposed || !role || !role.isActiveAndEnabled || connection?.CanOpen == false) return;
                 if (!role.EnsureInitialized(out string error)) { Debug.LogWarning(error, role); return; }
-                BeginWindow();
+                if (BeginWindow() == null) return;
             }
-            if (!open) EndWindow();
+            else EndWindow();
             SendFullState();
         }
 
-        // 先建立提交入口再通知输入方，返回本次身份用于识别同步关窗或重新开窗。
+        // 输入方和连接都可能同步关窗或重新开窗，只交还仍有效的本次会话。
         private LoadoutWindowSession BeginWindow()
         {
-            var opened = new LoadoutWindowSession();
+            var opened = new LoadoutWindowSession(this);
             windowSession = opened;
-            receipts = new LocalLoadoutReceipts();
-            dropIntent = EventBus.Global.Subscribe<LoadoutOperationRequest>(LoadoutChannels.OperationRequested,
-                windowSession, this, SubmitDrop);
+            if (connection == null) standalone = new LoadoutTransferSession(role, opened.Id);
             role.Changed += MarkInventoryDirty;
             role.RulesChanged += MarkRulesDirty;
             WindowOpened?.Invoke();
-            return opened;
+            if (opened.IsActive) connection?.Open(this, opened.Id);
+            return opened.IsActive ? opened : null;
         }
 
         // 先使旧会话失效，再断开拾取和库存变化来源。
         private void EndWindow()
         {
-            dropIntent.Dispose();
-            windowSession?.Close();
+            var closing = windowSession;
+            if (closing == null) return;
+            closing.Close();
             windowSession = null;
-            receipts = null;
+            standalone = null;
             role.Changed -= MarkInventoryDirty;
             role.RulesChanged -= MarkRulesDirty;
-            if (lootSource != null) lootSource.Changed -= MarkLootDirty;
+            BindSource(null);
             lootSession?.Dispose();
             lootSession = null;
-            lootSource = null;
             displayed.Clear();
             inventoryDirty = lootDirty = false;
+            connection?.Close(closing.Id);
+        }
+
+        // 整备页持有本地仓库，无需场景中的拾取点。对局连接不能通过这里绕开距离检查。
+        public void OpenWarehouse(LootSource page)
+        {
+            if (disposed || connection != null || page == null || !page.IsActive) return;
+            if (lootSession != null) EndWindow();
+            bool first = windowSession == null;
+            if (first && BeginWindow() == null) return;
+            BindSource(page);
+            PublishWindow(first); // 翻页沿用个人装备与容器，仅更新仓库和待刷新的端点。
         }
 
         // 绑定新的拾取源，旧来源的请求不得进入新会话。
         public bool OpenLoot(LootSource source, Transform actor, Transform anchor, float distance, out string error)
         {
             if (disposed) { error = "本地背包已停用。"; return false; }
+            if (connection != null) { error = "对局内的拾取来源由主机按距离分配。"; return false; }
             if (!LocalLootSession.CanOpen(source, role, actor, anchor, distance, out error)) return false;
             EndWindow();
             var opened = BeginWindow();
-            if (!ReferenceEquals(windowSession, opened))
+            if (opened == null)
             {
                 error = "拾取窗口已关闭。";
                 return false;
@@ -116,10 +125,9 @@ namespace RPG4.LoadoutTemplate
                 SetWindowOpen(false);
                 return false;
             }
-            lootSource = source;
-            lootSource.Changed += MarkLootDirty;
+            BindSource(source);
             SendFullState();
-            if (ReferenceEquals(windowSession, opened)) return true;
+            if (opened.IsActive) return true;
             error = "拾取窗口已关闭。";
             return false;
         }
@@ -152,7 +160,7 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 为初次开窗、重新订阅和过期操作提供完整状态。
-        private void SendFullState() => PublishWindow(true);
+        internal void SendFullState() => PublishWindow(true);
 
         // 仅为变化的槽或储物区构造显示投影，关闭时发布空会话。
         private void PublishWindow(bool full)
@@ -170,16 +178,16 @@ namespace RPG4.LoadoutTemplate
                     changes.Add(new LoadoutRoleBinding(slot.slotId, body, grid));
                 }
             }
-            if (lootSource != null && (full || lootDirty))
+            bool refreshLoot = full || lootDirty;
+            if (lootSource != null && refreshLoot)
             {
                 sections = new List<LootSectionSnapshot>();
                 foreach (LootSection part in lootSource.Sections)
                     sections.Add(new LootSectionSnapshot(part.Kind, part.Grid.Snapshot, part.Body?.Snapshot));
             }
             inventoryDirty = lootDirty = false;
-            if (full || changes != null || sections != null)
-                EventBus.Global.Publish(LoadoutChannels.WindowChanged, route,
-                    new LoadoutWindowState(windowSession, changes, lootSource != null, sections));
+            if (refreshLoot || changes != null)
+                route.Publish(new LoadoutWindowState(windowSession, changes, lootSource != null, sections));
         }
 
         // 先按显示版本筛选端点，仅为首次展示或发生变化的槽位复制内容。
@@ -194,45 +202,54 @@ namespace RPG4.LoadoutTemplate
             return snapshot;
         }
 
-        // 只分派一次操作，事务负责版本复核、去重及失败回滚。
-        private void SubmitDrop(LoadoutOperationRequest request)
+        // 网络拾取和背包共用窗口。旧会话的迟到更新不能重新打开已经关闭的窗口。
+        public void SetGround(string session, LootSource source)
         {
-            if (windowSession == null || !ReferenceEquals(request.Session, windowSession)) return;
-            ILoadoutEndpoint from = null, to = null;
-            foreach (ILoadoutEndpoint endpoint in role.TransferEndpoints(lootSource))
+            if (windowSession != null && windowSession.Id == session) BindSource(source);
+        }
+
+        // 仓库翻页、切换拾取来源和关窗共用同一处订阅交接。
+        private void BindSource(LootSource source)
+        {
+            if (ReferenceEquals(lootSource, source)) return;
+            if (lootSource != null) lootSource.Changed -= MarkLootDirty;
+            lootSource = source;
+            if (source != null) source.Changed += MarkLootDirty;
+            // 等同批个人库存、地面和回执都到达再投影，避免中间帧显示同一物品两份。
+            lootDirty = true;
+        }
+
+        public void Close(string session)
+        {
+            if (windowSession != null && windowSession.Id == session) Close();
+        }
+
+        // 独立背包示例沿用本地事务。对局中的窗口只提交意图，等待主机确认。
+        internal void SubmitDrop(LoadoutWindowSession session, LoadoutDropIntent intent)
+        {
+            if (!ReferenceEquals(windowSession, session)) return;
+            if (connection != null)
             {
-                if (ReferenceEquals(endpoint.EventSource, request.Source)) from = endpoint;
-                if (ReferenceEquals(endpoint.EventSource, request.Target)) to = endpoint;
+                connection.Submit(session.Id, intent);
+                return;
             }
-            bool usesLoot = from is IExternalLootEndpoint || to is IExternalLootEndpoint;
-            LootSource external = usesLoot ? lootSource : null;
-            var channel = usesLoot ? LoadoutOperationChannel.Loot : LoadoutOperationChannel.Local;
-            var key = role.CreateOperationKey(channel, request.RequestId, windowSession.Id);
-            var before = role.CaptureStateVersion(external);
-            var log = receipts;
-            bool cached = log.TryReplay(request, key, before, out LoadoutOperationOutcome outcome, external?.Id);
-            PreparedLoadoutOperation operation = null;
-            LoadoutCommitRecord commit = null;
-            if (!cached)
+            if (lootSession != null && !lootSession.IsAccessible)
             {
-                LoadoutFailure failure = external != null && !lootSession.IsAccessible
-                    ? new LoadoutFailure(LoadoutResultCode.SessionExpired, "战利品会话已失效。")
-                    : role.CommitTransfer(from, to, request.Intent, key, before, external, out operation, out commit);
-                outcome = new LoadoutOperationOutcome(key, commit == null ? failure.Code : LoadoutResultCode.Success,
-                    failure.Reason, commit, role.CaptureStateVersion(external));
-                log.Store(request, outcome, external?.Id);
+                Complete(session.Id, intent.RequestId, LoadoutResultCode.SessionExpired, "战利品会话已失效。");
+                return;
             }
-            try
-            {
-                EventBus.Global.Publish(LoadoutChannels.OperationCompleted, request.Session, new LoadoutOperationResult(request, outcome));
-            }
-            finally
-            {
-                if (commit != null) operation.PublishChanges(external, role, commit);
-            }
-            if (!ReferenceEquals(windowSession, request.Session)) return;
-            if (!outcome.Success) SendFullState();
-            else PublishWindow(false);
+            var outcome = standalone.Submit(intent, lootSource);
+            Complete(session.Id, intent.RequestId, outcome.Code, outcome.Message);
+        }
+
+        // 回调可能同步关窗或切换来源，只有原会话仍在时才补发投影。
+        public void Complete(string session, int id, LoadoutResultCode code, string message)
+        {
+            var current = windowSession;
+            if (current == null || current.Id != session) return;
+            try { current.Complete(id, code, message); }
+            catch (Exception exception) { Debug.LogException(exception); }
+            if (current.IsActive) PublishWindow(code != LoadoutResultCode.Success);
         }
     }
 }

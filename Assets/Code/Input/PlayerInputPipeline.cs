@@ -6,7 +6,7 @@ using RPG4.LoadoutTemplate;
 public sealed class PlayerInputPipeline : CharacterInputPipeline
 {
     [SerializeField] private InputActionAsset actions;
-    [SerializeField] private ShoulderCameraRig shoulderView;
+    private ShoulderCameraRig shoulderView;
 
     private InputActionMap map;
     private InputAction move;
@@ -22,9 +22,13 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     private static readonly LoadoutSlotId[] WeaponSlots = { LoadoutSlotId.PrimaryWeapon1, LoadoutSlotId.PrimaryWeapon2,
         LoadoutSlotId.SecondaryWeapon, LoadoutSlotId.MeleeWeapon };
 
+    // 角色激活前完成本机镜头接线。远端玩家无需创建输入映射。
+    internal void Bind(ShoulderCameraRig rig) => shoulderView = rig;
+
     // 创建本实例独立的动作映射并缓存绑定，避免角色之间互相启停输入。
     private void Awake()
     {
+        if (!enabled) return;
         map = actions ? actions.FindActionMap("Player")?.Clone() : null;
         move = map?.FindAction("Move");
         look = map?.FindAction("Look");
@@ -71,6 +75,12 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     // 用本帧水平视向换算移动和转身，镜头俯仰保留在观察目标上。
     public override void Collect(Vector3 characterForward, ref CharacterInputFrame frame)
     {
+        if (MatchSession.MenuOpen)
+        {
+            frame.HasLocalControl = frame.WeaponInputBlocked = true;
+            frame.FireHeld = fire?.IsPressed() == true;
+            return;
+        }
         if (HasShoulderView && look == null)
         {
             Debug.LogError("肩视角需要输入资源中的 Player/Look 动作。", this);
