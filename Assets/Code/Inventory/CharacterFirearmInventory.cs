@@ -7,34 +7,41 @@ using RPG4.LoadoutTemplate;
 internal sealed class CharacterFirearmInventory : IFirearmInventory
 {
     private readonly RoleLoadoutController role;
-    private readonly Player player;
     private readonly List<(RuntimeItem item, int count, int order)> candidates = new();
     public ItemManifestCatalog Catalog => role.ManifestCatalog;
     public bool IsAuthority => role.IsAuthority;
     private ItemId predictedWeapon;
-    private ulong predictedSequence, firstRequest, reloadRequest;
+    private ulong predictedSequence, firstRequest;
     internal ulong RequestId { get; private set; }
 
     // 绑定本角色实际持有物品的库存端。
-    internal CharacterFirearmInventory(RoleLoadoutController role, Player player)
+    internal CharacterFirearmInventory(RoleLoadoutController role)
     {
         this.role = role;
-        this.player = player;
     }
 
     // 私有副本的权威弹序随库存事务推进。一次收到多发回执也只需保留最新预测序号。
-    internal int PendingShots(RuntimeItem weapon)
+    private int PendingShots(RuntimeItem weapon)
     {
         if (IsAuthority || weapon?.ItemId != predictedWeapon ||
             predictedSequence <= weapon.WeaponState.ShotSequence) return 0;
         return (int)(predictedSequence - weapon.WeaponState.ShotSequence);
     }
 
+    // HUD 读取预测后的供弹结果。权威库存未改变时，拒绝回执也能立即恢复余弹。
+    internal (int rounds, bool chambered) RemainingAmmo(RuntimeItem weapon)
+    {
+        var state = weapon.WeaponState;
+        int rounds = state.Magazine?.MagazineState?.RoundCount ?? 0;
+        int pending = PendingShots(weapon);
+        return (System.Math.Max(0, rounds - pending), !state.ChamberAmmo.IsEmpty && pending <= rounds);
+    }
+
     public bool CanFire(ItemId weaponId)
     {
         if (!role || !role.isActiveAndEnabled) return false;
         if (IsAuthority) return role.CanFire(weaponId);
-        return CombatNetwork.CanRequest(player) && TryPredict(weaponId, false, out _);
+        return TryPredict(weaponId, false, out _);
     }
 
     // 授权端只有这一处扣弹。拥有者在已确认弹药上追加一发预测，不改背包中的物品。
@@ -43,18 +50,19 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
         round = default;
         if (!role || !role.isActiveAndEnabled) return false;
         if (IsAuthority) return role.TryConsumeShot(weaponId, out round, out _);
-        return CombatNetwork.CanRequest(player) && TryPredict(weaponId, true, out round);
+        return TryPredict(weaponId, true, out round);
     }
 
     private bool TryPredict(ItemId weaponId, bool advance, out ConsumedRound round)
     {
         round = default;
+        if (role.SelectionPending) return false;
         RuntimeItem item = role.CurrentWeaponEntry()?.RuntimeItem;
         if (item == null || item.ItemId != weaponId) return false;
         int pending = PendingShots(item);
         if (!FirearmAmmoRules.TryPreviewShot(item, Catalog, pending, out round)) return false;
         if (!advance) return true;
-        RequestId++;
+        NextRequest();
         if (pending == 0) firstRequest = RequestId;
         predictedWeapon = weaponId;
         predictedSequence = round.Sequence;
@@ -69,27 +77,8 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
         predictedSequence = 0;
     }
 
-    public bool RequestReload(ItemId weaponId)
-    {
-        if (IsAuthority || reloadRequest != 0 || !CombatNetwork.CanRequest(player)) return false;
-        reloadRequest = ++RequestId;
-        CombatNetwork.SendReload(player, weaponId, reloadRequest, false);
-        return true;
-    }
-
-    public void CancelReload(ItemId weaponId)
-    {
-        if (reloadRequest == 0) return;
-        CombatNetwork.SendReload(player, weaponId, reloadRequest, true);
-        reloadRequest = 0;
-    }
-
-    internal void ResolveReload(WeaponActionState current, ItemId weapon, ulong request, bool completed)
-    {
-        if (request == 0 || request != reloadRequest) return;
-        reloadRequest = 0;
-        if (current is FirearmActionState gun && gun.ItemId == weapon) gun.ResolveReload(completed);
-    }
+    // 射击与换弹共用同一递增操作序号。
+    internal ulong NextRequest() => ++RequestId;
 
     // 申请阶段找到首个非空兼容弹匣即返回，放置预检交给开始换弹的时点。
     public bool HasCompatibleMagazine(RuntimeItem weapon)

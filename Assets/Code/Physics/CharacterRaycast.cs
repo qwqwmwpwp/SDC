@@ -48,7 +48,12 @@ internal sealed class CharacterRaycast
         return nearest.collider != null;
     }
 
-    // 只接受他人的受击触发器及场景实体。
-    private static bool Accept(Collider collider, Transform shooter) =>
-        (!collider.isTrigger || collider.gameObject.layer == hurtLayer) && !collider.transform.IsChildOf(shooter);
+    // 死亡起势和布娃娃都可能保留受击触发器，致死后立即穿过，活着的友方仍挡弹。
+    private static bool Accept(Collider collider, Transform shooter)
+    {
+        if (collider.transform.IsChildOf(shooter)) return false;
+        if (collider.gameObject.layer != hurtLayer) return !collider.isTrigger;
+        return collider.TryGetComponent(out CharacterHurtbox box) && box.isActiveAndEnabled &&
+            box.Owner && !box.Owner.IsDead;
+    }
 }

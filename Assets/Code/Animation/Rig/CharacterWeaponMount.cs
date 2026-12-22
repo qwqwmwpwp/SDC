@@ -1,3 +1,5 @@
+using System;
+using RPG4.Backpack.Items;
 using UnityEngine;
 using UnityEngine.Animations.Rigging;
 
@@ -18,7 +20,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     private float poseInfluence, aimInfluence;
     private float leftGrip, rightGrip;
     private float kick;
-    private double kickTime;
+    private double kickTime, nextFlash;
     public WeaponGrips Equipped => equipped;
     internal Transform Chest => aim ? aim.data.chest : null;
     internal bool SupportsAim => isActiveAndEnabled && aim && aim.isActiveAndEnabled && equipped && equipped.AimAxis;
@@ -46,6 +48,31 @@ public sealed class CharacterWeaponMount : MonoBehaviour
         return true;
     }
 
+    // 可靠消息重传后多发可能同帧到达。只错开远端枪焰和后坐，不推迟伤害与扣弹。
+    internal void PlayRemoteShot(WeaponShotOrigin origin)
+    {
+        double now = Time.timeAsDouble;
+        double start = Math.Max(now, nextFlash);
+        nextFlash = Math.Min(start + 0.05, now + 0.15);
+        if (start > now) StartCoroutine(DelayedFlash(origin.WeaponId, (float)(start - now)));
+        else PlayShot(origin, true);
+    }
+
+    // 排队期间已经换枪时放弃这次表现。
+    private System.Collections.IEnumerator DelayedFlash(ItemId weapon, float seconds)
+    {
+        yield return new WaitForSeconds(seconds);
+        if (TryCaptureShot(out var origin) && origin.WeaponId == weapon) PlayShot(origin, true);
+    }
+
+    // 本机后坐由 CharacterWeaponExecution 连同镜头反馈提交，远端只需驱动挂点。
+    internal void PlayShot(WeaponShotOrigin origin, bool kick)
+    {
+        try { origin.Effects.Play(origin.Muzzle); }
+        catch (Exception error) { Debug.LogException(error, this); }
+        if (kick && equipped && equipped.ShotView && equipped.ShotView.BoundItemId == origin.WeaponId) Kick();
+    }
+
     // 校验两侧绑定后才替换当前实例，失败时保留原武器和握姿。
     public bool TryEquip(WeaponGrips prefab)
     {
@@ -70,6 +97,8 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     // 先释放双手，再隐藏并销毁旧武器，防止本帧残留握姿或模型。
     public void Unequip()
     {
+        if (nextFlash > Time.timeAsDouble) StopAllCoroutines();
+        nextFlash = 0;
         WeaponGrips previous = equipped;
         equipped = null;
         ReleasePose();

@@ -25,9 +25,5 @@ namespace RPG4.Backpack.Equipment
 
         // 主机在事务中扣弹，拥有者只推进尚未确认的弹序。
         bool TryStartShot(ItemId weaponId, out ConsumedRound round);
-
-        // 拥有者只申请或撤回换弹，主机自行选匣并决定阶段提交时机。
-        bool RequestReload(ItemId weaponId);
-        void CancelReload(ItemId weaponId);
     }
 }

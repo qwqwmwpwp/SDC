@@ -12,6 +12,9 @@ public sealed class CharacterHealth : MonoBehaviour
     private InjuryImpact strongest;
     internal InjuryImpact PendingImpact => strongest;
     internal CharacterCombatStats Stats => stats;
+    internal bool IsAuthority { get; private set; } = true;
+    // 供同步端立即读取并序列化，调用方不得写入或留作历史快照。
+    internal float[] DamageByRegion => damageByRegion;
     internal bool IsDead { get; private set; }
     internal Vector3 DeathDirection { get; private set; }
     public int Faction => faction;
@@ -19,22 +22,21 @@ public sealed class CharacterHealth : MonoBehaviour
     public float MaxHealth => stats.maxHealth;
     public event Action Changed;
 
-    internal void SetFaction(int team) => faction = team;
-
-    // 只在初次同步和结算后读取部位值，镜头表现不参与伤害计算。
-    internal LifeState Snapshot(uint id) => new LifeState
+    // 只由出生流程在激活前指定。未配置的独立角色自行结算。
+    internal void Configure(int team, bool authority)
     {
-        Id = id, Health = CurrentHealth, Damage = damageByRegion, Direction = DeathDirection
-    };
+        faction = team;
+        IsAuthority = authority;
+    }
 
     // 副本直接采用主机已计算的总生命和七部位损伤，不再应用一次伤害倍率。
-    internal void Receive(in LifeState state)
+    internal void ApplySnapshot(float health, float[] damage, Vector3 direction)
     {
-        if (MatchSession.IsServer || state.Damage == null || state.Damage.Length != damageByRegion.Length) return;
-        CurrentHealth = state.Health;
-        IsDead = state.Health <= 0f;
-        DeathDirection = state.Direction;
-        Array.Copy(state.Damage, damageByRegion, damageByRegion.Length);
+        if (IsAuthority || damage == null || damage.Length != damageByRegion.Length) return;
+        CurrentHealth = health;
+        IsDead = health <= 0f;
+        DeathDirection = direction;
+        Array.Copy(damage, damageByRegion, damageByRegion.Length);
         NotifyChanged();
     }
 
@@ -60,7 +62,7 @@ public sealed class CharacterHealth : MonoBehaviour
     // 同一发对本角色只结算和通知一次，伤害最大的一处接触代表本次反应。
     internal void ApplyDamage(in BulletImpact first, List<BulletImpact> additional)
     {
-        if (!MatchSession.IsServer || !isActiveAndEnabled || CurrentHealth <= 0f) return;
+        if (!IsAuthority || !isActiveAndEnabled || CurrentHealth <= 0f) return;
         var representative = first;
         float peak = DamageRegion(first);
         float total = peak;
@@ -104,7 +106,7 @@ public sealed class CharacterHealth : MonoBehaviour
     // 首次死亡固定方向并撤销普通受击，回调中再次调用或停用角色也不会丢失死亡。
     internal void Die(Vector3 localDirection)
     {
-        if (!MatchSession.IsServer || IsDead) return;
+        if (!IsAuthority || IsDead) return;
         CurrentHealth = 0f;
         IsDead = true;
         DeathDirection = localDirection;

@@ -23,7 +23,16 @@ internal struct InventoryRefreshRequest : NetworkMessage
 internal struct InventorySelectRequest : NetworkMessage
 {
     public uint Actor, Control;
+    public ulong Request;
     public LoadoutSlotId Slot;
+}
+
+// 无论同槽、改选还是拒绝，都确认已处理的请求及最终库存版本。实际持枪只读库存。
+internal struct InventorySelectionResult : NetworkMessage
+{
+    public uint Actor;
+    public ulong Request;
+    public long Revision;
 }
 
 internal struct InventoryWindowRequest : NetworkMessage

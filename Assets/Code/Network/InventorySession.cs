@@ -2,240 +2,224 @@ using System;
 using Mirror;
 using RPG4.LoadoutTemplate;
 using SDC.Events;
-using UnityEngine;
 
-// 一个对局角色的库存同步和窗口会话。远端主机只保存会话身份，不创建该玩家的 UI。
-internal sealed class InventorySession : ILoadoutConnection, IDisposable
+// 主机转发已提交的变化，客机把本地窗口意图发往主机。战场持有并释放权威库存。
+internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, IDisposable
 {
-    internal readonly Player Player;
-    internal readonly RoleLoadoutController Role;
-    private readonly float range;
-    private string active;
-    private LocalLoadoutWindow window;
-    private InventoryGround ground;
-    private Vector3 lastSearchPosition;
-    private const float SearchStep = .25f;
-    private LoadoutTransferSession transfers;
-    private bool disposed;
+    private readonly PlayerSync sync;
     private readonly EventSubscription inventoryChanges;
-    internal bool IsOpen => active != null;
-    public bool CanOpen => !disposed && Player && Player.isActiveAndEnabled && !Player.IsDead &&
-        Role && Role.isActiveAndEnabled && Role.EnsureInitialized(out _);
+    private LocalLoadoutWindow window;
+    private string clientWindow;
+    private bool disposed, refreshing;
+    private ulong lastSelection;
+    private LoadoutSlotId requestedSlot;
+    private long? confirmedRevision = -1;
+    private Player Actor => sync.Actor;
+    private bool CanSend => !disposed && Actor.IsLocal && sync.Session.CanPlay && NetworkClient.isConnected;
 
-    internal InventorySession(Player player, LoadoutKit kit)
+    internal readonly BattleInventory Authority;
+    internal readonly RoleLoadoutController Role;
+    internal bool IsOpen => Authority?.IsOpen ?? clientWindow != null;
+    public bool CanOpen => CanSend && BattleInventory.CanAccess(Actor, Role);
+    // 最新申请未收到回执，或本地库存落后于回执版本时，保留所申请的槽位。
+    public LoadoutSlotId? PendingSelection =>
+        !disposed && (!confirmedRevision.HasValue || Role.Revision < confirmedRevision.Value) ? requestedSlot : null;
+
+    // 权威库存、个人副本和旁观副本只绑定其中一种。
+    internal InventorySession(PlayerSync sync, BattleInventory authority)
     {
-        Player = player;
-        var equipment = player.GetComponent<CharacterEquipment>();
-        if (!equipment || !equipment.Role) throw new InvalidOperationException("对局角色缺少装备或库存。");
-        Role = equipment.Role;
-        var backpack = player.GetComponent<LocalRoleBackpack>();
-        range = backpack ? backpack.InteractionDistance : 3f;
-        if (MatchSession.IsServer)
+        this.sync = sync;
+        Authority = authority;
+        if (authority != null)
         {
-            if (!Role.InitializeAuthority(player.NetId, out string error, kit)) throw new InvalidOperationException(error);
-            if (MatchSession.IsOnline) inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(
+            Role = authority.Role;
+            inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(
                 LoadoutChannels.Committed, Role, this, OnCommit);
-        }
-        else Role.BindReplica(player.NetId, player.IsLocal ? RequestSelection : null);
-    }
-
-    // 只有拥有者能获取个人库存，其余接收者仅同步穿戴与手持外观。
-    internal void SendTo(NetworkConnectionToClient recipient)
-    {
-        if (disposed || recipient == null || !Role || !Role.IsAuthority) return;
-        recipient.Send(new InventoryStateMessage
-        {
-            Actor = Player.NetId, State = Role.CaptureReplica(recipient != Player.Owner)
-        });
-    }
-
-    // 成功射击的私有差量必须先于战斗确认抵达。单发不改变外观，不向其他玩家发送弹药。
-    private void OnCommit(LoadoutCommitRecord commit)
-    {
-        if (disposed || !Player || !MatchSession.IsOnline || !Role.IsAuthority) return;
-        uint id = Player.NetId;
-        if (commit.Key.Channel == LoadoutOperationChannel.FirearmShot)
-        {
-            Player.Owner?.Send(new InventoryShotMessage { Actor = id, Shot = Role.CaptureShot() });
+            if (!Actor.IsLocal && !Actor.IsBot) authority.GroundChanged += SendGround;
             return;
         }
-        Player.Owner?.Send(new InventoryStateMessage { Actor = id, State = Role.CaptureReplica(false, commit) });
+
+        Role = BattleInventory.RequireRole(Actor);
+        if (Actor.IsLocal)
+        {
+            Role.BindReplica(Actor.ActorId, LoadoutAudience.Owner, this);
+            if (Actor.TryGetComponent(out LocalRoleBackpack backpack)) backpack.Bind(Role, this);
+        }
+        else Role.BindReplica(Actor.ActorId, LoadoutAudience.Observer);
+    }
+
+    // 重连时原角色仍由主机控制，席位已验证的接收者可先取得自己的库存。
+    internal void SendTo(NetworkConnectionToClient recipient)
+    {
+        if (disposed || recipient == null || Authority == null || !Role) return;
+        var audience = recipient == sync.Session.Server.Recipient(sync) ? LoadoutAudience.Owner : LoadoutAudience.Observer;
+        recipient.Send(new InventoryStateMessage { Actor = Actor.ActorId, State = Role.CaptureReplica(audience) });
+    }
+
+    // 私有弹药差量先于战斗确认发送。单发不改变外观，其余操作按需构造一次公共快照。
+    private void OnCommit(LoadoutCommitRecord commit)
+    {
+        if (disposed || !Actor) return;
+        uint id = Actor.ActorId;
+        var recipient = sync.Session.Server.Recipient(sync);
+        if (commit.Key.Channel == LoadoutOperationChannel.FirearmShot)
+        {
+            recipient?.Send(new InventoryShotMessage { Actor = id, Shot = Role.CaptureShot() });
+            return;
+        }
+        recipient?.Send(new InventoryStateMessage
+        {
+            Actor = id, State = Role.CaptureReplica(LoadoutAudience.Owner, commit)
+        });
         if (!Role.AffectsAppearance(commit)) return;
         InventoryStateMessage visible = default;
         foreach (var peer in NetworkServer.connections.Values)
         {
-            if (!peer.isReady || peer == Player.Owner) continue;
+            if (!peer.isReady || peer == recipient) continue;
             if (visible.Actor == 0)
-                visible = new InventoryStateMessage { Actor = id, State = Role.CaptureReplica(true) };
+                visible = new InventoryStateMessage { Actor = id, State = Role.CaptureReplica(LoadoutAudience.Observer) };
             peer.Send(visible);
         }
     }
 
+    // 本人首次全量同步成功后再交接操作权。补发期间的多个缺版差量只申请一次刷新。
+    internal void ReceiveState(in LoadoutReplica state)
+    {
+        if (disposed || state.Public == Actor.IsLocal) return;
+        bool full = !state.Public && state.Full;
+        bool initial = full && !Role.EnsureInitialized(out _);
+        if (!Role.ApplyReplica(state)) { Refresh(); return; }
+        if (!full) return;
+        refreshing = false;
+        if (initial) sync.Session.InventoryReady(Actor);
+        if (confirmedRevision > Role.Revision) Refresh();
+    }
+
+    // 合并缺版请求，入场确认之前也允许补取本人库存。
     internal void Refresh()
     {
-        if (!disposed && Player.IsLocal && !Role.IsAuthority)
-            NetworkClient.Send(new InventoryRefreshRequest { Actor = Player.NetId });
+        if (disposed || refreshing || !Actor.IsLocal || Authority != null || !NetworkClient.isConnected) return;
+        refreshing = true;
+        NetworkClient.Send(new InventoryRefreshRequest { Actor = Actor.ActorId });
     }
 
-    private void RequestSelection(LoadoutSlotId slot)
+    // 主机按连接消费递增选槽号。重复或迟到的请求只校正库存，不会再切回旧槽。
+    internal bool Select(in InventorySelectRequest request)
     {
-        if (disposed || IsOpen || !Player.CanUseWeapon) return;
+        if (request.Request <= lastSelection) return false;
+        lastSelection = request.Request;
+        return request.Control == sync.ControlVersion && Authority.TrySelectWeapon(request.Slot);
+    }
+
+    // 每个请求都有自己的编号。改选覆盖待决意愿，旧回执不能解除新申请的限制。
+    public bool RequestSelection(LoadoutSlotId slot)
+    {
+        if (!CanSend || IsOpen || !Actor.CanUseWeapon) return false;
+        requestedSlot = slot;
+        confirmedRevision = null;
         NetworkClient.Send(new InventorySelectRequest
         {
-            Actor = Player.NetId, Control = Player.ControlVersion, Slot = slot
+            Actor = Actor.ActorId, Control = sync.ControlVersion, Slot = slot, Request = ++lastSelection
         });
+        return true;
     }
 
+    // 只确认最后一次选择，库存缺版则继续等待。
+    internal void ConfirmSelection(in InventorySelectionResult result)
+    {
+        if (disposed || result.Request != lastSelection || confirmedRevision.HasValue) return;
+        confirmedRevision = result.Revision;
+        if (PendingSelection.HasValue) Refresh();
+    }
+
+    // 只有客机本人的窗口通过这条连接收发意图和回执。
     public void Open(LocalLoadoutWindow localWindow, string session)
     {
         window = localWindow;
-        if (Role.IsAuthority) AcceptOpen(session);
-        else
-        {
-            active = session;
-            NetworkClient.Send(new InventoryWindowRequest { Actor = Player.NetId, Session = session, Open = true });
-        }
+        clientWindow = session;
+        NetworkClient.Send(new InventoryWindowRequest { Actor = Actor.ActorId, Session = session, Open = true });
     }
 
+    // 关闭当前窗口时使用原有会话标识。
     public void Close(string session)
     {
+        if (clientWindow != session) return;
         window = null;
-        if (active != session || disposed) return;
-        if (!Role.IsAuthority && NetworkClient.isConnected)
-            NetworkClient.Send(new InventoryWindowRequest { Actor = Player.NetId, Session = session });
-        AcceptClose(session);
+        clientWindow = null;
+        if (!disposed && NetworkClient.isConnected)
+            NetworkClient.Send(new InventoryWindowRequest { Actor = Actor.ActorId, Session = session });
     }
 
-    // 同一窗口的所有转移沿用同一张回执表，重复开窗包不得清掉已经完成的请求。
-    internal void AcceptOpen(string session)
-    {
-        if (active != session)
-        {
-            if (IsOpen) AcceptClose(active);
-            active = session;
-            transfers = new LoadoutTransferSession(Role, session);
-        }
-        if (!CanOpen) { DenyWindow(); return; }
-        if (ground == null) BindGround();
-        else SendGround();
-    }
-
-    internal void AcceptClose(string session)
-    {
-        if (active != session) return;
-        CloseWindow();
-    }
-
-    // 连接丢失时没有关窗请求。释放地面物品的访问权，保留角色库存和后续提交订阅。
-    internal void CloseWindow()
-    {
-        active = null;
-        transfers = null;
-        ReleaseGround();
-    }
-
-    private void DenyWindow()
-    {
-        string session = active;
-        AcceptClose(session);
-        if (Player.IsLocal) window?.Close(session);
-        else Player.Owner?.Send(new InventoryGroundMessage { Actor = Player.NetId, Session = session, Closed = true });
-    }
-
+    // 仅已放行成员可发出当前窗口的移动请求。
     public void Submit(string session, LoadoutDropIntent intent)
     {
-        if (session != active || disposed) return;
-        if (Role.IsAuthority) Transfer(session, intent);
-        else NetworkClient.Send(new InventoryTransferRequest(Player.NetId, session, intent));
+        if (CanSend && session == clientWindow)
+            NetworkClient.Send(new InventoryTransferRequest(Actor.ActorId, session, intent));
     }
 
-    // 所有写入都走同一份预检和事务。访问距离在提交时重新计算，不信任客户端的目标和坐标。
+    // 原操作者离线后，新连接从自己的首个请求重新计数。
+    internal void OwnerLeft()
+    {
+        lastSelection = 0;
+        Authority.CloseWindow();
+    }
+
+    // 断线和主机拒绝时都先撤销会话，防止窗口回调重复发包。
+    private void CloseWindow()
+    {
+        var closing = window;
+        string session = clientWindow;
+        window = null;
+        clientWindow = null;
+        closing?.Close(session);
+    }
+
+    // 失败时先重新同步两端来源，再按原会话和请求号发送结果。
     internal void Transfer(string session, LoadoutDropIntent intent)
     {
-        if (session != active || transfers == null) return;
-        CheckAccess();
-        if (session != active) return;
-        var result = transfers.Submit(intent, ground.Source);
-        var receipt = new InventoryReceipt
+        var result = Authority.Transfer(session, intent);
+        if (result == null) return;
+        if (!result.Success)
         {
-            Actor = Player.NetId, Session = session, Request = intent.RequestId,
+            SendTo(sync.Owner);
+            Authority.PublishGround();
+        }
+        sync.Owner?.Send(new InventoryReceipt
+        {
+            Actor = Actor.ActorId, Session = session, Request = intent.RequestId,
             Code = result.Code, Reason = result.Message
-        };
-        if (Player.IsLocal) ReceiveReceipt(receipt);
-        else
-        {
-            if (!result.Success)
-            {
-                SendTo(Player.Owner);
-                SendGround();
-            }
-            Player.Owner?.Send(receipt);
-        }
-    }
-
-    internal void ReceiveReceipt(InventoryReceipt receipt) =>
-        window?.Complete(receipt.Session, receipt.Request, receipt.Code, receipt.Reason);
-
-    // 两个来源范围可能重叠。每移动四分之一米重选最近格，越界时立即复核。
-    internal void CheckAccess()
-    {
-        if (!CanOpen) { DenyWindow(); return; }
-        if (ground == null || !ground.InReach(Player, range)
-            || (Player.InteractionPosition - lastSearchPosition).sqrMagnitude >= SearchStep * SearchStep)
-            BindGround();
-    }
-
-    private void BindGround()
-    {
-        lastSearchPosition = Player.InteractionPosition;
-        var nearest = InventoryGround.Acquire(Player, range, ground);
-        if (nearest == ground) return;
-        ReleaseGround();
-        ground = nearest;
-        if (Player.IsLocal) window?.SetGround(active, ground.Source);
-        else
-        {
-            ground.Source.Changed += SendGround;
-            SendGround();
-        }
-    }
-
-    private void ReleaseGround()
-    {
-        if (ground == null) return;
-        ground.Source.Changed -= SendGround;
-        ground.Release();
-        ground = null;
-    }
-
-    private void SendGround()
-    {
-        if (ground == null || !CanOpen || !ground.InReach(Player, range)) return;
-        if (Player.IsLocal) window?.SetGround(active, ground.Source);
-        else Player.Owner?.Send(new InventoryGroundMessage
-        {
-            Actor = Player.NetId, Session = active, Ground = GroundLootValue.Capture(ground.Source)
         });
     }
 
-    internal void ReceiveGround(InventoryGroundMessage message)
+    // 只向当前操作者公开附近地面物品。
+    private void SendGround(string session, LootSource source)
     {
-        if (active != message.Session || window == null) return;
-        if (message.Closed)
+        sync.Owner?.Send(new InventoryGroundMessage
         {
-            active = null;
-            window.Close(message.Session);
-        }
-        else window.SetGround(active, Role.RestoreGround(message.Ground));
+            Actor = Actor.ActorId, Session = session, Closed = source == null,
+            Ground = source == null ? default : GroundLootValue.Capture(source)
+        });
     }
 
+    // 过期窗口的地面更新不能替换新窗口。
+    internal void ReceiveGround(InventoryGroundMessage message)
+    {
+        if (clientWindow != message.Session || window == null) return;
+        if (message.Closed) CloseWindow();
+        else window.SetGround(clientWindow, Role.RestoreGround(message.Ground));
+    }
+
+    // 交给窗口按请求编号完成操作。
+    internal void ReceiveReceipt(InventoryReceipt receipt) =>
+        window?.Complete(receipt.Session, receipt.Request, receipt.Code, receipt.Reason);
+
+    // 解除库存订阅并关闭仍处于等待状态的窗口。
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
         inventoryChanges.Dispose();
-        if (IsOpen) window?.Close(active);
-        window = null;
-        CloseWindow();
+        if (Authority != null) Authority.GroundChanged -= SendGround;
+        else CloseWindow();
     }
 }

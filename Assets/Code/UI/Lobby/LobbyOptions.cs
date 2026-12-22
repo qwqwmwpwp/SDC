@@ -7,7 +7,7 @@ internal sealed class LobbyOptions
 {
     private readonly LobbyCanvas ui;
     private readonly MatchSession session;
-    private ushort lastPort = 7777;
+    private ushort lastPort = MatchCatalog.DefaultPort;
 
     internal LobbyOptions(LobbyCanvas ui, MatchSession session)
     {
@@ -75,19 +75,20 @@ internal sealed class LobbyOptions
     {
         Form(editing ? "房间设置" : "创建房间", "SYSTEM LINK");
         var room = session.Room;
-        var mode = editing ? room.Mode : MatchSession.Mode.Coop;
+        var mode = editing ? room.Mode : MatchMode.Coop;
         bool late = !editing || room.AllowLate;
         int limit = editing ? room.Limit : session.MaxPlayers;
         // 只在提交时应用地图，取消编辑时沿用当前房间和成员的准备状态。
-        var maps = Battlefield.Maps;
-        int map = Mathf.Max(0, Array.IndexOf(maps, session.MapScene));
-        Selector(0, "地图", () => Battlefield.MapName(maps[map]),
+        var maps = MatchCatalog.Maps;
+        int map = Mathf.Max(0, Array.FindIndex(maps, entry => entry.Scene == session.MapScene));
+        Selector(0, "地图", () => maps[map].Name,
             step => map = (map + maps.Length + step) % maps.Length);
         var refreshLate = Selector(3, "中途加入", () => late ? "允许" : "仅重连", _ => late = !late);
         Selector(1, "游戏模式", () => MatchPanel.ModeName(mode), step =>
         {
-            mode = (MatchSession.Mode)(1 + ((int)mode - 1 + step + 3) % 3);
-            late = mode == MatchSession.Mode.Coop;
+            var modes = MatchCatalog.OnlineModes;
+            mode = modes[(Array.IndexOf(modes, mode) + step + modes.Length) % modes.Length];
+            late = mode == MatchMode.Coop;
             refreshLate();
         });
         Selector(2, "人数上限", () => limit + " 人", d => limit = Mathf.Clamp(limit + d, 2, session.MaxPlayers));
@@ -99,8 +100,8 @@ internal sealed class LobbyOptions
 
         return Finish(editing ? "应用设置" : "创建房间", () =>
         {
-            string scene = maps[map];
-            if (!Battlefield.Available(scene)) { ui.Notify("本机缺少所选地图，请选择其他地图"); return; }
+            string scene = maps[map].Scene;
+            if (!MatchCatalog.Available(scene)) { ui.Notify("本机缺少所选地图，请选择其他地图"); return; }
             if (editing)
             {
                 if (limit < session.Room.Members.Length) { ui.Notify("人数上限不能少于当前成员数"); return; }

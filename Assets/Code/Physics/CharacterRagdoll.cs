@@ -116,6 +116,9 @@ internal sealed class CharacterRagdoll
         lower.Connect(upper, root.right, root.forward, -5f, 135f, 0f, 0f);
     }
 
+    // 网络交接造成的转向不属于骨骼运动，不能把瞬间校正换算成释放时的角速度。
+    internal void DiscardPreviousPose() => previousFrame = -1;
+
     // 普通帧记录姿势。交接帧求速度，先扣除根节点的渲染位移，再叠加真实物理速度。
     internal void Sample(Rigidbody root, bool releasing)
     {

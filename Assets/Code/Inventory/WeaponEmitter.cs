@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using RPG4.Backpack.Equipment;
 using UnityEngine;
 
@@ -6,9 +7,9 @@ internal sealed class WeaponEmitter
 {
     private readonly CharacterRaycast query = new CharacterRaycast();
 
-    // 客户端按弹丸下标填报，未命中保留空位。主机本地射击直接汇总同目标接触。
+    // 返回本发的实际轨迹和命中，保留每颗弹丸在整发中的序号。
     internal BulletImpacts Trace(PhysicsScene scene, WeaponShotOrigin origin, Ray sight, Transform shooter, int faction,
-        WeaponShot shot, CombatContact[] claims, out Vector3 forward)
+        WeaponShot shot, List<BulletImpact> contacts, out Vector3 forward)
     {
         var path = new BulletPath(scene, query, origin.Muzzle, origin.Shoulder, sight, shooter, shot.Range);
         forward = path.Forward;
@@ -22,9 +23,8 @@ internal sealed class WeaponEmitter
             Vector3 direction = random == null ? path.Forward : Scatter(random, cone, rotation);
             var bullet = new HitscanBullet(shooter, faction, shot, i, direction);
             if (!bullet.TryImpact(path, out BulletImpact impact)) continue;
-            if (claims == null) impacts.Add(impact);
-            else if (impact.Target.TryGetComponent(out Player target))
-                claims[i] = target.DescribeContact(impact);
+            if (contacts == null) impacts.Add(impact);
+            else contacts.Add(impact);
         }
 
         return impacts;

@@ -1,4 +1,3 @@
-using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
 using RPG4.LoadoutTemplate;
 using SDC.Events;
@@ -17,7 +16,9 @@ public sealed class LocalWeaponHud : MonoBehaviour
     private EventSubscription inventoryChanges;
     private ItemId shownWeapon;
     private LoadoutSlotId shownSlot;
-    private int spareMagazines, pendingShots;
+    private LoadoutSlotId? pendingSlot;
+    private int spareMagazines;
+    private (int rounds, bool chambered) shownAmmo;
     private bool visible, inventoryDirty, reservesDirty, hintVisible;
     private double hintEnds;
 
@@ -57,14 +58,15 @@ public sealed class LocalWeaponHud : MonoBehaviour
     private void LateUpdate()
     {
         if (!player || !player.isActiveAndEnabled || player.IsDead || !backpack || backpack.IsOpen ||
-            !role || !role.isActiveAndEnabled || !equipment || equipment.CurrentWeapon is not FirearmActionState gun)
+            !role || !role.isActiveAndEnabled || !equipment || equipment.CurrentWeapon == null)
         {
             if (visible) Hide();
             return;
         }
 
-        int pending = equipment.FirearmInventory.PendingShots(gun.Item);
-        if (!visible || inventoryDirty || shownWeapon != gun.ItemId || pendingShots != pending)
+        var gun = equipment.CurrentWeapon;
+        var ammo = equipment.FirearmInventory.RemainingAmmo(gun.Item);
+        if (!visible || inventoryDirty || shownWeapon != gun.ItemId || shownAmmo != ammo || pendingSlot != role.PendingSelection)
         {
             ItemDisplayData item = role.CurrentWeaponEntry(out LoadoutSlotId slot);
             if (item?.RuntimeItem?.ItemId != gun.ItemId)
@@ -73,7 +75,8 @@ public sealed class LocalWeaponHud : MonoBehaviour
                 return;
             }
             bool switched = shownWeapon != gun.ItemId || shownSlot != slot;
-            if (visible && switched) hintEnds = Time.unscaledTimeAsDouble + slotHintSeconds;
+            // 选择提示立即响应，弹药和武器模型始终显示已确认的装备。
+            if (visible && (switched || pendingSlot != role.PendingSelection)) hintEnds = Time.unscaledTimeAsDouble + slotHintSeconds;
             if (!visible || switched || reservesDirty)
             {
                 spareMagazines = equipment.CountSpareMagazines();
@@ -81,22 +84,19 @@ public sealed class LocalWeaponHud : MonoBehaviour
             }
             shownWeapon = gun.ItemId;
             shownSlot = slot;
-            pendingShots = pending;
-            // 预测射击优先消耗膛弹，弹匣里还有下一发时立即补膛。
-            WeaponItemState state = gun.Item.WeaponState;
-            int rounds = state.Magazine?.MagazineState?.RoundCount ?? 0;
-            bool chambered = !state.ChamberAmmo.IsEmpty && pending <= rounds;
-            view.SetAmmo(Mathf.Max(0, rounds - pending), chambered, spareMagazines);
-            hintVisible = Time.unscaledTimeAsDouble < hintEnds;
-            view.SetSlotStrip(hintVisible, shownSlot);
+            shownAmmo = ammo;
+            view.SetAmmo(ammo.rounds, ammo.chambered, spareMagazines);
+            pendingSlot = role.PendingSelection;
+            hintVisible = pendingSlot.HasValue || Time.unscaledTimeAsDouble < hintEnds;
+            view.SetSlotStrip(hintVisible, pendingSlot ?? shownSlot);
             inventoryDirty = reservesDirty = false;
         }
-        if (hintVisible && Time.unscaledTimeAsDouble >= hintEnds)
+        if (hintVisible && !pendingSlot.HasValue && Time.unscaledTimeAsDouble >= hintEnds)
         {
             hintVisible = false;
             view.SetSlotStrip(false, shownSlot);
         }
-        view.SetReload(gun.Reloading, gun.ReloadPhase);
+        view.SetReload(player.Attack?.Reloading == true, player.Attack?.ReloadPhase ?? 0f);
         if (!visible) view.SetVisible(true);
         visible = true;
     }
@@ -105,6 +105,7 @@ public sealed class LocalWeaponHud : MonoBehaviour
     private void Hide()
     {
         visible = hintVisible = false;
+        pendingSlot = null;
         hintEnds = 0;
         view.SetVisible(false);
     }

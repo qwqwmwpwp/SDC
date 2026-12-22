@@ -1,120 +1,135 @@
+using System.Collections.Generic;
 using Mirror;
 using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
 using UnityEngine;
 
-// 可靠通道保持选槽、每一发和换弹请求的相对顺序。角色由连接确定，消息中的编号只用于复核。
-internal static class CombatNetwork
+// 只有本机操作者或主机 AI 发起射击。主机远端角色收到请求后才创建校验状态。
+internal sealed class CombatNetwork : IFirearmRequests
 {
-    internal static void RegisterServer()
+    private readonly PlayerSync sync;
+    // 每个客机只为本人建立预测请求端。
+    internal CombatNetwork(PlayerSync sync) => this.sync = sync;
+
+    // 可靠通道保持选槽、开火和换弹的相对顺序。发起人始终由连接解析。
+    internal static void RegisterServer(MatchRoom room)
     {
-        NetworkServer.RegisterHandler<CombatShotRequest>(OnShot);
-        NetworkServer.RegisterHandler<CombatReloadRequest>(OnReload);
+        NetworkServer.RegisterHandler<CombatShotRequest>((sender, message) =>
+        {
+            var order = message.Order;
+            var authority = Resolve(room, sender, order);
+            if (authority == null)
+            {
+                if (room.Syncing(sender, order.Actor) == null) return;
+            }
+            else
+            {
+                if (!authority.Take(order) || authority.TryFire(message)) return;
+                authority.CorrectInventory();
+            }
+            sender.Send(new CombatShotRejected { Actor = order.Actor, Weapon = order.Weapon, Request = order.Request });
+        });
+        NetworkServer.RegisterHandler<CombatReloadRequest>((sender, message) =>
+        {
+            var order = message.Order;
+            var authority = Resolve(room, sender, order);
+            if (authority == null)
+            {
+                if (!message.Cancel && room.Syncing(sender, order.Actor) != null)
+                    ReplyReload(sender, order.Actor, order.Weapon, order.Request, false);
+                return;
+            }
+            if (message.Cancel) authority.Cancel(order);
+            else if (authority.Take(order) && !authority.BeginReload(order))
+                ReplyReload(sender, order.Actor, order.Weapon, order.Request, false);
+        });
     }
 
-    internal static void RegisterClient()
+    // 由发送连接取得已入场的受控角色。
+    private static CombatAuthority Resolve(MatchRoom room, NetworkConnectionToClient sender, in CombatOrder order)
     {
-        NetworkClient.RegisterHandler<CombatShotPlayed>(OnPlayed);
-        NetworkClient.RegisterHandler<CombatShotRejected>(OnRejected);
-        NetworkClient.RegisterHandler<CombatReloadResult>(OnReloadResult);
+        var owner = room.OwnedBy(sender, order.Actor);
+        if (owner == null) return null;
+        return owner.RemoteCombat ??= new CombatAuthority(owner);
     }
 
-    internal static bool CanRequest(Player player) =>
-        !MatchSession.IsServer && MatchSession.IsOnline && player && player.IsLocal && player.CanUseWeapon &&
-        NetworkClient.isConnected && NetworkClient.ready;
-
-    private static CombatOrder Order(Player player, ItemId weapon, ulong request) => new CombatOrder
+    // 确认原枪原申请，迟到回执不影响新动作。
+    internal static void ReplyReload(NetworkConnectionToClient sender, uint actor, ulong weapon, ulong request, bool completed)
     {
-        Actor = player.NetId, Control = player.ControlVersion, Weapon = weapon.Value, Request = request,
+        sender.Send(new CombatReloadResult
+        {
+            Actor = actor, Weapon = weapon, Request = request, Completed = completed
+        });
+    }
+
+    // 只向其他观察者广播射击表现。
+    internal static void BroadcastShot(PlayerSync shooter, ItemId weapon) =>
+        OnlineSession.SendExcept(new CombatShotPlayed { Actor = shooter.Actor.ActorId, Weapon = weapon.Value }, shooter.Owner);
+
+    // 分开处理旁观表现和本人的预测修正。
+    internal static void RegisterClient(OnlineSession session)
+    {
+        CharacterEquipment LocalEquipment(uint actorId)
+        {
+            var actor = session.Local?.Actor;
+            return actor && actor.ActorId == actorId ? actor.GetComponent<CharacterEquipment>() : null;
+        }
+
+        NetworkClient.RegisterHandler<CombatShotPlayed>(message =>
+        {
+            var actor = session.Find(message.Actor)?.Actor;
+            if (!actor || actor.IsLocal || !actor.TryGetComponent(out CharacterEquipment equipment) ||
+                !equipment.TryCaptureShot(new ItemId(message.Weapon), out WeaponShotOrigin origin)) return;
+            actor.WeaponMount.PlayRemoteShot(origin);
+        });
+        NetworkClient.RegisterHandler<CombatShotRejected>(message =>
+        {
+            var equipment = LocalEquipment(message.Actor);
+            if (equipment) equipment.FirearmInventory?.RejectShot(new ItemId(message.Weapon), message.Request);
+        });
+        NetworkClient.RegisterHandler<CombatReloadResult>(message =>
+        {
+            var actor = session.Local?.Actor;
+            if (actor && actor.ActorId == message.Actor)
+                actor.Attack?.ResolveReload(new ItemId(message.Weapon), message.Request, message.Completed);
+        });
+    }
+
+    private bool Connected => sync.Actor && sync.Session.Local == sync && NetworkClient.isConnected && sync.Session.CanPlay;
+    public bool CanRequest => Connected && !sync.Replica;
+
+    // 提交时采集控制周期与同步时间。
+    private CombatOrder Order(ItemId weapon, ulong request) => new CombatOrder
+    {
+        Actor = sync.Actor.ActorId, Control = sync.ControlVersion, Weapon = weapon.Value, Request = request,
         Time = NetworkTime.unscaledTime
     };
 
-    internal static void SendShot(Player player, ulong request, in WeaponShot shot, in WeaponShotOrigin origin,
-        Ray sight, Vector3 forward, CombatContact[] pellets)
+    // 只在发送端转换弹丸和插值时间。弹丸序号固定，落空保留空目标。
+    public void SendShot(ulong request, in WeaponShot shot, in WeaponShotOrigin origin,
+        Ray sight, Vector3 forward, IReadOnlyList<BulletImpact> hits)
     {
+        var pellets = new CombatContact[shot.PelletCount];
+        for (int i = 0; i < hits.Count; ++i)
+        {
+            var hit = hits[i];
+            if (!hit.Target.TryGetComponent(out Player target)) continue;
+            var victim = sync.Session.Find(target.ActorId);
+            if (victim != null && victim.Actor == target) pellets[hit.Pellet] = victim.DescribeContact(hit);
+        }
         NetworkClient.Send(new CombatShotRequest
         {
-            Order = Order(player, shot.WeaponId, request), Sequence = shot.Sequence,
-            Motion = player.CaptureMotion(),
+            Order = Order(shot.WeaponId, request), Sequence = shot.Sequence, Motion = sync.CaptureMotion(),
             Muzzle = origin.Muzzle.position, Sight = sight.direction, Forward = forward, Pellets = pellets
         }, Channels.Reliable);
     }
 
-    internal static void SendReload(Player player, ItemId weapon, ulong request, bool cancel)
+    // 撤销消息沿用开始换弹时的请求号。
+    public void SendReload(ItemId weapon, ulong request, bool cancel)
     {
         // 输入中断或死亡后仍需允许发送原申请的取消消息。
-        if (!player || MatchSession.IsServer || !NetworkClient.isConnected || !NetworkClient.ready) return;
-        NetworkClient.Send(new CombatReloadRequest { Order = Order(player, weapon, request), Cancel = cancel },
+        if (!Connected) return;
+        NetworkClient.Send(new CombatReloadRequest { Order = Order(weapon, request), Cancel = cancel },
             Channels.Reliable);
-    }
-
-    private static CombatAuthority Resolve(NetworkConnectionToClient sender, in CombatOrder order)
-    {
-        if (!sender.isReady) return null;
-        Player actor = MatchSession.OwnedBy(sender);
-        if (!actor || actor.NetId != order.Actor || actor.IsBot || actor.IsLocal) return null;
-        return actor.RemoteCombat ??= new CombatAuthority(actor);
-    }
-
-    private static void OnShot(NetworkConnectionToClient sender, CombatShotRequest message)
-    {
-        var order = message.Order;
-        var authority = Resolve(sender, order);
-        if (authority == null || authority.TryFire(message)) return;
-        authority.CorrectInventory();
-        sender.Send(new CombatShotRejected { Actor = order.Actor, Weapon = order.Weapon, Request = order.Request });
-    }
-
-    private static void OnReload(NetworkConnectionToClient sender, CombatReloadRequest message)
-    {
-        var order = message.Order;
-        var authority = Resolve(sender, order);
-        if (authority == null) return;
-        if (message.Cancel) authority.Cancel(order);
-        else if (!authority.BeginReload(order)) ReplyReload(sender, order, false);
-    }
-
-    internal static void ReplyReload(NetworkConnectionToClient sender, in CombatOrder order, bool completed)
-    {
-        sender.Send(new CombatReloadResult
-        {
-            Actor = order.Actor, Weapon = order.Weapon, Request = order.Request, Completed = completed
-        });
-    }
-
-    internal static void BroadcastShot(Player actor, in WeaponShot shot)
-    {
-        if (!MatchSession.IsOnline || !MatchSession.IsServer) return;
-        var played = new CombatShotPlayed { Actor = actor.NetId, Weapon = shot.WeaponId.Value };
-        foreach (var peer in NetworkServer.connections.Values)
-            if (peer.isReady && peer != actor.Owner) peer.Send(played);
-    }
-
-    private static void OnPlayed(CombatShotPlayed message)
-    {
-        if (MatchSession.IsServer) return;
-        var actor = MatchSession.Find(message.Actor);
-        if (!actor || actor.IsLocal || !actor.TryGetComponent(out CharacterEquipment equipment) ||
-            !equipment.TryCaptureShot(new ItemId(message.Weapon), out WeaponShotOrigin origin)) return;
-        equipment.PlayRemoteShot(origin);
-    }
-
-    private static CharacterEquipment LocalEquipment(uint actorId)
-    {
-        var actor = MatchSession.Find(actorId);
-        return actor && actor.IsLocal && !MatchSession.IsServer ? actor.GetComponent<CharacterEquipment>() : null;
-    }
-
-    private static void OnRejected(CombatShotRejected message)
-    {
-        var equipment = LocalEquipment(message.Actor);
-        if (equipment) equipment.FirearmInventory.RejectShot(new ItemId(message.Weapon), message.Request);
-    }
-
-    private static void OnReloadResult(CombatReloadResult message)
-    {
-        var equipment = LocalEquipment(message.Actor);
-        if (equipment) equipment.FirearmInventory.ResolveReload(equipment.CurrentWeapon, new ItemId(message.Weapon),
-            message.Request, message.Completed);
     }
 }

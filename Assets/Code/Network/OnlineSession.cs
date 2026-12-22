@@ -1,0 +1,382 @@
+using System;
+using System.Collections.Generic;
+using kcp2k;
+using Mirror;
+using Entry = MatchRoom.Entry;
+using Seat = MatchRoom.Seat;
+using UnityEngine;
+
+// 一次主机或客机连接独享的状态。房间在载图期间保留，断线只解除席位与同步对象的关联。
+internal sealed class OnlineSession : IDisposable
+{
+    internal const int Protocol = 6;
+    private const double SyncTimeout = 30d;
+    internal const double JoinTimeout = 12d;
+    private readonly Dictionary<uint, PlayerSync> actors = new();
+    private readonly Dictionary<Guid, (Guid Key, bool Deployed)> returnKeys;
+    private readonly bool background;
+    private readonly double sampleInterval;
+    private readonly KcpTransport transport;
+    private Guid seatKey;
+    private uint nextId;
+    private double nextSample, joinDeadline;
+    private Battlefield battle;
+    private bool disposed, released;
+
+    internal readonly LocalProfile Profile;
+    internal readonly bool IsServer;
+    internal ushort Port => transport.Port;
+    internal MatchRoom Server { get; private set; }
+    internal RoomState Room { get; private set; }
+    internal PlayerSync Local { get; private set; }
+    internal string DisconnectReason { get; private set; }
+    internal bool CanPlay => IsServer ? Room.Phase == RoomPhase.Playing : released;
+    internal event Action StartRequested;
+    internal event Action<bool> RoomChanged;
+    internal event Action Entered;
+    internal event Action<string> Notice;
+
+    // 会话独占传输层，退出时还原后台运行设置。
+    internal OnlineSession(GameObject host, LocalProfile profile, Dictionary<Guid, (Guid Key, bool Deployed)> keys,
+        bool server, ushort port, int motionRate)
+    {
+        Profile = profile;
+        returnKeys = keys;
+        IsServer = server;
+        sampleInterval = 1d / Mathf.Clamp(motionRate, 10, 50);
+        background = Application.runInBackground;
+        transport = host.AddComponent<KcpTransport>();
+        transport.Port = port;
+        Transport.active = transport;
+        Application.runInBackground = true;
+    }
+
+    // 主机直接使用本地角色，只为远端操作者注册上行消息。
+    internal void Host(int capacity, MatchMode mode, int limit, bool late, string scene, MatchDiscovery discovery)
+    {
+        NetworkServer.Listen(capacity);
+        Server = new MatchRoom(this, mode, limit, late, scene);
+        NetworkServer.RegisterHandler<MapLoadedMessage>(Loaded);
+        NetworkServer.RegisterHandler<InventoryConfirmed>(Confirmed);
+        ActorMessages.RegisterServer(Server);
+        InventoryNetwork.RegisterServer(Server);
+        CombatNetwork.RegisterServer(Server);
+        discovery.Advertise(this, transport);
+    }
+
+    // 连接前注册所有下行处理器，避免首批房间或角色消息抢先到达。
+    internal void Join(string address)
+    {
+        joinDeadline = Time.realtimeSinceStartupAsDouble + JoinTimeout;
+        NetworkClient.OnConnectedEvent += Connected;
+        NetworkClient.OnDisconnectedEvent += () => DisconnectReason ??= "连接已断开";
+        NetworkClient.OnErrorEvent += (error, _) => DisconnectReason ??= "连接失败  " + error;
+        NetworkClient.RegisterHandler<JoinDenied>(m => DisconnectReason = m.Reason);
+        NetworkClient.RegisterHandler<RoomOffer>(RequestSeat);
+        NetworkClient.RegisterHandler<RoomState>(SetRoom);
+        NetworkClient.RegisterHandler<RoomNotice>(m => Notify(m.Text));
+        NetworkClient.RegisterHandler<SpawnActor>(ReceiveSpawn);
+        NetworkClient.RegisterHandler<EnterBattle>(Enter);
+        NetworkClient.RegisterHandler<LeaveActor>(m => Remove(Find(m.Id)));
+        ActorMessages.RegisterClient(this);
+        InventoryNetwork.RegisterClient(this);
+        CombatNetwork.RegisterClient(this);
+        NetworkClient.Connect(address);
+    }
+
+    // 房间只发起请求，开始时机由对局入口判断。
+    internal void RequestStart() => StartRequested?.Invoke();
+    internal uint NextId() => ++nextId;
+    // 只查本局尚未回收的角色。
+    internal PlayerSync Find(uint id) => actors.TryGetValue(id, out var sync) ? sync : null;
+
+    // 按接收者选择广播范围。旁观同步和射击表现都不能回放给正在预测的本人。
+    internal static void SendExcept<T>(T message, NetworkConnectionToClient excluded,
+        int channel = Channels.Reliable) where T : struct, NetworkMessage
+    {
+        foreach (var peer in NetworkServer.connections.Values)
+            if (peer.isReady && peer != excluded) peer.Send(message, channel);
+    }
+
+    // 先协商协议，战场由房间指定，直连与列表加入使用同一条路径。
+    private void Connected()
+    {
+        NetworkClient.connection.isAuthenticated = true;
+        NetworkClient.Send(new JoinMatch { Version = Protocol });
+    }
+
+    // 用房间标识找回原席位，新房间生成独立凭据。
+    private void RequestSeat(RoomOffer offer)
+    {
+        seatKey = returnKeys.TryGetValue(offer.Room, out var ticket) ? ticket.Key : Guid.NewGuid();
+        NetworkClient.Send(new JoinSeat { Key = seatKey, Name = Profile.Name, Model = Profile.Model });
+    }
+
+    // 入座就保留凭据，避免房主已开局而本机尚未收到载图通知就断线。进场记录只供列表提示。
+    internal void SetRoom(RoomState state)
+    {
+        bool entered = !IsServer && Room.Self == 0;
+        Room = state;
+        if (!IsServer)
+        {
+            returnKeys[state.Id] = (seatKey, state.Running && state.Prepared);
+            if (!MatchCatalog.Available(state.Scene))
+            {
+                DisconnectReason = "本机缺少房间指定的地图";
+                return;
+            }
+        }
+        RoomChanged?.Invoke(entered);
+    }
+
+    // 只在准备时上传整备清单。
+    internal void Ready(bool value)
+    {
+        if (IsServer || Room.Self == 0 || battle || Room.Running && Room.Prepared) return;
+        byte[] data = null;
+        if (value && !Profile.TryGetEquipment(out data, out string error)) { Notify(error); return; }
+        NetworkClient.Send(new PrepareSeat { Revision = Room.Revision, Model = Profile.Model, Equipment = data });
+    }
+
+    // 向当前大厅页面传递连接提示。
+    internal void Notify(string text) => Notice?.Invoke(text);
+
+    // 记录载入完成的战场并报告对应房间版本。
+    internal void MapReady(Battlefield field)
+    {
+        battle = field;
+        if (!IsServer && NetworkClient.isConnected)
+            NetworkClient.Send(new MapLoadedMessage { Room = Room.Id, Revision = Room.Revision });
+    }
+
+    // 只在角色激活前接入同步。权威侧已有库存，客机在此绑定副本。
+    private void Bind(Player actor, NetworkConnectionToClient owner)
+    {
+        var sync = new PlayerSync(this, actor, owner);
+        actors.Add(actor.ActorId, sync);
+        if (actor.IsLocal) Local = sync;
+        sync.Inventory = new InventorySession(sync, actor.Inventory);
+    }
+
+    // 房主和 AI 与单机走同一套初始化，只额外绑定同步端。
+    internal void BindHost(Player actor) => Bind(actor, null);
+
+    // 地图确认只解除首批的载图等待，后来者即使先到也不参与首批计数。
+    private void Loaded(NetworkConnectionToClient peer, MapLoadedMessage message)
+    {
+        var seat = Server.Member(peer);
+        if (!Room.Running || message.Room != Room.Id || message.Revision != Room.Revision ||
+            seat == null || !seat.Ready || seat.Step != Entry.Loading) return;
+        seat.Step = Entry.Loaded;
+        seat.EntryDeadline = 0d;
+        if (Room.Phase == RoomPhase.Playing) Attach(seat);
+    }
+
+    // 生成停用的角色并保留首份装备直到入场。
+    private void PreparePlayer(Seat seat)
+    {
+        battle.SpawnHuman(seat.Id, Room.Mode, false, seat.Model, seat.Kit, actor => Bind(actor, seat.Peer));
+        seat.Sync = actors[seat.Id];
+    }
+
+    // 首批全部初始化后才向任何一个连接发快照，所有人看到相同的玩家和 AI。
+    internal void PrepareFirstPlayers()
+    {
+        foreach (var seat in Server.Seats)
+            if (seat.Initial) PreparePlayer(seat);
+    }
+
+    // 只向锁定的首批席位发送初始化数据。
+    internal void SendInitialStates()
+    {
+        foreach (var seat in Server.Seats)
+            if (seat.Initial) Attach(seat);
+    }
+
+    // 本人最后发送。Mirror 就绪只开放后续增量，不开放战斗请求。
+    // 迟入者只接收已放行实体和本人，不提前暴露其他尚未确认的补入者。
+    private void Attach(Seat seat)
+    {
+        if (seat.Sync == null) PreparePlayer(seat);
+        seat.Step = Entry.Syncing;
+        seat.EntryDeadline = Time.realtimeSinceStartupAsDouble + SyncTimeout;
+        foreach (var sync in actors.Values)
+            if (sync != seat.Sync && (seat.Initial || sync.HasEntered))
+                SendSpawn(seat.Peer, sync);
+        SendSpawn(seat.Peer, seat.Sync);
+        NetworkServer.SetClientReady(seat.Peer);
+    }
+
+    // 新角色保持停用，双方从同一出生位置启动。正在模拟的角色才有运动、生命和控制快照。
+    private void SendSpawn(NetworkConnectionToClient recipient, PlayerSync sync)
+    {
+        var player = sync.Actor;
+        bool active = sync.HasEntered;
+        recipient.Send(new SpawnActor
+        {
+            Id = player.ActorId, Local = Server.Recipient(sync) == recipient, Active = active,
+            Faction = player.Faction, Bot = player.BotIndex, Model = player.Model,
+            Motion = active ? sync.SpawnMotion() : new MotionState
+            {
+                Position = player.transform.position, Yaw = player.transform.eulerAngles.y
+            },
+            Life = active ? sync.LifeSnapshot() : default, Control = active ? sync.ControlSnapshot() : default
+        });
+        sync.Inventory.SendTo(recipient);
+    }
+
+    // 先绑定个人或观察者身份，再按是否已入场决定是否激活。
+    private void ReceiveSpawn(SpawnActor message)
+    {
+        if (!battle || actors.ContainsKey(message.Id)) return;
+        battle.SpawnReplica(message.Id, message.Bot, message.Local, message.Faction, message.Model,
+            message.Motion.Position, message.Motion.Yaw, actor => Bind(actor, null));
+        // Mirror 就绪只表示角色接收端存在，个人数据确认和放行是独立消息。
+        if (message.Local && !NetworkClient.ready) NetworkClient.Ready();
+        if (!message.Active) return;
+        var sync = actors[message.Id];
+        battle.Activate(sync.Actor);
+        sync.ReceiveInitial(message.Motion, message.Life, message.Control, waiting: message.Local);
+    }
+
+    // 可靠通道保证本人快照排在其余初始包后。只有完整私有库存应用成功才确认。
+    internal void InventoryReady(Player actor)
+    {
+        if (IsServer || released || Local?.Actor != actor || !NetworkClient.isConnected) return;
+        NetworkClient.Send(new InventoryConfirmed { Room = Room.Id, Revision = Room.Revision, Actor = actor.ActorId });
+    }
+
+    // 旧连接、其他角色或重复回执都不能解除等待。首批必须等全部在线成员确认。
+    private void Confirmed(NetworkConnectionToClient peer, InventoryConfirmed message)
+    {
+        var seat = Server.Member(peer);
+        if (seat == null || seat.Step != Entry.Syncing || !peer.isReady || message.Room != Room.Id ||
+            message.Revision != Room.Revision || message.Actor != seat.Id) return;
+        seat.Step = Entry.Confirmed;
+        seat.EntryDeadline = 0d;
+        if (seat.Initial) return;
+
+        var sync = seat.Sync;
+        bool reconnect = sync.HasEntered;
+        if (!reconnect)
+        {
+            battle.ActivateLate(sync.Actor);
+            foreach (var other in Server.Seats)
+                if (other.Peer != peer && other.Peer?.isReady == true) SendSpawn(other.Peer, sync);
+        }
+        Release(seat);
+        // 先放行本人，随后的可靠控制交接才能切回本机驱动。已倒地者仍由主机推进。
+        if (reconnect) sync.SetRemoteOwner(peer);
+        Server.SyncRoom();
+    }
+
+    // 先放行首批，再服务首批载图期间已抵达的补入者，不要求其重复报告载图完成。
+    internal void ReleaseInitial()
+    {
+        foreach (var seat in Server.Seats)
+            if (seat.Initial) Release(seat);
+        foreach (var seat in Server.Seats)
+            if (seat.Step == Entry.Loaded) Attach(seat);
+    }
+
+    // 放行后库存归本局实体，断线不再重建清单。
+    private static void Release(Seat seat)
+    {
+        seat.Step = Entry.Playing;
+        seat.Kit = null;
+        seat.Peer.Send(new EnterBattle
+        {
+            Actor = seat.Id, Initial = seat.Initial, Position = seat.Sync.Actor.transform.position
+        });
+        seat.Initial = false;
+    }
+
+    // 首批一起激活，补入者只启用本人，重连沿用已有实体。
+    private void Enter(EnterBattle message)
+    {
+        if (released || Local == null || Local.Actor.ActorId != message.Actor) return;
+        if (message.Initial) battle.ActivateInitial();
+        else if (!Local.HasEntered)
+        {
+            Local.Actor.transform.position = message.Position;
+            battle.Activate(Local.Actor);
+        }
+        released = true;
+        Entered?.Invoke();
+    }
+
+    // 已放行者保留原实体继续受击。未放行者撤销停用的副本，席位仍持有已校验装备。
+    internal void Detach(Seat seat, bool initial)
+    {
+        var sync = seat.Sync;
+        if (sync == null) return;
+        if (sync.HasEntered)
+        {
+            if (sync.Owner != null) sync.SetRemoteOwner(null);
+            return;
+        }
+        if (initial) NetworkServer.SendToAll(new LeaveActor { Id = seat.Id }, sendToReadyOnly: true);
+        Remove(sync);
+        seat.Sync = null;
+    }
+
+    // 回收离场者的同步与场景实体。
+    internal void Remove(PlayerSync sync)
+    {
+        if (sync == null || sync == Local || !actors.Remove(sync.Actor.ActorId)) return;
+        sync.Dispose();
+        battle.Remove(sync.Actor);
+    }
+
+    // 连接超时与席位载入超时分别处理。
+    internal void Tick()
+    {
+        if (!IsServer && Room.Self == 0 && Time.realtimeSinceStartupAsDouble >= joinDeadline)
+            DisconnectReason ??= "加入超时";
+        Server?.Tick();
+    }
+
+    // 在角色提交动作之后采样。迟帧只发送最新状态，不追发历史包。
+    internal void Sample()
+    {
+        if (!CanPlay) return;
+        double now = Time.unscaledTimeAsDouble;
+        if (now < nextSample) return;
+        nextSample = Math.Max(now, nextSample + sampleInterval);
+        if (!IsServer) ActorMessages.Upload(Local);
+        else if (Server.HasObservers)
+            foreach (var sync in actors.Values)
+                if (sync.Actor.isActiveAndEnabled) ActorMessages.Broadcast(sync);
+    }
+
+    // 停止收发后先解除同步端，战场仍持有并负责释放对应的角色。
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        Server?.Shutdown();
+        if (IsServer) NetworkServer.Shutdown();
+        else NetworkClient.Shutdown();
+        foreach (var sync in actors.Values) sync.Dispose();
+        actors.Clear();
+        Local = null;
+        battle = null;
+        if (Transport.active == transport) Transport.active = null;
+        if (transport) UnityEngine.Object.Destroy(transport);
+        Application.runInBackground = background;
+    }
+
+    private struct MapLoadedMessage : NetworkMessage { public Guid Room; public uint Revision; }
+    private struct InventoryConfirmed : NetworkMessage { public Guid Room; public uint Revision, Actor; }
+    private struct EnterBattle : NetworkMessage { public uint Actor; public bool Initial; public Vector3 Position; }
+    private struct SpawnActor : NetworkMessage
+    {
+        public uint Id;
+        public bool Local, Active;
+        public int Faction, Bot;
+        public byte Model;
+        public MotionState Motion;
+        public LifeState Life;
+        public ControlState Control;
+    }
+}

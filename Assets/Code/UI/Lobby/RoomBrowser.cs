@@ -18,7 +18,7 @@ internal sealed class RoomBrowser
     private Guid selected, clicked;
     private int revision, index, first;
     private double searched, lastClick;
-    private string address = "127.0.0.1", udp = "7777";
+    private string address = "127.0.0.1", udp = MatchCatalog.DefaultPort.ToString();
 
     internal RoomBrowser(LobbyCanvas ui, MatchSession session)
     {
@@ -54,7 +54,7 @@ internal sealed class RoomBrowser
 
     internal void Close()
     {
-        session.Discovery.StopDiscovery();
+        session.Discovery.Close();
         rows = null;
         empty = pages = null;
         ip = port = null;
@@ -64,7 +64,7 @@ internal sealed class RoomBrowser
     private void Refresh()
     {
         searched = Time.realtimeSinceStartupAsDouble;
-        session.Discovery.BroadcastDiscoveryRequest();
+        session.Discovery.Refresh();
     }
 
     internal void Tick()
@@ -90,8 +90,8 @@ internal sealed class RoomBrowser
 
     private string Blocked(RoomListing room)
     {
-        if (room.Version != MatchSession.Protocol) return "版本不同";
-        if (!Battlefield.Available(room.Scene)) return "缺少地图";
+        if (!room.Compatible) return "版本不同";
+        if (!MatchCatalog.Available(room.Scene)) return "缺少地图";
         if (room.Count >= room.Limit) return "已满员";
         if (room.Running && !room.AllowLate && !session.HasKey(room.Id)) return "仅限重连";
         return null;
@@ -121,7 +121,8 @@ internal sealed class RoomBrowser
             cells[1].text = r.Map;
             cells[2].text = r.Count + "/" + r.Limit;
             cells[3].text = MatchPanel.ModeName(r.Mode);
-            cells[4].text = Blocked(r) ?? (!r.Running ? "等待中" : session.HasKey(r.Id) ? "重连" : "游戏中");
+            cells[4].text = Blocked(r) ?? (!r.Running ? "等待中" : session.WasDeployed(r.Id) ? "尝试重连" :
+                !r.AllowLate ? "仅限重连" : r.Phase == RoomPhase.Playing ? "游戏中" : "载入中");
         }
     }
 

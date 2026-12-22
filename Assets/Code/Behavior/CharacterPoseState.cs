@@ -4,8 +4,11 @@ using UnityEngine;
 internal sealed class CharacterPoseState
 {
     internal float Phase { get; private set; }
-    internal bool IsShouldered => Phase >= RifleRaiseMotion.ContactPhase;
+    internal bool IsShouldered => ReachedShoulder(Phase);
     internal bool Interrupted { get; private set; }
+
+    // 本机准备射击和主机复核沿用同一个抵肩时点。
+    internal static bool ReachedShoulder(float phase) => phase >= RifleRaiseMotion.ContactPhase && phase <= 1f;
 
     // 远端已经从快照得到举枪进度，只在本地计算混合与约束。
     internal void Observe(float phase, bool interrupt)

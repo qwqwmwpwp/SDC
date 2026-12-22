@@ -10,11 +10,19 @@ public sealed class LocalRoleBackpack : MonoBehaviour
     [SerializeField] private GameObject roleAddress;
     [SerializeField] private string ownerKey = "local-player"; // 独立背包示例使用与面板相同的本机地址。
     [SerializeField, Min(.1f)] private float interactionDistance = 3f;
+    private ILoadoutConnection connection;
     private LocalLoadoutWindow window;
     public RoleLoadoutController Role => role;
     internal float InteractionDistance => Mathf.Clamp(interactionDistance, .1f, 20f);
     public bool IsOpen => window?.IsWindowOpen == true;
     public event Action WindowOpened;
+
+    // 战场在激活角色前传入本人的库存连接，停用再启用仍沿用同一连接。
+    internal void Bind(RoleLoadoutController owner, ILoadoutConnection inventory)
+    {
+        if (owner != role) throw new InvalidOperationException("背包和角色装备引用的库存不一致。");
+        connection = inventory;
+    }
 
     // 将本地窗口绑定到该操作者的库存和对应面板路由。
     private void OnEnable()
@@ -24,8 +32,6 @@ public sealed class LocalRoleBackpack : MonoBehaviour
             Debug.LogError("本地背包缺少角色库存或面板路由。", this);
             return;
         }
-        var local = MatchSession.Local;
-        var connection = local && local.Inventory?.Role == role ? local.Inventory : null;
         if (connection == null)
         {
             // 独立背包示例没有玩家和角色地址，只有此入口直接创建本地库存。

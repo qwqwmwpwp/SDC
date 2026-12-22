@@ -9,7 +9,11 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     // 区分沿路线巡逻、短暂目击、确认目标和前往最后可见位置。
     private enum State { Patrol, Alert, Engage, Investigate }
 
+    private System.Collections.Generic.IReadOnlyList<Player> candidates;
     private Player observedPlayer;
+
+    // 只观察所属战场中仍存在的角色。
+    internal void Bind(System.Collections.Generic.IReadOnlyList<Player> roster) => candidates = roster;
     [SerializeField] private Transform[] patrolPoints = System.Array.Empty<Transform>();
     [SerializeField, Min(0.1f)] private float sightRange = 18f;
     [SerializeField, Range(1f, 180f)] private float fieldOfView = 110f;
@@ -96,7 +100,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
 
         bool controlsWeapon = owner && owner.AllowsWeapon && weaponChangedFrame != Time.frameCount;
         bool executing = controlsWeapon && owner.IsAttacking;
-        bool burstFinished = fire.Collect(controlsWeapon ? equipment : null, executing,
+        bool burstFinished = fire.Collect(controlsWeapon ? equipment : null, executing, owner && owner.Attack?.Reloading == true,
             state == State.Engage, visible, aligned, ref frame);
         Ray? sight = aimPoint.HasValue && fire.AllowsShot
             ? new Ray(transform.position + Vector3.up * EyeHeight, aimDirection) : (Ray?)null;
@@ -137,8 +141,10 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         if (Available(observedPlayer) && Observe(observedPlayer, forward)) return true;
         Player nearest = null;
         float best = float.PositiveInfinity;
-        foreach (var candidate in MatchSession.Players)
+        if (candidates == null) return false;
+        for (int i = 0; i < candidates.Count; ++i)
         {
+            var candidate = candidates[i];
             if (candidate == observedPlayer || !Available(candidate)) continue;
             float distance = (candidate.BodyPosition - transform.position).sqrMagnitude;
             if (distance >= best || !Observe(candidate, forward)) continue;

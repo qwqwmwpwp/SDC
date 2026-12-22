@@ -49,9 +49,9 @@ internal sealed class Workshop : IDisposable
             840, 1008, 890, 48, 23, Muted, TextAlignmentOptions.Right);
         Fill(ui.Page, "角色与武器", 134, 117, 286, 845, Ink);
         ui.Label(ui.Page, profile.Name, 152, 130, 250, 52, 26, Gold, TextAlignmentOptions.Center);
-        model = ui.Label(ui.Page, MatchPanel.ModelName(profile.Model), 195, 193, 164, 50, 24, White, TextAlignmentOptions.Center);
-        ui.Button(ui.Page, "‹", 150, 195, 45, ChangeModel, false, 46);
-        ui.Button(ui.Page, "›", 360, 195, 45, ChangeModel, false, 46);
+        model = ui.Label(ui.Page, ui.Art.ModelName(profile.Model), 195, 193, 164, 50, 24, White, TextAlignmentOptions.Center);
+        ui.Button(ui.Page, "‹", 150, 195, 45, () => ChangeModel(-1), false, 46);
+        ui.Button(ui.Page, "›", 360, 195, 45, () => ChangeModel(1), false, 46);
         pageLabel = ui.Label(ui.Page, "", 1430, 963, 145, 38, 22, White, TextAlignmentOptions.Center);
         ui.Button(ui.Page, "上一页", 1332, 963, 96, () => ChangePage(-1), false, 36, 20);
         ui.Button(ui.Page, "下一页", 1575, 963, 96, () => ChangePage(1), false, 36, 20);
@@ -79,7 +79,7 @@ internal sealed class Workshop : IDisposable
         try
         {
             weaponState = bus.Subscribe<Weapon>(WeaponChanged, address, view, RefreshWeapon);
-            modelState = bus.Subscribe<byte>(ModelChanged, address, view, value => model.text = MatchPanel.ModelName(value));
+            modelState = bus.Subscribe<byte>(ModelChanged, address, view, value => model.text = ui.Art.ModelName(value));
             errors = bus.Subscribe<string>(Failed, address, view, ui.Notify);
             equipment = new WorkshopEquipment(profile, address);
             mount.gameObject.SetActive(true);
@@ -100,7 +100,7 @@ internal sealed class Workshop : IDisposable
         pageLabel.text = $"{page + 1}  /  {LoadoutKit.PageCount}";
     }
 
-    private void ChangeModel() => EventBus.Global.Publish(SwitchModel, address);
+    private void ChangeModel(int direction) => EventBus.Global.Publish(SwitchModel, address, direction);
 
     // 仅依据控制器投影刷新界面，空手和近战状态不显示枪械操作。
     private void RefreshWeapon(Weapon weapon)

@@ -95,7 +95,7 @@ internal sealed class WorkshopEquipment : IDisposable
             subscriptions.Add(bus.SubscribeExclusive(FillMagazine, address, this, LoadMagazine));
             subscriptions.Add(bus.SubscribeExclusive<Part>(ExchangePart, address, this, Exchange));
             subscriptions.Add(bus.SubscribeExclusive<int>(SelectPage, address, this, OpenPage));
-            subscriptions.Add(bus.SubscribeExclusive(SwitchModel, address, this, ChangeModel));
+            subscriptions.Add(bus.SubscribeExclusive<int>(SwitchModel, address, this, ChangeModel));
             subscriptions.Add(bus.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, Role, this, RefreshWeapon));
             RefreshWeapon(null);
         }
@@ -122,9 +122,9 @@ internal sealed class WorkshopEquipment : IDisposable
         if ((uint)page < profile.Pages.Length) window.OpenWarehouse(profile.Pages[page]);
     }
 
-    private void ChangeModel()
+    private void ChangeModel(int direction)
     {
-        profile.SelectModel((byte)(1 - profile.Model));
+        profile.StepModel(direction);
         EventBus.Global.Publish(ModelChanged, address, profile.Model);
     }
 

@@ -3,101 +3,98 @@ using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
 using UnityEngine;
 
-// 主机为每名远端操作者维护请求去重和进行中的换弹。射速时钟仍跟随枪械实例。
+// 连接归属在房间入口核对。这里只校准操作和射击依据，不持有攻击或换弹进度。
 internal sealed class CombatAuthority
 {
-    private readonly Player actor;
+    private readonly PlayerSync sync;
     private readonly CharacterEquipment equipment;
-    private readonly CharacterHealth health;
     private readonly CombatHitValidator validator = new CombatHitValidator();
     private ulong lastRequest;
-    private FirearmActionState reloading;
-    private CombatOrder reloadOrder;
     private double nextCorrection;
 
-    internal CombatAuthority(Player actor)
+    // 只在首次接到该操作者的战斗请求时绑定。
+    internal CombatAuthority(PlayerSync sync)
     {
-        this.actor = actor;
-        equipment = actor.GetComponent<CharacterEquipment>();
-        health = actor.GetComponent<CharacterHealth>();
+        this.sync = sync;
+        equipment = sync.Actor.GetComponent<CharacterEquipment>();
     }
 
-    private bool CanAct(in CombatOrder order) =>
-        actor && actor.isActiveAndEnabled && actor.Owner != null && actor.ControlVersion == order.Control &&
-        actor.CanUseWeapon && !actor.Inventory.IsOpen && health && health.isActiveAndEnabled && !health.IsDead &&
-        equipment && equipment.isActiveAndEnabled && equipment.Role.IsAuthority &&
-        equipment.CurrentWeapon?.ItemId.Value == order.Weapon;
-
-    private bool Accept(in CombatOrder order)
+    // 可靠通道共用请求号。重复抵达的成功申请不能在第二次处理时被当作拒绝。
+    internal bool Take(in CombatOrder order)
     {
         if (order.Request <= lastRequest) return false;
         lastRequest = order.Request;
-        // 镜头使用包含插值延迟的主机时间线。原始批次时间只比较间隔，不与主机绝对时钟混用。
-        double age = NetworkTime.unscaledTime - order.Time;
-        return age >= -0.25 && age <= 1.25 && CanAct(order);
-    }
-
-    internal bool TryFire(in CombatShotRequest request)
-    {
-        if (!Accept(request.Order) || equipment.CurrentWeapon is not FirearmActionState gun || gun.Reloading ||
-            !equipment.TryCaptureShot(gun.ItemId, out var origin)) return false;
-        // 保留开火包抵达前的瞄准方向，不能让随包的运动快照为同一发的视线作证。
-        var priorAim = actor.AimDirection;
-        if (!(request.Motion.Phase >= RifleRaiseMotion.ContactPhase && request.Motion.Phase <= 1f) ||
-            !actor.TryLocateShot(request.Motion, origin, out var pose) ||
-            !CombatHitValidator.PlausibleAim(priorAim, pose, request) ||
-            !FirearmAmmoRules.TryPreviewShot(gun.Item, equipment.Role.ManifestCatalog, 0, out ConsumedRound round) ||
-            request.Sequence != round.Sequence || request.Pellets?.Length != round.Parameters.Ammo.PelletCount ||
-            !gun.TryCommitRemoteShot(Time.timeAsDouble, actor.Owner.remoteTimeStamp,
-                round.Parameters.Interval, out WeaponShot shot)) return false;
-
-        // 已通过开火许可的整发先扣弹。个别弹丸落在容差外只丢弃命中，不能让未命中免扣弹。
-        var impacts = validator.Validate(health, pose, request, shot);
-        equipment.PlayRemoteShot(origin);
-        CombatNetwork.BroadcastShot(actor, shot);
-        impacts.ApplyDamage();
         return true;
     }
 
-    // 同一批预测失败只需一次完整校正，避免连续旧请求反复触发大型库存快照。
+    // 网络端只核对时效、控制期和物品标识，动作冲突留给行为判断。
+    private bool Calibrate(in CombatOrder order, double maxAge, out double age, out FirearmRuntime gun)
+    {
+        age = NetworkTime.unscaledTime - order.Time;
+        gun = equipment ? equipment.CurrentWeapon : null;
+        return age >= -0.25 && age <= maxAge && sync.Owner != null && sync.ControlVersion == order.Control &&
+            sync.Actor && sync.Actor.Attack != null && gun != null && gun.ItemId.Value == order.Weapon;
+    }
+
+    // 最新样本即刻受理，迟到样本只查已核准轨迹。拒绝射击不撤回独立成立的运动。
+    internal bool TryFire(in CombatShotRequest request)
+    {
+        if (!Calibrate(request.Order, MotionSync.ShotHistoryWindow, out var age, out var gun) ||
+            !equipment.TryCaptureShot(gun.ItemId, out var origin)) return false;
+        sync.AcceptMotion(request.Motion);
+        if (!sync.TryLocateShot(request, origin, age, out var pose)) return false;
+        var report = new ReportedRound(sync.Owner.remoteTimeStamp, request.Sequence, request.Pellets?.Length ?? 0);
+        var path = new ReportedPath(this, request, pose, age);
+        return sync.Actor.Attack.SubmitRemote(gun, origin, path, report);
+    }
+
+    // 值类型携带当次证据，只有整发提交后才做逐颗复核。模型位置只供枪焰使用。
+    private readonly struct ReportedPath : IShotPath
+    {
+        private readonly CombatAuthority authority;
+        private readonly CombatShotRequest request;
+        private readonly WeaponShotOrigin pose;
+        private readonly double age;
+
+        internal ReportedPath(CombatAuthority authority, in CombatShotRequest request, in WeaponShotOrigin pose, double age)
+        {
+            this.authority = authority;
+            this.request = request;
+            this.pose = pose;
+            this.age = age;
+        }
+
+        public BulletImpacts Resolve(CharacterHealth health, in WeaponShotOrigin origin, in WeaponShot shot) =>
+            authority.validator.Validate(authority.sync.Session, health, pose, request, shot, age);
+    }
+
+    // 连续旧弹序只触发一次完整校正，每发仍有独立的拒绝回执。
     internal void CorrectInventory()
     {
         if (!equipment || Time.unscaledTimeAsDouble < nextCorrection) return;
         nextCorrection = Time.unscaledTimeAsDouble + 0.25;
-        actor.Inventory.SendTo(actor.Owner);
+        sync.Inventory.SendTo(sync.Owner);
     }
 
-    internal bool BeginReload(in CombatOrder order)
+    // 换弹不涉及历史枪口，沿用操作请求时限。
+    internal bool BeginReload(in CombatOrder order) =>
+        Calibrate(order, 1.25, out _, out var gun) &&
+        sync.Actor.Attack.BeginRemoteReload(gun, order.Request, ReplyReload);
+
+    // 只向仍然在场的操作者交付阶段结果。
+    private void ReplyReload(ItemId weapon, ulong request, bool completed)
     {
-        if (!Accept(order) || reloading != null || equipment.CurrentWeapon is not FirearmActionState gun) return false;
-        gun.BeginReload(Time.timeAsDouble);
-        if (!gun.Reloading) return false;
-        reloadOrder = order;
-        reloading = gun;
-        return true;
+        if (sync.Owner != null)
+            CombatNetwork.ReplyReload(sync.Owner, sync.Actor.ActorId, weapon.Value, request, completed);
     }
 
-    internal void TickReload()
-    {
-        if (reloading == null) return;
-        if (CanAct(reloadOrder) && equipment.CurrentWeapon == reloading)
-            reloading.AdvanceReload(Time.timeAsDouble);
-        else if (reloading.Reloading) reloading.Cancel();
-        if (reloading == null || reloading.Reloading) return;
-        bool completed = reloading.ReloadStage == WeaponReloadStage.Completed;
-        reloading = null;
-        if (actor && actor.Owner != null) CombatNetwork.ReplyReload(actor.Owner, reloadOrder, completed);
-    }
+    // 按原枪和操作号撤销。断线时直接中断当前行为。
+    internal void Cancel(in CombatOrder order) =>
+        sync.Actor.Attack?.ResolveReload(new ItemId(order.Weapon), order.Request, false);
 
-    internal void Cancel(in CombatOrder order)
-    {
-        if (reloadOrder.Request == order.Request && reloadOrder.Weapon == order.Weapon) Cancel();
-    }
-
+    // 连接失效时撤销尚未提交的武器动作。
     internal void Cancel()
     {
-        var ending = reloading;
-        reloading = null;
-        if (ending?.Reloading == true) ending.Cancel();
+        if (sync.Actor) sync.Actor.CancelWeaponInput();
     }
 }

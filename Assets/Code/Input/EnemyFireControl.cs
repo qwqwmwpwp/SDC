@@ -9,7 +9,7 @@ internal sealed class EnemyFireControl
     [SerializeField, Min(1)] private int minBurst = 2;
     [SerializeField, Min(1)] private int maxBurst = 3;
     [SerializeField] private Vector2 burstPause = new Vector2(0.45f, 0.85f);
-    private FirearmActionState weapon;
+    private FirearmRuntime weapon;
     private ulong startSequence;
     private bool waitingForFirst;
     private int burstSize;
@@ -36,10 +36,10 @@ internal sealed class EnemyFireControl
     }
 
     // 登记本帧武器输入，实际弹数达到本轮目标时通知走位决策。
-    internal bool Collect(CharacterEquipment equipment, bool executing, bool engaged, bool visible, bool aligned,
+    internal bool Collect(CharacterEquipment equipment, bool executing, bool reloading, bool engaged, bool visible, bool aligned,
         ref CharacterInputFrame frame)
     {
-        FirearmActionState current = equipment ? equipment.CurrentWeapon as FirearmActionState : null;
+        FirearmRuntime current = equipment ? equipment.CurrentWeapon : null;
         if (weapon != current)
         {
             Reset();
@@ -76,7 +76,7 @@ internal sealed class EnemyFireControl
             waitingForFirst = false;
             burstSize = 0;
         }
-        if (!ReadyToShoot(equipment, visible, ref frame) || !aligned)
+        if (reloading || !ReadyToShoot(equipment, visible, ref frame) || !aligned)
         {
             waitingForFirst = false;
             burstSize = 0;
@@ -89,8 +89,6 @@ internal sealed class EnemyFireControl
     // 检查库存变动后的实际供弹条件，换弹期间把上半身交给已获批的武器动作。
     private bool ReadyToShoot(CharacterEquipment equipment, bool visible, ref CharacterInputFrame frame)
     {
-        if (weapon.ReloadStage is WeaponReloadStage.Started or WeaponReloadStage.MagazineCommitted or WeaponReloadStage.Chambered)
-            return false;
         if (ammoDirty)
         {
             ammoDirty = false;

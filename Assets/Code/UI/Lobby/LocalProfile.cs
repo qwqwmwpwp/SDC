@@ -22,6 +22,7 @@ internal sealed class LocalProfile : IDisposable
 
     private readonly string path = Path.Combine(Application.persistentDataPath, "Loadout.json");
     private SaveData data;
+    internal LobbyAssets Assets { get; }
     private readonly EventSubscription inventoryChanges;
     private bool dirty, readOnly, recovered;
     private byte[] equipment;
@@ -38,6 +39,7 @@ internal sealed class LocalProfile : IDisposable
 
     internal LocalProfile(LobbyAssets assets, Transform parent, byte sceneModel)
     {
+        Assets = assets;
         // 大厅只克隆装备数据根，无需加载地图和实例化可操控角色。
         var template = assets.Model(sceneModel).GetComponent<CharacterEquipment>().Role;
         LoadoutKit kit = null;
@@ -48,7 +50,7 @@ internal sealed class LocalProfile : IDisposable
             {
                 if (new FileInfo(source).Length > 1048576) throw new InvalidDataException("个人档案过大。");
                 var saved = JsonUtility.FromJson<SaveData>(File.ReadAllText(source));
-                if (saved == null || saved.version != 1 || !ValidName(saved.nickname) || saved.model > 1 ||
+                if (saved == null || saved.version != 1 || !ValidName(saved.nickname) || !assets.ValidModel(saved.model) ||
                     !(saved.volume >= 0f && saved.volume <= 1f && saved.sensitivity >= 0.2f && saved.sensitivity <= 3f))
                     throw new InvalidDataException("个人设置无效。");
                 kit = LoadoutKit.RestoreArchive(template, Convert.FromBase64String(saved.inventory));
@@ -104,11 +106,19 @@ internal sealed class LocalProfile : IDisposable
         return true;
     }
 
-    internal void SelectModel(byte model)
+    internal void StepModel(int direction)
     {
+        byte model = Assets.Step(data.model, direction);
         if (model == data.model) return;
         data.model = model;
         dirty = true;
+    }
+
+    // 开局使用本机装备的独立副本，战局消耗不回写。
+    internal bool PrepareLocalKit(out LoadoutKit kit, out string error)
+    {
+        kit = null;
+        return TryGetEquipment(out var data, out error) && Assets.PrepareKit(Model, data, out kit, out error);
     }
 
     internal void Configure(string nickname, int quality, float volume, float sensitivity)

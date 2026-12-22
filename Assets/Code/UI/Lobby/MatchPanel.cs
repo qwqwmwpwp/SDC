@@ -48,13 +48,17 @@ internal sealed class MatchPanel : IDisposable
         pager = null;
         bool wasVisible = Visible;
         page = next;
-        if (Visible != wasVisible) LocalCursor.SetPointerActive(Visible);
+        if (Visible != wasVisible)
+        {
+            session.SetMenuOpen(Visible);
+            LocalCursor.SetPointerActive(Visible);
+        }
         entered = Time.frameCount;
         confirm = accept;
         back = cancel;
         if (!Visible) ui.Hide();
         else if (next == Screen.Home) ui.Open(ui.Art.station);
-        else ui.Open(MatchSession.Local && next != Screen.Loading ? null : ui.Art.focus);
+        else ui.Open(session.Local && next != Screen.Loading ? null : ui.Art.focus);
     }
 
     internal void Home()
@@ -199,16 +203,16 @@ internal sealed class MatchPanel : IDisposable
             row.Select(own);
             if (row.Action) row.Action.gameObject.SetActive(!own);
             row.Cells[0].text = own ? member.Name + "   · 我" : member.Name;
-            row.Cells[1].text = ModelName(member.Model);
+            row.Cells[1].text = ui.Art.ModelName(member.Model);
             row.Cells[2].text = index == 0 ? "房主" : "玩家";
-            row.Cells[3].text = member.Ready ? (room.Running ? "游戏中" : "已准备") : "未准备";
+            row.Cells[3].text = member.Playing ? "游戏中" : !member.Ready ? "未准备" : room.Running ? "载入中" : "已准备";
             row.Cells[3].color = member.Ready ? Gold : Muted;
         }
     }
 
     private void Equipment()
     {
-        bool online = MatchSession.IsOnline;
+        bool online = session.IsOnline;
         // 即使上一条准备还在途中，也按可靠通道顺序撤销它。
         if (online && session.Server == null) session.Ready(false);
         Open(Screen.Workshop, online ? ReturnToRoom : session.Solo, online ? ReturnToRoom : Home);
@@ -230,16 +234,15 @@ internal sealed class MatchPanel : IDisposable
 
     private void Pause()
     {
-        MatchSession.Local.CancelWeaponInput();
         Open(Screen.Pause, EnterGame, EnterGame);
-        string info = !MatchSession.IsOnline ? "单机游戏" : ModeName(session.Room.Mode) + "    ·    对局仍在进行";
+        string info = !session.IsOnline ? "单机游戏" : ModeName(session.Room.Mode) + "    ·    对局仍在进行";
         ui.Heading("游戏菜单", "SESSION");
         ui.Label(ui.Page, info, 246, 180, 1240, 64, 31, Muted);
         ui.Button(ui.Page, "继续游戏", 246, 297, 330, EnterGame, true);
         string leave = session.Server != null ? "结束房间" : "退出对局";
         ui.Button(ui.Page, leave, 246, 376, 330, () =>
             Confirm(leave, session.Server != null ? "确定结束所有玩家的对局？" :
-                MatchSession.IsOnline ? "离线角色仍可能受伤。重连可接回未被替换的角色。" : "确定结束本次单机对局？", session.Leave, Pause));
+                session.IsOnline ? "离线角色仍可能受伤。重连可接回未被替换的角色。" : "确定结束本次单机对局？", session.Leave, Pause));
     }
 
     private void Confirm(string titleText, string message, Action yes, Action no)
@@ -251,14 +254,13 @@ internal sealed class MatchPanel : IDisposable
         ui.Button(ui.Page, "取消", 468, 300, 200, no);
     }
 
-    internal static string ModeName(MatchSession.Mode mode) => mode switch
+    internal static string ModeName(MatchMode mode) => mode switch
     {
-        MatchSession.Mode.Coop => "合作 PvE",
-        MatchSession.Mode.Versus => "对战 PvP",
-        MatchSession.Mode.Mixed => "混合 PvPvE",
+        MatchMode.Coop => "合作 PvE",
+        MatchMode.Versus => "对战 PvP",
+        MatchMode.Mixed => "混合 PvPvE",
         _ => "单机"
     };
-    internal static string ModelName(byte model) => model == 1 ? "照小兔" : "默认角色";
     internal void Notify(string message) => ui.Notify(message);
 
     internal void Tick()
@@ -269,7 +271,7 @@ internal sealed class MatchPanel : IDisposable
         {
             if (k != null && (k.escapeKey.wasPressedThisFrame || k.f6Key.wasPressedThisFrame))
             {
-                var window = MatchSession.Local.GetComponentInChildren<RPG4.LoadoutTemplate.LoadoutWindowUI>(true);
+                var window = session.Local.GetComponentInChildren<RPG4.LoadoutTemplate.LoadoutWindowUI>(true);
                 if (window && window.IsOpen)
                 {
                     // 拖动中的 Esc 只取消本次操作，兼容窗口和输入在同帧的两种执行顺序。

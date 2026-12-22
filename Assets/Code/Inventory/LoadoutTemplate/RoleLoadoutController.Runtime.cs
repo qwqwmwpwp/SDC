@@ -63,13 +63,17 @@ namespace RPG4.LoadoutTemplate
         }
         public bool TrySelectWeapon(LoadoutSlotId slot, out string error)
         {
-            if (!IsAuthority && initialized && isActiveAndEnabled && slot.Layout().IsWeapon && requestSelection != null)
+            if (!slot.Layout().IsWeapon) return Fail("不是持握武器槽。", out error);
+            if (!IsAuthority)
             {
                 error = null;
-                requestSelection(slot);
-                return true;
+                if (!initialized || !isActiveAndEnabled || selectionRequests == null)
+                    return Fail("当前不能切换武器。", out error);
+                // 待决时再选原槽是一次有效的改选。空槽按选择本身判断，不用回退后的实际持枪槽。
+                if (!SelectionPending && slot == selectedWeaponSlot) return true;
+                return selectionRequests.RequestSelection(slot) || Fail("当前不能切换武器。", out error);
             }
-            if (!CanStartRuntime(out error) || !slot.Layout().IsWeapon) return Fail(error ?? "不是持握武器槽。", out error);
+            if (!CanStartRuntime(out error)) return false;
             if (slot == selectedWeaponSlot) return true;
             if (!CommitCoordinator.TryEnter(out IDisposable transaction, out LoadoutFailure failure))
                 return Fail(failure.Reason, out error);

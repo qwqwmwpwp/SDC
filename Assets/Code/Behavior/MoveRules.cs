@@ -4,6 +4,11 @@ using UnityEngine;
 internal sealed class MoveRules
 {
     internal const float RearAngle = 177f; // 正后方容差内沿用最近转向侧。
+    private const float LateralBonus = 0.8f;
+
+    // 自由转向可追加的侧向变化预算，实际驱动与外部校验共享同一上限。
+    internal static float TurnAllowance(float limit) => limit * LateralBonus;
+
     private float lastTurnSign = 1f;
     private float memorySeconds;
 
@@ -54,7 +59,7 @@ internal sealed class MoveRules
                 float reverse = Mathf.Max(0f, -along);
                 // 普通过弯的抓地修正仍限制在原值的 80% 以内。
                 float correction = 2f * (lateral + 0.4f * reverse);
-                limit += Mathf.Min(correction, limit * 0.8f);
+                limit += Mathf.Min(correction, TurnAllowance(limit));
                 if (slowing && reverse > 0f)
                 {
                     // 用速度与输入夹角的余弦平方加权，越接近正反向，制动越强。

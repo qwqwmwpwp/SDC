@@ -5,6 +5,16 @@ using RPG4.Backpack.Items;
 
 namespace RPG4.LoadoutTemplate
 {
+    // 副本的可见范围由角色身份决定，与是否能选槽无关。
+    public enum LoadoutAudience : byte { Observer, Owner }
+
+    // 拥有者可以继续改选。等待确认期间不把旧枪交给新的攻击或换弹。
+    public interface IWeaponSelection
+    {
+        LoadoutSlotId? PendingSelection { get; }
+        bool RequestSelection(LoadoutSlotId slot);
+    }
+
     public struct LoadoutSlotValue
     {
         public LoadoutSlotId Slot;
@@ -34,8 +44,12 @@ namespace RPG4.LoadoutTemplate
 
     public sealed partial class RoleLoadoutController
     {
-        private Action<LoadoutSlotId> requestSelection;
+        private LoadoutAudience? replicaAudience;
+        private IWeaponSelection selectionRequests;
         private long replicaRevision = -1;
+        public long Revision => IsAuthority ? CommitCoordinator.Revision : replicaRevision;
+        public LoadoutSlotId? PendingSelection => selectionRequests?.PendingSelection;
+        public bool SelectionPending => PendingSelection.HasValue;
 
         internal RoleSlotConfiguration RequireSlot(LoadoutSlotId id)
         {
@@ -45,15 +59,17 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 本机角色能发出选槽请求，远端角色只需要手持和穿戴外观。
-        public void BindReplica(uint actorId, Action<LoadoutSlotId> select)
+        public void BindReplica(uint actorId, LoadoutAudience audience, IWeaponSelection requests = null)
         {
-            if (initialized) throw new InvalidOperationException("库存身份已绑定。");
+            if (initialized || replicaAudience.HasValue) throw new InvalidOperationException("库存身份已绑定。");
             ActorId = actorId;
-            requestSelection = select;
+            replicaAudience = audience;
+            selectionRequests = audience == LoadoutAudience.Owner ? requests : null;
         }
 
-        public LoadoutReplica CaptureReplica(bool visibleOnly, LoadoutCommitRecord commit = null)
+        public LoadoutReplica CaptureReplica(LoadoutAudience audience, LoadoutCommitRecord commit = null)
         {
+            bool visibleOnly = audience != LoadoutAudience.Owner;
             var values = new List<LoadoutSlotValue>();
             var selection = selectedWeaponSlot;
             if (visibleOnly)
@@ -120,7 +136,8 @@ namespace RPG4.LoadoutTemplate
         // 单批所有物品都能按本地定义还原后才替换端点。整批通知一次，避免换装途中短暂空手。
         public bool ApplyReplica(LoadoutReplica update)
         {
-            if (IsAuthority || update.Public != (requestSelection == null)) return false;
+            if (IsAuthority || replicaAudience != (update.Public ? LoadoutAudience.Observer : LoadoutAudience.Owner))
+                return false;
             if (update.Revision < replicaRevision || !update.Full && update.Revision == replicaRevision) return true;
             if (!update.Full && (!initialized || update.Revision != replicaRevision + 1)) return false;
             if (update.Full && !update.Public && update.Slots.Length != slots.Length)
@@ -169,7 +186,7 @@ namespace RPG4.LoadoutTemplate
 
         public bool ApplyShot(LoadoutShotDelta delta)
         {
-            if (IsAuthority || requestSelection == null) return false;
+            if (IsAuthority || replicaAudience != LoadoutAudience.Owner) return false;
             if (delta.Revision <= replicaRevision) return true;
             var slot = CurrentWeaponEndpoint();
             var weapon = slot?.Item?.RuntimeItem;

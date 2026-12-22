@@ -12,13 +12,16 @@ internal struct RoomListing : NetworkMessage
     public int Version, Count, Limit;
     public string Host, Scene, Map;
     public ushort Port;
-    public MatchSession.Mode Mode;
-    public bool Running, AllowLate;
+    public MatchMode Mode;
+    public RoomPhase Phase;
+    public bool AllowLate;
+    internal bool Running => Phase != RoomPhase.Waiting;
+    internal bool Compatible => Version == OnlineSession.Protocol;
 
     internal bool Matches(in RoomListing other) =>
         Id == other.Id && Version == other.Version && Count == other.Count && Limit == other.Limit &&
         Host == other.Host && Scene == other.Scene && Map == other.Map && Port == other.Port &&
-        Mode == other.Mode && Running == other.Running && AllowLate == other.AllowLate;
+        Mode == other.Mode && Phase == other.Phase && AllowLate == other.AllowLate;
 }
 
 // 房间只公布浏览列表需要的信息，地址取 UDP 响应来源，准备装备和重连标识不参与广播。
@@ -34,22 +37,34 @@ internal sealed class MatchDiscovery : NetworkDiscoveryBase<FindRoom, RoomListin
 
     internal readonly List<Entry> Entries = new();
     internal int Revision { get; private set; }
-    private MatchSession session;
+    private OnlineSession host;
+    private Action<string> notify;
     private double nextExpiry;
-    internal void Initialize(MatchSession owner)
+    internal void Initialize(Action<string> onNotice)
     {
-        session = owner;
+        notify = onNotice;
         secretHandshake = 0x5344434c414e3031L;
     }
 
     // 动态添加，传输只在房主创建房间后可用，不在启动界面自动监听。
     public override void Start() { }
 
-    internal void Advertise(Transport kcp)
+    internal void Advertise(OnlineSession session, Transport kcp)
     {
+        host = session;
         transport = kcp;
         try { AdvertiseServer(); }
-        catch (Exception) { session.Notify("无法广播房间，仍可使用 IP 直连"); }
+        catch (Exception) { notify("无法广播房间，仍可使用 IP 直连"); }
+    }
+
+    // 列表只负责触发刷新，套接字生命周期由发现组件管理。
+    internal void Refresh() => BroadcastDiscoveryRequest();
+
+    internal void Close()
+    {
+        StopDiscovery();
+        host = null;
+        transport = null;
     }
 
     internal void Search()
@@ -66,7 +81,7 @@ internal sealed class MatchDiscovery : NetworkDiscoveryBase<FindRoom, RoomListin
             clientUdpClient.Client.IOControl(udpConnectionReset, new byte[4], null);
 #endif
         }
-        catch (Exception) { session.Notify("无法搜索局域网，请使用 IP 直连"); }
+        catch (Exception) { notify("无法搜索局域网，请使用 IP 直连"); }
     }
 
     internal void Expire()
@@ -82,16 +97,17 @@ internal sealed class MatchDiscovery : NetworkDiscoveryBase<FindRoom, RoomListin
         }
     }
 
-    protected override FindRoom GetRequest() => new FindRoom { Version = MatchSession.Protocol };
+    protected override FindRoom GetRequest() => new FindRoom { Version = OnlineSession.Protocol };
     protected override RoomListing ProcessRequest(FindRoom request, IPEndPoint endpoint)
     {
-        var room = session.Room;
+        if (host == null) return default;
+        var room = host.Room;
         if (room.Members == null) return default;
         return new RoomListing
         {
-            Id = room.Id, Version = MatchSession.Protocol, Count = room.Members.Length, Limit = room.Limit,
-            Host = session.Profile.Name, Scene = session.MapScene, Map = session.Map,
-            Port = session.Port, Mode = room.Mode, Running = room.Running, AllowLate = room.AllowLate
+            Id = room.Id, Version = OnlineSession.Protocol, Count = room.Members.Length, Limit = room.Limit,
+            Host = host.Profile.Name, Scene = room.Scene, Map = MatchCatalog.MapName(room.Scene),
+            Port = host.Port, Mode = room.Mode, Phase = room.Phase, AllowLate = room.AllowLate
         };
     }
 
@@ -100,7 +116,7 @@ internal sealed class MatchDiscovery : NetworkDiscoveryBase<FindRoom, RoomListin
         if (clientUdpClient == null || response.Id == Guid.Empty || response.Port == 0 ||
             response.Limit < 2 || response.Limit > 32 || response.Count < 1 || response.Count > response.Limit ||
             !LocalProfile.ValidName(response.Host) || string.IsNullOrEmpty(response.Map) || response.Map.Length > 30 ||
-            response.Mode < MatchSession.Mode.Coop || response.Mode > MatchSession.Mode.Mixed) return;
+            Array.IndexOf(MatchCatalog.OnlineModes, response.Mode) < 0) return;
         double expires = Time.realtimeSinceStartupAsDouble + 10d;
         foreach (var entry in Entries)
         {

@@ -7,18 +7,13 @@ internal readonly struct MotionLimits
     private readonly float freeSpeed, aimSpeed, acceleration, turnRate;
     internal float Speed => Mathf.Max(freeSpeed, aimSpeed);
 
-    internal MotionLimits(float walkSpeed, float runSpeed, AimMovementSpeeds aimSpeeds,
-        float acceleration, float braking, float directionalAcceleration, float directionalBraking,
-        float turnRate, float directionalTurnRate)
+    // 每次校验读取角色当前配置，调速和转向规则无需另行复制。
+    internal MotionLimits(Player actor)
     {
-        freeSpeed = Mathf.Max(walkSpeed, runSpeed);
-        float walk = aimSpeeds.TryRead(true, out var w) ? w : walkSpeed;
-        float run = aimSpeeds.TryRead(false, out var r) ? r : runSpeed;
-        aimSpeed = Mathf.Max(walk, run);
-        // 自由转向时 MoveRules 允许额外 80% 的侧向修正。反向追加制动只消耗原速。
-        this.acceleration = Mathf.Max(1.8f * Mathf.Max(acceleration, braking),
-            Mathf.Max(directionalAcceleration, directionalBraking));
-        this.turnRate = Mathf.Max(turnRate, directionalTurnRate);
+        freeSpeed = Mathf.Max(actor.WalkSpeed, actor.RunSpeed);
+        aimSpeed = actor.AimSpeedLimit;
+        acceleration = actor.AccelerationLimit;
+        turnRate = actor.TurnRateLimit;
     }
 
     private static float Horizontal(Vector3 value) => new Vector2(value.x, value.z).magnitude;

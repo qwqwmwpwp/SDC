@@ -15,8 +15,11 @@ MonoBehaviour:
   font: {fileID: 11400000, guid: f12b676d56524a258bf2c7b19fee6454, type: 2}
   input: {fileID: 1455365149, guid: 8fb9e28e22ae4c188c349627ed79a4d8, type: 3}
   inventory: {fileID: 600004, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
-  standard: {fileID: 5792361334192230262, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
-  rabbit: {fileID: 5792361334192230262, guid: b7fc254e7ade60b45812275b2ffd5fe2, type: 3}
+  characters:
+  - displayName: 默认角色
+    prefab: {fileID: 5792361334192230262, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+  - displayName: 照小兔
+    prefab: {fileID: 5792361334192230262, guid: b7fc254e7ade60b45812275b2ffd5fe2, type: 3}
   startingStock:
   - definition: {fileID: 11400000, guid: 24150e1572cd41c19785d34f79f73958, type: 2}
     origin: {x: 0, y: 0}

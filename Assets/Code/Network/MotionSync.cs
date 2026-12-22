@@ -8,15 +8,17 @@ internal enum MotionResult { Ignore, Accept, Correct }
 // 每帧只由 Sample 将插值后的位姿写到运动学刚体，主机视角同样平滑。
 internal sealed class MotionSync
 {
+    internal const double ShotHistoryWindow = 0.35;
+    internal const double IdleInterval = 0.16;
     private const double Jitter = 0.12, MaxInterval = 0.5, HandoffWindow = 0.35;
     private const float ContactMargin = 0.16f;
     private const int HistoryLength = 32;
     private readonly CharacterPhysics motor;
+    private readonly bool isServer;
     private readonly MotionPath path;
     private MotionState current, airStart, handoff, sent;
     private MotionState[] history;
-    private (double time, double sentAt, Vector3 position)[] sentPositions;
-    private int positionCount, positionIndex;
+    private ShotHistory approved, broadcast;
     private List<MotionState> buffer;
     private double clockOffset, received, timeLeft, handoffUntil, playback, sampled, interval;
     private Vector3 correction;
@@ -37,13 +39,19 @@ internal sealed class MotionSync
         }
     }
 
-    internal MotionSync(CharacterPhysics motor)
+    internal MotionSync(CharacterPhysics motor, bool isServer)
     {
         this.motor = motor;
+        this.isServer = isServer;
         path = new MotionPath(motor.Capsule);
         current.ReadMotor(motor);
         current.Aim = motor.Forward;
         clockOffset = -Time.fixedTimeAsDouble;
+        if (isServer)
+        {
+            broadcast = new ShotHistory();
+            broadcast.Reset(current);
+        }
     }
 
     // 可靠交接给出共同的时间和序号起点，客户端与主机无需共享 Unity 的启动时间。
@@ -70,7 +78,11 @@ internal sealed class MotionSync
         interval = 0.04;
         clockOffset = state.Time - Time.fixedTimeAsDouble;
         buffer?.Clear();
-        positionCount = positionIndex = 0;
+        if (isServer)
+        {
+            broadcast.Reset(state);
+            if (replica) (approved ??= new ShotHistory()).Reset(state);
+        }
         if (history != null) Array.Clear(history, 0, history.Length);
         motor.SetReplica(replica, state.Position, state.Yaw, state.Velocity, state.TurnRate, state.Supported);
     }
@@ -86,7 +98,7 @@ internal sealed class MotionSync
         current.Facing = goal.Facing;
         current.Aim = aim.normalized;
         current.Phase = phase;
-        if (!MatchSession.IsServer)
+        if (!isServer)
         {
             history ??= new MotionState[HistoryLength];
             history[current.Sequence % HistoryLength] = current;
@@ -101,7 +113,7 @@ internal sealed class MotionSync
         if (state.Epoch == sent.Epoch && state.Revision == sent.Revision)
         {
             if (state.Sequence == sent.Sequence) return false;
-            if (state.Time - sent.Time < 0.16 && state.Velocity.sqrMagnitude < 0.001f &&
+            if (state.Time - sent.Time < IdleInterval && state.Velocity.sqrMagnitude < 0.001f &&
                 sent.Velocity.sqrMagnitude < 0.001f && state.Position == sent.Position &&
                 state.Target == sent.Target && state.Facing == sent.Facing && state.Mode == sent.Mode &&
                 state.Supported == sent.Supported && state.Blocked == sent.Blocked &&
@@ -114,39 +126,15 @@ internal sealed class MotionSync
 
     private static bool Newer(uint value, uint baseline) => unchecked((int)(value - baseline)) > 0;
 
-    // 只保留主机真正下发的位置，用于核对移动靶。即使达到 50 Hz，24 个样本也覆盖 350ms。
-    internal void RecordSent(in MotionState state)
-    {
-        sentPositions ??= new (double, double, Vector3)[24];
-        sentPositions[positionIndex] = (state.Time, Time.unscaledTimeAsDouble, state.Position);
-        positionIndex = (positionIndex + 1) % sentPositions.Length;
-        positionCount = Math.Min(positionCount + 1, sentPositions.Length);
-    }
+    // 出生、可靠交接和普通转发都可以成为客户端曾看到的位置。
+    internal void RecordSent(in MotionState state) => broadcast.Record(state);
 
-    internal bool TryGetSentPosition(uint epoch, double time, double maxAge, out Vector3 position)
-    {
-        position = default;
-        if (epoch != current.Epoch || positionCount == 0 || !(time >= 0 && time <= current.Time)) return false;
-        double oldest = Time.unscaledTimeAsDouble - maxAge;
-        int index = (positionIndex + sentPositions.Length - 1) % sentPositions.Length;
-        var later = sentPositions[index];
-        if (time > later.time) return false;
-        for (int i = 0; i < positionCount; ++i)
-        {
-            var earlier = sentPositions[index];
-            if (earlier.time <= time)
-            {
-                double span = later.time - earlier.time;
-                double t = span > 0d ? (time - earlier.time) / span : 0d;
-                if (earlier.sentAt + (later.sentAt - earlier.sentAt) * t < oldest) return false;
-                position = Vector3.Lerp(earlier.position, later.position, (float)t);
-                return true;
-            }
-            later = earlier;
-            index = (index + sentPositions.Length - 1) % sentPositions.Length;
-        }
-        return false;
-    }
+    internal bool TryGetSentPosition(uint epoch, double time, double maxAge, out Vector3 position) =>
+        broadcast.TryTarget(epoch, time, maxAge, out position);
+
+    internal bool TryShooter(in MotionState shot, out Vector3 position, out float yaw,
+        out Vector3 priorAim, out float elapsed) =>
+        approved.TryShooter(shot, out position, out yaw, out priorAim, out elapsed);
 
     // 每次上传只消耗主机实际走过的时间和距离。抖动、挤压的容差不能逐包重新领取。
     private bool Validate(in MotionState from, ref MotionState state, in MotionLimits limits)
@@ -191,10 +179,13 @@ internal sealed class MotionSync
             state.Revision != current.Revision || !Newer(state.Sequence, current.Sequence))
             return MotionResult.Ignore;
 
+        // 浮点舍入造成的倒退也不能写入有序历史，按同一物理步核对。
+        if (state.Time < current.Time && state.Time >= current.Time - 0.000001) state.Time = current.Time;
         if (!Validate(current, ref state, limits))
         {
             current.Sequence = state.Sequence;
             current.Revision++;
+            approved.Reset(current);
             state = current;
             return MotionResult.Correct;
         }
@@ -204,6 +195,7 @@ internal sealed class MotionSync
             state.Phase = 0f;
         }
         Push(state);
+        approved.Record(state);
         return MotionResult.Accept;
     }
 
@@ -298,7 +290,7 @@ internal sealed class MotionSync
         if (buffer != null && buffer.Count > 0)
         {
             double gap = current.Time - playback;
-            double target = MatchSession.IsServer ? interval : interval * 2;
+            double target = isServer ? interval : interval * 2;
             double rate = gap > target + interval ? 1.1 : gap < target ? 0.9 : 1d;
             playback = Math.Min(current.Time, Math.Max(current.Time - target - interval, playback + (now - sampled) * rate));
             sampled = now;

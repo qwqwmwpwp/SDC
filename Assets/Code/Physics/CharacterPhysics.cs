@@ -133,6 +133,8 @@ public sealed class CharacterPhysics
         body.interpolation = RigidbodyInterpolation.None;
         body.isKinematic = replica;
         body.useGravity = !replica && useGravity;
+        // 接管可能与死亡释放在同一帧，跨朝向的采样不能直接求差。
+        if (Mathf.Abs(Mathf.DeltaAngle(MotorYaw, yaw)) > 0.01f) ragdoll?.DiscardPreviousPose();
         Place(position, yaw);
         if (replica) return;
         body.velocity = velocity;

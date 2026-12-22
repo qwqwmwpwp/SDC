@@ -7,6 +7,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
 {
     [SerializeField] private InputActionAsset actions;
     private ShoulderCameraRig shoulderView;
+    internal bool MenuBlocked { get; set; }
 
     private InputActionMap map;
     private InputAction move;
@@ -75,7 +76,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     // 用本帧水平视向换算移动和转身，镜头俯仰保留在观察目标上。
     public override void Collect(Vector3 characterForward, ref CharacterInputFrame frame)
     {
-        if (MatchSession.MenuOpen)
+        if (MenuBlocked)
         {
             frame.HasLocalControl = frame.WeaponInputBlocked = true;
             frame.FireHeld = fire?.IsPressed() == true;
