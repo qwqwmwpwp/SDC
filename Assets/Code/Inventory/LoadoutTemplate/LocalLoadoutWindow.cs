@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SDC.Events;
 using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
@@ -8,7 +9,8 @@ namespace RPG4.LoadoutTemplate
     public sealed class LocalLoadoutWindow : IDisposable
     {
         private readonly RoleLoadoutController role;
-        private readonly LoadoutWindowRoute route;
+        private readonly object route;
+        private EventSubscription windowIntent, stateQuery, dropIntent;
         private bool disposed;
         private LoadoutWindowSession windowSession;
         private readonly ILoadoutConnection connection;
@@ -24,16 +26,17 @@ namespace RPG4.LoadoutTemplate
         public LocalLoadoutWindow(RoleLoadoutController role, object route, ILoadoutConnection connection = null)
         {
             this.role = role;
-            this.route = LoadoutWindowRoute.For(route);
+            this.route = route ?? throw new ArgumentNullException(nameof(route));
             this.connection = connection;
         }
 
         // 从本机路由接收窗口意图，并在角色库存停用时同步关闭会话。
         public void Connect()
         {
-            if (disposed || ReferenceEquals(route.Window, this)) return;
-            if (route.Window != null) throw new InvalidOperationException("背包地址已绑定其他角色。");
-            route.Window = this;
+            if (disposed || windowIntent.IsAlive) return;
+            var bus = EventBus.Global;
+            windowIntent = bus.SubscribeExclusive<bool>(LoadoutChannels.WindowRequested, route, this, SetWindowOpen);
+            stateQuery = bus.Subscribe(LoadoutChannels.WindowStateRequested, route, this, SendFullState);
             role.Unavailable += Close;
             SendFullState();
         }
@@ -43,8 +46,9 @@ namespace RPG4.LoadoutTemplate
         {
             if (disposed) return;
             disposed = true;
+            windowIntent.Dispose();
+            stateQuery.Dispose();
             role.Unavailable -= Close;
-            if (ReferenceEquals(route.Window, this)) route.Window = null;
             Close();
         }
 
@@ -52,7 +56,7 @@ namespace RPG4.LoadoutTemplate
         private void Close() => SetWindowOpen(false);
 
         // 创建或终止本地窗口会话，并发布当前显示状态。
-        internal void SetWindowOpen(bool open)
+        private void SetWindowOpen(bool open)
         {
             if (open == IsWindowOpen) return;
             if (open)
@@ -68,9 +72,11 @@ namespace RPG4.LoadoutTemplate
         // 输入方和连接都可能同步关窗或重新开窗，只交还仍有效的本次会话。
         private LoadoutWindowSession BeginWindow()
         {
-            var opened = new LoadoutWindowSession(this);
+            var opened = new LoadoutWindowSession();
             windowSession = opened;
             if (connection == null) standalone = new LoadoutTransferSession(role, opened.Id);
+            dropIntent = EventBus.Global.SubscribeExclusive<LoadoutDropIntent>(LoadoutChannels.OperationRequested,
+                opened, this, intent => SubmitDrop(opened, intent));
             role.Changed += MarkInventoryDirty;
             role.RulesChanged += MarkRulesDirty;
             WindowOpened?.Invoke();
@@ -85,6 +91,7 @@ namespace RPG4.LoadoutTemplate
             if (closing == null) return;
             closing.Close();
             windowSession = null;
+            dropIntent.Dispose();
             standalone = null;
             role.Changed -= MarkInventoryDirty;
             role.RulesChanged -= MarkRulesDirty;
@@ -160,7 +167,7 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 为初次开窗、重新订阅和过期操作提供完整状态。
-        internal void SendFullState() => PublishWindow(true);
+        private void SendFullState() => PublishWindow(true);
 
         // 仅为变化的槽或储物区构造显示投影，关闭时发布空会话。
         private void PublishWindow(bool full)
@@ -187,7 +194,8 @@ namespace RPG4.LoadoutTemplate
             }
             inventoryDirty = lootDirty = false;
             if (refreshLoot || changes != null)
-                route.Publish(new LoadoutWindowState(windowSession, changes, lootSource != null, sections));
+                EventBus.Global.Publish(LoadoutChannels.WindowChanged, route,
+                    new LoadoutWindowState(windowSession, changes, lootSource != null, sections));
         }
 
         // 先按显示版本筛选端点，仅为首次展示或发生变化的槽位复制内容。
@@ -224,8 +232,8 @@ namespace RPG4.LoadoutTemplate
             if (windowSession != null && windowSession.Id == session) Close();
         }
 
-        // 独立背包示例沿用本地事务。对局中的窗口只提交意图，等待主机确认。
-        internal void SubmitDrop(LoadoutWindowSession session, LoadoutDropIntent intent)
+        // 对局通过连接提交给主机，整备和独立背包使用本地事务。
+        private void SubmitDrop(LoadoutWindowSession session, LoadoutDropIntent intent)
         {
             if (!ReferenceEquals(windowSession, session)) return;
             if (connection != null)
@@ -247,8 +255,8 @@ namespace RPG4.LoadoutTemplate
         {
             var current = windowSession;
             if (current == null || current.Id != session) return;
-            try { current.Complete(id, code, message); }
-            catch (Exception exception) { Debug.LogException(exception); }
+            EventBus.Global.Publish(LoadoutChannels.OperationCompleted, current,
+                new LoadoutOperationResult(id, code, message));
             if (current.IsActive) PublishWindow(code != LoadoutResultCode.Success);
         }
     }

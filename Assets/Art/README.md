@@ -1,31 +1,33 @@
 # 美术素材
 
-`Assets/Art` 存放模型、材质、贴图、动画、音频、字体和界面图像。组装后的角色、武器和界面放在 [预制体与数据目录](../PrefabsAndData/README.md)。工厂建筑及配套材质另见 [Maps/Factory](../Maps/Factory/)。
+按对象归档模型、材质与贴图，文件名标明对象和用途，如 `Hair.png`、`Hair.mat`。多个预制体共用同一素材时复用引用。装配与配置见[预制体与数据](../PrefabsAndData/README.md)。
 
-## 素材入口
-
-- [ZhaoXiaoTu](ZhaoXiaoTu/) 包含照小兔的模型、贴图和材质。替换骨架时核对 [模型附属运动](../Code/Models/ZhaoXiaoTu/ZhaoSecondaryMotion.cs) 所绑定的发辫、裙摆和身体骨骼。
-- [Weapons](Weapons/) 按武器和共用素材归档。手持模型的选择由 [物品定义和清单](../PrefabsAndData/Inventory/) 控制。
-- [UI](UI/) 按背包、健康面板、武器 HUD 和共用图像归档。字体在 [Fonts](Fonts/)，音频在 [Audio](Audio/)。
-
-## GaspFix 动画素材
-
-[导入工具](../Code/Animation/Editor/) 根据以下源文件生成动画片段。排查动作变化时，从控制器引用的片段回查对应源文件。
-
-| 源文件 | 导入内容 |
+| 素材 | 修改时检查 |
 | --- | --- |
-| [GaitCycles](GaspFix/GaitCycles/) 下的 `.gaitcycle` | 将循环姿势和双脚支撑曲线映射到共用步态相位 |
-| 同目录的 `.supportclip` | 为待机、跑停和掉头生成双脚支撑曲线，同时提供跑停距离或掉头转角标定 |
-| [Injuries](GaspFix/Injuries/) 下的 `.bodymotion` | 根据关键姿势生成击倒、起身和死亡片段 |
-| [RifleRaise.riflepose](GaspFix/RifleRaise.riflepose) | 根据抵肩姿势与手臂、躯干轨迹生成抬枪片段 |
+| [大厅图层](UI/Lobby/) | `station` 和 `focus` 是背景，`row` 和 `selectedRow` 是列表行。替换按钮时核对[两组状态图的顺序](../PrefabsAndData/README.md#大厅与整备) |
+| [界面](UI/) | [背包](#背包素材)、[健康面板](UI/HealthPanel/)和[武器 HUD](UI/WeaponHUD/) 分目录存放。另见[字体](Fonts/)和[音频](Audio/) |
+| [照小兔](ZhaoXiaoTu/) | 换骨架时核对[附属运动](../Code/Models/ZhaoXiaoTu/ZhaoSecondaryMotion.cs)所需的发辫、裙摆和身体骨骼 |
+| [武器](Weapons/) | 手持外观由[物品定义与清单](../PrefabsAndData/README.md#物品与手持模型)选择 |
+| [工厂](../Maps/Factory/) | 建筑、贴图与配套材质在地图目录 |
 
-步态和支撑片段通过 `sourceGuid` 与 `sourceClipId` 定位源动画。替换 FBX 后若只有部分动作异常，除检查 `.meta` 外，还要检查相应的子资源编号是否仍能解析。控制器与角色预制体的绑定见 [角色配置](../PrefabsAndData/README.md)。
+## 背包素材
 
-重新裁切片段时，按裁切后的时间轴核对以下数据。
+| 要替换的画面 | 来源与[界面绑定](../PrefabsAndData/README.md#背包界面) |
+| --- | --- |
+| 战斗背景 | [FieldStation.png](UI/Inventory/FieldStation.png) 为静态虚化图，左侧提亮角色，中右保持低对比。整备沿用大厅背景 |
+| 容器本体 | [FieldContainers.png](UI/Inventory/FieldContainers.png) 按 `ChestRig`、`Pocket`、`Backpack`、`SafeBox` 切片。优先取容器物品定义的 `icon`，未配定义时用 `containerIcon` |
+| 物品图标 | 弹匣、弹药和配件用 [Inventory](UI/Inventory/) 下的 `Field_*.png`。更换定义的 `icon` 时，核对清单中的 `ImageFragment` 是否也要更新 |
+| 标题与空槽 | `ContainerUI.headerIcons` 按 `ContainerKind` 取[容器符号](UI/Inventory/ContainerPictograms.png)和[背包图标](UI/Inventory/icon_backpack.png)。`LoadoutTemplateUI.emptySlots` 使用[装备剪影](UI/Inventory/EquipmentSilhouettes.png)和[主武器剪影](UI/WeaponHUD/Modules/Weapon-Silhouette.png) |
 
-- [跑停示例](GaspFix/GaitCycles/RunStopLeftFoot.supportclip) 的 `remainingMeters` 按源片段帧率采样，单位为米，逐项递减到零。零距离之后要留出收势时间。
-- [掉头示例](GaspFix/GaitCycles/RunTurnLeftLeftFoot.supportclip) 的 `turnTiming.angleTimes` 依次记录转过总角程 25%、50%、75% 时的归一化时刻。检查实际转角采样区间的左右脚支撑，接步由曲线与轨迹决定，无需另填出口脚标记。
+替换图集时保留 `.meta`、切片名称和子资源 ID，重切后复查引用。物品图使用透明底，名称、数量和描边由 UI 绘制。按实际格子大小检查轮廓，尤其是单格弹药的右下角数量和配件旋转后的顶部标签。
 
-## 更新素材
+## GaspFix 动画导入
 
-同一对象的配套文件放在一起，文件名标明对象和用途，例如 `Hair.png` 与 `Hair.mat`。多个预制体使用同一素材时直接复用引用。更新、改名或移动素材时保留原有 `.meta`，避免断开场景和预制体引用。
+四类源文件用 `sourceGuid` 和 `sourceClipId` 定位原片段。替换 FBX 后，即使文件 GUID 没变，也要检查子片段编号。[导入工具](../Code/Animation/Editor/)生成片段，重裁后按新时间轴复核标定。
+
+| 源文件 | 保留的数据 |
+| --- | --- |
+| `.gaitcycle` | [向前行走](GaspFix/GaitCycles/Walk_Loop_F.gaitcycle)定义公共相位，其余片段通过 `referenceGuid` 对齐循环姿势和双脚支撑 |
+| `.supportclip` | 待机、跑停、掉头的双脚支撑。[跑停](GaspFix/GaitCycles/RunStopLeftFoot.supportclip)的 `remainingMeters` 按源帧率采样，剩余距离以米计，递减到零后留收势时间。[掉头](GaspFix/GaitCycles/RunTurnLeftLeftFoot.supportclip)的 `turnTiming.angleTimes` 记录转过 25%、50%、75% 总角度时的归一化时间 |
+| `.bodymotion` | [受击动作](GaspFix/Injuries/)中的击倒、起身与死亡关键姿势 |
+| `.riflepose` | [抬枪片段](GaspFix/RifleRaise.riflepose)的抵肩姿势、手臂与躯干轨迹 |

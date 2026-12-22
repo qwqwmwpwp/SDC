@@ -2,6 +2,7 @@
   "name": "RPG4.LoadoutPresentation",
   "rootNamespace": "RPG4.LoadoutTemplate",
   "references": [
+    "SDC.Events",
     "RPG4.LoadoutTemplate",
     "RPG4.Backpack.Core",
     "RPG4.Backpack.Items",

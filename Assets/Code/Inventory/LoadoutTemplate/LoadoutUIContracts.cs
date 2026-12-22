@@ -6,7 +6,8 @@ using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
-    public enum ContainerLayoutMode { AuthoredCells = 0, Rectangle = 1, Coordinates = 2 }
+    // 保留资产中的数值，0 曾用于由界面预置格子决定形状。
+    public enum ContainerLayoutMode { Rectangle = 1, Coordinates = 2 }
     public enum ContainerKind { None = 0, ChestRig = 1, Pocket = 2, Backpack = 3, SafeBox = 4 }
     public enum CellFeedback { Normal = 0, Hovered = 1, Allowed = 2, Blocked = 3 }
     public enum LoadoutDragKind { Item = 0, Container = 1 }
@@ -116,10 +117,9 @@ namespace RPG4.LoadoutTemplate
 
     public readonly struct PlacementPreview
     {
-        public PlacementPreview(bool allowed, string reason, Vector2Int origin, Vector2Int size)
-        { Allowed = allowed; Reason = reason ?? string.Empty; Origin = origin; Size = size; }
+        public PlacementPreview(bool allowed, Vector2Int origin, Vector2Int size)
+        { Allowed = allowed; Origin = origin; Size = size; }
         public bool Allowed { get; }
-        public string Reason { get; }
         public Vector2Int Origin { get; }
         public Vector2Int Size { get; }
     }

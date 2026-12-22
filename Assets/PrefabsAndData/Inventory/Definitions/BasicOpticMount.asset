@@ -15,7 +15,7 @@ MonoBehaviour:
   definitionId: BasicOpticMount
   displayName: 基础镜座
   size: {x: 2, y: 1}
-  icon: {fileID: 21300000, guid: a3ed10bf66bd47a5973e87ea768c0261, type: 3}
+  icon: {fileID: 21300000, guid: 91eed4a7d2b040e38b6a6ea373b763d0, type: 3}
   itemType:
     name: GameItems.Attachments.Optic.Mount.Basic
   equipmentType:

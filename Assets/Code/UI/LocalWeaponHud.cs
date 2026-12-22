@@ -1,6 +1,7 @@
 using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
 using RPG4.LoadoutTemplate;
+using SDC.Events;
 using UnityEngine;
 
 // 在本机角色帧末提交后，将最终的握持身份、弹药与动作状态投影到常驻 HUD。
@@ -13,6 +14,7 @@ public sealed class LocalWeaponHud : MonoBehaviour
     [SerializeField] private WeaponHudView view;
     [SerializeField, Min(0f)] private float slotHintSeconds = 1f;
     private RoleLoadoutController role;
+    private EventSubscription inventoryChanges;
     private ItemId shownWeapon;
     private LoadoutSlotId shownSlot;
     private int spareMagazines, pendingShots;
@@ -40,7 +42,7 @@ public sealed class LocalWeaponHud : MonoBehaviour
             return;
         }
         role = equipment.Role;
-        role.Committed += OnCommitted;
+        inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, role, this, OnCommitted);
         view.SetVisible(false);
     }
 
@@ -110,7 +112,7 @@ public sealed class LocalWeaponHud : MonoBehaviour
     // 释放当前角色的通知并恢复隐藏状态。
     private void OnDisable()
     {
-        if (role) role.Committed -= OnCommitted;
+        inventoryChanges.Dispose();
         role = null;
         if (view) Hide();
     }

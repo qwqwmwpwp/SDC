@@ -78,8 +78,11 @@ internal sealed class LobbyOptions
         var mode = editing ? room.Mode : MatchSession.Mode.Coop;
         bool late = !editing || room.AllowLate;
         int limit = editing ? room.Limit : session.MaxPlayers;
-        Label(0, "地图");
-        ui.Label(ui.Page, session.Map, 568, 166, 496, 70, 28, White, TextAlignmentOptions.Center);
+        // 只在提交时应用地图，取消编辑时沿用当前房间和成员的准备状态。
+        var maps = Battlefield.Maps;
+        int map = Mathf.Max(0, Array.IndexOf(maps, session.MapScene));
+        Selector(0, "地图", () => Battlefield.MapName(maps[map]),
+            step => map = (map + maps.Length + step) % maps.Length);
         var refreshLate = Selector(3, "中途加入", () => late ? "允许" : "仅重连", _ => late = !late);
         Selector(1, "游戏模式", () => MatchPanel.ModeName(mode), step =>
         {
@@ -89,21 +92,23 @@ internal sealed class LobbyOptions
         });
         Selector(2, "人数上限", () => limit + " 人", d => limit = Mathf.Clamp(limit + d, 2, session.MaxPlayers));
         Label(4, "UDP 端口");
+        TMP_InputField port = null;
         if (editing)
-        {
             ui.Label(ui.Page, session.Port.ToString(), 568, 510, 496, 70, 28, Muted, TextAlignmentOptions.Center);
-            return Finish("应用设置", () =>
+        else port = ui.Field("端口", lastPort.ToString(), 569, 518, 494, 5, true);
+
+        return Finish(editing ? "应用设置" : "创建房间", () =>
+        {
+            string scene = maps[map];
+            if (!Battlefield.Available(scene)) { ui.Notify("本机缺少所选地图，请选择其他地图"); return; }
+            if (editing)
             {
                 if (limit < session.Room.Members.Length) { ui.Notify("人数上限不能少于当前成员数"); return; }
-                session.Server.Configure(mode, limit, late);
+                session.Server.Configure(mode, limit, late, scene);
                 cancel();
-            }, cancel);
-        }
-        var port = ui.Field("端口", lastPort.ToString(), 569, 518, 494, 5, true);
-        return Finish("创建房间", () =>
-        {
-            if (!ushort.TryParse(port.text, out var value) || value == 0) ui.Notify("端口范围为 1 到 65535");
-            else session.Host(mode, lastPort = value, limit, late);
+            }
+            else if (!ushort.TryParse(port.text, out var value) || value == 0) ui.Notify("端口范围为 1 到 65535");
+            else session.Host(mode, lastPort = value, limit, late, scene);
         }, cancel);
     }
 }

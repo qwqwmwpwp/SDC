@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>按来源顺序复用容器视图，单容器和多容器共用作者配置的自动布局。</summary>
+    /// <summary>按快照顺序复用地面、仓库和战利品的容器视图。</summary>
     [DisallowMultipleComponent]
     public sealed class LootContainerListUI : MonoBehaviour
     {
@@ -16,30 +16,16 @@ namespace RPG4.LoadoutTemplate
 
         private void Awake() => Clear();
 
-        public bool ValidateConfiguration(out string error)
+        internal void SetStorageTitle(string title) => firstView.StorageTitle = title;
+
+        internal bool ValidateConfiguration(out string error)
         {
-            error = null;
             if (content == null || firstView == null || firstView.transform.parent != content)
-            { error = "战利品容器列表须接线 Content 和其直接子级的首个容器视图。"; return false; }
+            { error = "右栏首个容器必须直接挂在 Content 下。"; return false; }
             if (containerPrefab == null || containerPrefab == firstView || containerPrefab.gameObject.scene.IsValid()
                 || containerPrefab.transform.parent != null)
-            { error = "战利品容器列表须接线根节点挂载 ContainerUI 的容器预制体资产。"; return false; }
-            if (!firstView.ValidateDisplayConfiguration(out error) || !containerPrefab.ValidateDisplayConfiguration(out error)) return false;
-            return true;
-        }
-
-        internal bool ValidateSections(IReadOnlyList<LootSectionSnapshot> sections, out string error)
-        {
-            error = null;
-            int visibleCount = 0;
-            foreach (LootSectionSnapshot section in sections)
-            {
-                if (section == null || section.Grid == null || !section.Grid.IsReady) continue;
-                ContainerUI view = visibleCount++ == 0 ? firstView : containerPrefab;
-                if (section.Body != null && section.Body.Items.Count != 0 && view.Slot == null)
-                { error = "战利品 UI 未接线容器本体拖拽槽：" + section.Kind; return false; }
-            }
-            return true;
+            { error = "右栏缺少根节点挂载 ContainerUI 的容器预制体。"; return false; }
+            return firstView.ValidateDisplayConfiguration(out error) && containerPrefab.ValidateDisplayConfiguration(out error);
         }
 
         internal void Bind(IReadOnlyList<LootSectionSnapshot> sections, LoadoutWindowSession session)
@@ -59,7 +45,7 @@ namespace RPG4.LoadoutTemplate
             for (int i = visibleCount; i < pool.Count; i++) Hide(pool[i]);
         }
 
-        public void Clear()
+        internal void Clear()
         {
             EnsureFirstView();
             foreach (ContainerUI view in pool) Hide(view);

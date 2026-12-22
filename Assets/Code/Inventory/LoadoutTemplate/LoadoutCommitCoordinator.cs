@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SDC.Events;
 using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
@@ -20,7 +21,6 @@ namespace RPG4.LoadoutTemplate
         internal bool IsExecuting => executing;
         internal bool IsPublishing => publishing || publications.Count != 0;
         private bool CanAdvance => Revision < long.MaxValue;
-        internal event Action<LoadoutCommitRecord> Committed;
 
         // 地面与角色分开持有版本，同一笔转移一起复核。
         internal LoadoutStateVersion Capture(LootSource source = null) =>
@@ -114,9 +114,8 @@ namespace RPG4.LoadoutTemplate
                 while (publications.Count != 0)
                 {
                     var next = publications.Dequeue();
-                    if (Committed != null)
-                        foreach (Action<LoadoutCommitRecord> listener in Committed.GetInvocationList())
-                            Notify(() => listener(next.commit));
+                    // 保持先提交、再刷新端点的顺序，订阅者引发的后续提交留给下一轮。
+                    EventBus.Global.Publish(LoadoutChannels.Committed, role, next.commit);
                     if (next.publish != null) Notify(next.publish);
                     if (role != null) Notify(role.PublishRuntimeChanged);
                 }

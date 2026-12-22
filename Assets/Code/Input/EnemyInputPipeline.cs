@@ -1,5 +1,6 @@
 using UnityEngine;
 using RPG4.LoadoutTemplate;
+using SDC.Events;
 
 // 把敌人的目击记忆、走位和扳机决策转换为共用的角色输入。
 [DisallowMultipleComponent]
@@ -25,6 +26,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private EnemyRoute route;
     private Player owner;
     private CharacterEquipment equipment;
+    private EventSubscription inventoryChanges;
     private int lastCollect = -1, weaponChangedFrame = -1;
     private double stopFireAt = -1d;
     private bool aligned;
@@ -53,7 +55,8 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     {
         if (!equipment) return;
         equipment.WeaponChanged += OnWeaponChanged;
-        if (equipment.Role) equipment.Role.Committed += OnInventoryChanged;
+        if (equipment.Role) inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(
+            LoadoutChannels.Committed, equipment.Role, this, OnInventoryChanged);
     }
 
     // 装备变更的当帧放弃旧枪动作，下一帧按新枪重新决定。
@@ -252,11 +255,8 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     // 停用输入管线时撤回瞄准并清除本次遭遇的记忆。
     private void OnDisable()
     {
-        if (equipment)
-        {
-            equipment.WeaponChanged -= OnWeaponChanged;
-            if (equipment.Role) equipment.Role.Committed -= OnInventoryChanged;
-        }
+        inventoryChanges.Dispose();
+        if (equipment) equipment.WeaponChanged -= OnWeaponChanged;
         if (owner) owner.CancelWeaponInput();
         fire.Reset();
         combatMovement.Reset();

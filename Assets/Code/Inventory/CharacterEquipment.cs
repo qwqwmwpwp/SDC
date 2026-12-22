@@ -4,6 +4,7 @@ using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
 using RPG4.Combat;
 using RPG4.LoadoutTemplate;
+using SDC.Events;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -20,6 +21,7 @@ public sealed class CharacterEquipment : MonoBehaviour
     private bool syncRequested;
     private double nextFlash;
     private Player player;
+    private EventSubscription inventoryChanges;
     internal CharacterFirearmInventory FirearmInventory { get; private set; }
     private readonly WeaponEmitter emitter = new WeaponEmitter();
     private readonly Dictionary<ItemId, FirearmActionState> coolingWeapons = new Dictionary<ItemId, FirearmActionState>();
@@ -66,7 +68,7 @@ public sealed class CharacterEquipment : MonoBehaviour
     // 订阅装备事务并恢复已有手持模型。
     private void OnEnable()
     {
-        role.Committed += OnCommit;
+        inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, role, this, OnCommit);
         if (started && role.EnsureInitialized(out _)) SyncWeapon();
     }
 
@@ -107,11 +109,7 @@ public sealed class CharacterEquipment : MonoBehaviour
         ClearWeapon();
         if (syncRequested || !isActiveAndEnabled) return;
         EquipmentFragment definition = item.GetFragment<EquipmentFragment>();
-        GameObject prefab = entry.HeldPrefab;
-        if (!prefab && role.ManifestCatalog && role.ManifestCatalog.TryGet(item.ItemType, out ItemManifest manifest))
-            prefab = manifest.HeldPrefab;
-        if (!prefab) prefab = definition.EquipPrefab;
-        var grips = prefab ? prefab.GetComponent<WeaponGrips>() : null;
+        var grips = ResolveGrips(role, entry);
         if (!grips || (item.WeaponState != null && (!grips.ShotView || !grips.ShotView.BaseMuzzle || !grips.AimAxis))
             || !mount.TryEquip(grips))
         {
@@ -122,6 +120,18 @@ public sealed class CharacterEquipment : MonoBehaviour
         if (sourceView && item.WeaponState != null) sourceView.Bind(item);
         shown = item.ItemId;
         CurrentWeapon = BindAction(item, definition);
+    }
+
+    // 战场和背包展示按同一优先级选模型，预览不接管手持实例。
+    internal static WeaponGrips ResolveGrips(RoleLoadoutController role, ItemDisplayData entry)
+    {
+        var item = entry?.RuntimeItem;
+        if (item == null) return null;
+        GameObject prefab = entry.HeldPrefab;
+        if (!prefab && role.ManifestCatalog && role.ManifestCatalog.TryGet(item.ItemType, out ItemManifest manifest))
+            prefab = manifest.HeldPrefab;
+        if (!prefab) prefab = item.GetFragment<EquipmentFragment>()?.EquipPrefab;
+        return prefab ? prefab.GetComponent<WeaponGrips>() : null;
     }
 
     // 按物品身份恢复射击冷却，首次装备时按定义创建独立的动作实例。
@@ -224,7 +234,7 @@ public sealed class CharacterEquipment : MonoBehaviour
     // 角色停用时释放显示资源，装备数据仍由数据端持有。
     private void OnDisable()
     {
-        if (role) role.Committed -= OnCommit;
+        inventoryChanges.Dispose();
         SyncWeapon();
     }
 }

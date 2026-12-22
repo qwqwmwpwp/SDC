@@ -1,44 +1,41 @@
 # 角色动画与回放规范
 
-玩家和敌人共用这条动画流程。改动前先分清问题出在角色实际走过的路线、动作交接，还是录制与显示。手感目标和历史取舍见 [设计决策](Decisions.md)，场景与验证缺口见 [项目概览](Project.md)。
+## 从现象找入口
 
-## 在哪里改
+| 现象 | 先查 |
+| --- | --- |
+| 根节点前冲过远 | [运动目标](../Assets/Code/Behavior/MoveBehavior.cs)、[固定步制动](../Assets/Code/Behavior/MoveRules.cs)与[转向测量](Decisions.md#移动与转向) |
+| 根节点已停，脚仍滑动 | [移动动画](../Assets/Code/Animation/Locomotion/LocomotionAnimation.cs)的步幅、相位和跑停占比 |
+| 动作选对了，姿势或权重不对 | [播放提交](../Assets/Code/Animation/Playback/AnimationPlayback.cs)、[骨骼约束](../Assets/Code/Animation/Rig/CharacterRigPose.cs)与[资源绑定](../Assets/PrefabsAndData/README.md#动画标定与绑定) |
 
-| 需要改变的结果 | 负责位置 | 维护边界 |
-| --- | --- | --- |
-| 移速、转向、制动距离 | [MoveBehavior](../Assets/Code/Behavior/MoveBehavior.cs) 给出目标，[MoveRules](../Assets/Code/Behavior/MoveRules.cs) 计算固定步变化，[CharacterPhysics](../Assets/Code/Physics/CharacterPhysics.cs) 驱动刚体 | 物理负责角色位移与朝向。停步距离按同一固定步规则预测，动画不再积分一遍速度 |
-| 选哪个动作、从哪一帧接入、各占多少 | [CharacterAnimation](../Assets/Code/Animation/CharacterAnimation.cs) 协调全身与上身，[LocomotionAnimation](../Assets/Code/Animation/Locomotion/LocomotionAnimation.cs) 决定移动表现 | 读取运动目标与画面对应的实速、转角和支撑。输入变化可以先于物理反馈 |
-| 如何把选定动作交给 Animator | [AnimationPlayback](../Assets/Code/Animation/Playback/AnimationPlayback.cs) | 统一写状态、采样参数和层权重。Animator 求值混合树并输出姿势，控制器内不另设自动切换规则 |
-| 脚底贴地、握枪、局部受击 | [CharacterRigPose](../Assets/Code/Animation/Rig/CharacterRigPose.cs) | 站立约束共用恢复进度，左右手握力和受击部位分别处理。模型专属骨骼留在模型模块 |
-
-掉头时，如果根节点已经停住，脚底仍在滑动，先查脚步相位和权重。如果根节点仍沿原方向冲得过远，先查运动目标和反向制动。
+[Player.Present](../Assets/Code/Player.cs) 分开读取目标与实速。运动副本从 [MotionSync.Sample](../Assets/Code/Network/MotionSync.cs) 取插值观测，全身接管时改用行为输出的目标。各端通过 [CharacterAnimation](../Assets/Code/Animation/CharacterAnimation.cs) 本地选片和混合。预计停步距离沿用物理固定步的制动规则。
 
 ## 动作怎样交接
 
-- **走跑和弧线跑**　共用循环相位。步态重新显露时定位一次，持续移动时只更新方向、走跑比例、弧线和步频。避免逐帧调用 `Play` 重新定位。
-- **跑停**　[ForwardRunStop](../Assets/Code/Animation/Locomotion/ForwardRunStop.cs) 用剩余制动距离在标定曲线上查找片段时间。停稳后继续收势，重新输入时让迈步接管。
-- **掉头**　[ForwardRunTurn](../Assets/Code/Animation/Locomotion/ForwardRunTurn.cs) 等身体实际开始转动再选左右，用累计偏航定位片段。原方向残速决定制动表现，剩余角度和新方向实速决定何时交回步态。
-- **接步与打断**　[GaitPhase](../Assets/Code/Animation/Locomotion/GaitPhase.cs) 在交接时比较候选入口的双脚承重、承重变化方向和双脚相对位置。用上次求值的帧间隔换算支撑变化率。被打断的动作在淡出期间继续采样，换向过零只短暂保留步态，低速贴墙时应回到实际步幅。
-- **全身接管**　击倒或有效死亡起势沿用当前可见姿势，在同一段过渡中先接管待机份额，再按原比例淡出移动动作。倒下与卧地共用片段，同一次倒地不重播。死亡起势不可用时保留最后姿势交给布娃娃。
+- **走跑与弧线跑**　共用循环相位。步态重新出现时定位一次，持续移动只更新方向、走跑比例、弧线和步频。避免每帧用 `Play` 重置相位。
+- **[跑停](../Assets/Code/Animation/Locomotion/ForwardRunStop.cs)** 按剩余制动距离查片段时间。停稳后继续收势，再次输入时允许迈步接管。
+- **[掉头](../Assets/Code/Animation/Locomotion/ForwardRunTurn.cs)** 等身体实际转动再定左右，按累计偏航采样。原方向残速决定制动表现，剩余角度和新方向实速决定何时交回步态。
+- **[接步](../Assets/Code/Animation/Locomotion/GaitPhase.cs)** 只在交接时比较双脚承重、支撑变化和相对位置。用上次求值间隔计算支撑变化率。被打断的动作淡出时继续采样，低速贴墙时按实速缩小步幅。
+- **全身接管**　从可见姿势过渡，先占用待机份额，再按比例淡出移动。同一次击倒从倒下到卧地不重播。释放骨骼的条件见[受击与死亡](Decisions.md#受击与死亡)。
 
 ## 当前控制器约定
 
-[player.controller](../Assets/PrefabsAndData/Characters/player.controller) 从下到上有五个覆盖层。只有基础层默认权重为 1，只有上身层使用遮罩。修改布局时同时核对 [层与动作映射](../Assets/Code/Animation/CharacterMotion.cs) 和 [资源绑定](../Assets/PrefabsAndData/README.md)。
+[player.controller](../Assets/PrefabsAndData/Characters/player.controller) 从下到上有五个覆盖层。仅基础层默认权重为 1，仅上身层使用遮罩。改布局时同步核对 [CharacterMotion](../Assets/Code/Animation/CharacterMotion.cs)。连续参数只在数值变化或控制器重绑后提交。控制器内不另设自动切换。
 
-| 层 | 内容 | 播放参数 |
-| --- | --- | --- |
-| `Base Layer` | 待机、击倒、起身、死亡起势 | `CrossFadeInFixedTime` 的时长和偏移用秒，`Play` 的入口用归一化相位 |
-| `Gait` | `Locomotion` 走跑混合树 | `MoveX`、`MoveZ` 为局部方向，`RunWeight` 为走跑比例，`ArcWeight` 为有符号弧线权重，`GaitSpeed` 为步频倍率 |
-| `Stop` | 左右脚跑停 | `RunStopTime` 为归一化采样时间 |
-| `Turn` | 左右转向各两种脚步入口 | `RunTurnTime` 为归一化采样时间 |
-| `Upper Body` | 抬枪与抵肩 | `RifleRaiseTime` 与肩部权重取自同一份逻辑进度 |
+| 层 | 采样约定 |
+| --- | --- |
+| `Base Layer` | 待机、击倒、起身与死亡起势。`CrossFadeInFixedTime` 的时长和偏移用秒，`Play` 的入口用归一化相位 |
+| `Gait` | `MoveX`、`MoveZ` 表示局部方向，`RunWeight` 表示走跑比例，`ArcWeight` 带转向符号，`GaitSpeed` 是步频倍率 |
+| `Stop` | 左右脚跑停按 `RunStopTime` 归一化采样 |
+| `Turn` | 左右掉头各有两种脚步入口，按 `RunTurnTime` 归一化采样 |
+| `Upper Body` | [抬枪](../Assets/Code/Animation/UpperBody/RifleRaiseMotion.cs)按 `RifleRaiseTime` 采样。30 帧/秒下第 7 帧抵肩，肩部权重已到 1，片段延续至第 9 帧 |
 
-**区分动作占比与层权重。** 移动模块提交步态、跑停和掉头的最终占比，总和最多为 1，余量留给基础层。假设掉头占 40%、跑停占 30%、步态占 30%。`Turn` 覆盖 40% 后还剩 60%，`Stop` 只需取剩余份额的一半，`Gait` 用完最后的 30%。因此录像中的三层权重依次为 40%、50%、100%，不能直接相加。上身遮罩单独处理。
+**层权重不能直接相加。** 若掉头、跑停、步态最终占比为 40%、30%、30%，`Turn` 覆盖 40% 后还剩 60%，`Stop` 取剩余的一半，`Gait` 用完余量。对应层权重依次为 40%、50%、100%。上身遮罩单独计算。
 
 ## 用录像检查切换
 
-从 [Tools/SDC/动画流转研究](../Assets/Code/Animation/Editor/AnimationStudyWindow.cs) 打开窗口。在运行模式选择角色根节点和模型 Animator，录制后点「停止并保存」。通过「录像目录」查找 `.poseclip`。在编辑模式打开录像，用「上一处切换」「下一处切换」定位，再逐帧检查接触脚、根节点位移和朝向。
+1. 运行时打开 [Tools/SDC/动画流转研究](../Assets/Code/Animation/Editor/AnimationStudyWindow.cs)，选战场中生成的活动角色根节点和模型 Animator，点「开始录制」。复现问题后点「停止并保存」，在「录像目录」查找 `.poseclip`。默认位置是 `Application.persistentDataPath/AnimationStudies`。
+2. 编辑模式打开录像，用「上一处切换」「下一处切换」逐帧对照根节点、支撑脚和朝向。优先复查跑停再起步、掉头中瞄准和起步时被击倒。
+3. [采集器](../Assets/Code/Animation/Editor/AnimationStudyCapture.cs)记录根节点世界位姿、IK 后的骨骼局部姿势和渲染绑定。[预览器](../Assets/Code/Animation/Editor/AnimationStudyPreview.cs)直接还原姿势，仍依赖原网格和材质。[时间轴](../Assets/Code/Animation/Editor/AnimationStudyTimeline.cs)只推断切换，状态时间可能不同于外部采样时间。输入时刻与同帧命令需另查。
 
-- [采集器](../Assets/Code/Animation/Editor/AnimationStudyCapture.cs) 在帧末只读根节点世界位姿、渲染所需骨骼的最终局部姿势和 Animator 公开状态。保留 IK 与附属运动结果。更换装备或只替换蒙皮骨骼引用时也要识别新绑定。
-- [预览器](../Assets/Code/Animation/Editor/AnimationStudyPreview.cs) 按录制帧直接还原姿势，不启动角色行为、控制器或 IK。完整外观仍需要项目中的网格和材质。骨骼帧用临时文件缓存，退出时释放。长录制还需关注索引内存、临时磁盘和停录压缩耗时。
-- [时间轴](../Assets/Code/Animation/Editor/AnimationStudyTimeline.cs) 根据层参与情况、状态、过渡和主片段变化推断切换。状态时间不一定等于外部采样时间。录像无法还原同帧内的每条命令，也无法单独确定输入发生时刻。
+长录像用临时文件缓存骨骼帧。评估开销时分开测多角色动画、录制写盘和停录压缩。

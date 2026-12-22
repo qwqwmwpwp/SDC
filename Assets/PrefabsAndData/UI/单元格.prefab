@@ -59,15 +59,15 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.2528302, g: 0.2528302, b: 0.2528302, a: 0.4}
+  m_Color: {r: 0.0549, g: 0.0863, b: 0.098, a: 0.86}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_Sprite: {fileID: 10905, guid: 0000000000000000f000000000000000, type: 0}
-  m_Type: 1
+  m_Sprite: {fileID: 0}
+  m_Type: 0
   m_PreserveAspect: 0
   m_FillCenter: 1
   m_FillMethod: 4
@@ -88,9 +88,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6690b281fadb5b0e95be568fbe7c2220, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  coordinate: {x: 0, y: 0}
   background: {fileID: 8084607612223557507}
-  highlight: {fileID: 0}
-  hoveredColor: {r: 0.65, g: 0.8, b: 1, a: 0.25}
-  allowedColor: {r: 0.2, g: 0.85, b: 0.45, a: 0.45}
-  blockedColor: {r: 1, g: 0.25, b: 0.25, a: 0.45}
+  hoveredColor: {r: 0.47, g: 0.65, b: 0.69, a: 0.35}
+  allowedColor: {r: 0.16, g: 0.73, b: 0.52, a: 0.45}
+  blockedColor: {r: 0.88, g: 0.28, b: 0.22, a: 0.45}

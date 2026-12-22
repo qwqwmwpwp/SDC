@@ -15,7 +15,7 @@ MonoBehaviour:
   definitionId: BasicMuzzle
   displayName: 基础枪口装置
   size: {x: 1, y: 1}
-  icon: {fileID: 21300000, guid: a3ed10bf66bd47a5973e87ea768c0261, type: 3}
+  icon: {fileID: 21300000, guid: 60687636d4b0436bb089983d4438ca3e, type: 3}
   itemType:
     name: GameItems.Attachments.Muzzle.Basic
   equipmentType:

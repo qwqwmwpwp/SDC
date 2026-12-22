@@ -9,7 +9,7 @@ using static LobbyCanvas;
 // 对局前的页面只占用本机输入。战斗中打开菜单保持联网和物理运行。
 internal sealed class MatchPanel : IDisposable
 {
-    private enum Screen { Home, Browse, Connect, Create, Room, Workshop, Settings, Confirm, Playing, Pause }
+    private enum Screen { Home, Browse, Connect, Create, Room, Workshop, Settings, Confirm, Loading, Playing, Pause }
     private readonly MatchSession session;
     private readonly LobbyCanvas ui;
     private readonly RoomBrowser browser;
@@ -53,7 +53,8 @@ internal sealed class MatchPanel : IDisposable
         confirm = accept;
         back = cancel;
         if (!Visible) ui.Hide();
-        else ui.Open(next == Screen.Home ? ui.Art.station : MatchSession.Local ? null : ui.Art.focus);
+        else if (next == Screen.Home) ui.Open(ui.Art.station);
+        else ui.Open(MatchSession.Local && next != Screen.Loading ? null : ui.Art.focus);
     }
 
     internal void Home()
@@ -90,6 +91,19 @@ internal sealed class MatchPanel : IDisposable
         ui.Heading("连接中", "CONNECTING");
         ui.Label(ui.Page, "正在连接房主…", 244, 180, 900, 72, 38);
         ui.Button(ui.Page, "取消连接", 248, 290, 200, back);
+    }
+
+    // 切场景时解除上一页的输入和整备订阅。只有允许中止的阶段才接受 Esc。
+    internal void Loading(string message, Action cancel = null)
+    {
+        Open(Screen.Loading, cancel: cancel);
+        Picture(ui.Page, "SDC", ui.Art.mark, 878, 399, 164, 38);
+        Fill(ui.Page, "载入状态", 380, 480, 1160, 120, Ink);
+        Fill(ui.Page, "分隔线", 380, 480, 1160, 2, Gold);
+        ui.Label(ui.Page, message, 410, 495, 1100, 90, 36, White, TextAlignmentOptions.Center);
+        if (cancel == null) return;
+        ui.Button(ui.Page, "取消", 832, 636, 256, back);
+        Picture(ui.Page, "Esc", ui.Art.esc, 855, 644, 60, 38);
     }
 
     private void Configure(bool editing)
@@ -256,7 +270,12 @@ internal sealed class MatchPanel : IDisposable
             if (k != null && (k.escapeKey.wasPressedThisFrame || k.f6Key.wasPressedThisFrame))
             {
                 var window = MatchSession.Local.GetComponentInChildren<RPG4.LoadoutTemplate.LoadoutWindowUI>(true);
-                if (window && window.IsOpen) { window.Close(); return; }
+                if (window && window.IsOpen)
+                {
+                    // 拖动中的 Esc 只取消本次操作，兼容窗口和输入在同帧的两种执行顺序。
+                    if (!k.escapeKey.wasPressedThisFrame || !window.ConsumesEscape) window.Close();
+                    return;
+                }
                 Pause();
             }
             return;

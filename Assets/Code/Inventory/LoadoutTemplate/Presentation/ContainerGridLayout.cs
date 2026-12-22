@@ -10,19 +10,15 @@ namespace RPG4.LoadoutTemplate
         internal readonly RectTransform ItemLayer;
         internal readonly Vector2 CellSize;
         private readonly RectTransform bodyRoot;
-        private readonly float minimumBodyHeight;
-        private readonly float headerHeight;
         private readonly Vector2 spacing;
 
         /// <summary>读取本次布局操作使用的 Inspector 引用和尺寸。</summary>
         internal ContainerGridLayout(RectTransform gridRoot, RectTransform itemLayer, RectTransform bodyRoot,
-            float minimumBodyHeight, float headerHeight, Vector2 cellSize, Vector2 spacing)
+            Vector2 cellSize, Vector2 spacing)
         {
             GridRoot = gridRoot;
             ItemLayer = itemLayer;
             this.bodyRoot = bodyRoot;
-            this.minimumBodyHeight = minimumBodyHeight;
-            this.headerHeight = headerHeight;
             CellSize = cellSize;
             this.spacing = spacing;
         }
@@ -40,8 +36,6 @@ namespace RPG4.LoadoutTemplate
             else if (!FinitePositive(CellSize.x) || !FinitePositive(CellSize.y)
                 || !FinitePositive(CellSize.x + spacing.x) || !FinitePositive(CellSize.y + spacing.y))
                 error = "格子尺寸和包含间距的步距必须为有限正数。";
-            else if (bodyRoot != null && (!FiniteNonNegative(minimumBodyHeight) || !FiniteNonNegative(headerHeight)))
-                error = "面板最小高度和标题高度必须为有限非负数。";
             return error == null;
         }
 
@@ -89,11 +83,13 @@ namespace RPG4.LoadoutTemplate
                 || !GridRoot.IsChildOf(bodyRoot)) return;
 
             // 面板高度跟随内容；面板与 Body 的宽度仍由外部布局维护。
-            float bodyHeight = Mathf.Max(minimumBodyHeight, BottomExtent(GridRoot, extentCorners));
+            float bodyHeight = Mathf.Max(0f, BottomExtent(GridRoot, extentCorners));
             RectTransform slotRect = owner.Slot != null ? owner.Slot.RectTransform : null;
             if (slotRect != null && slotRect.IsChildOf(bodyRoot)) bodyHeight = Mathf.Max(bodyHeight, BottomExtent(slotRect, extentCorners));
             bodyRoot.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, bodyHeight);
-            panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, headerHeight + bodyHeight);
+            // 主体贴着标题下沿，底部留白与格子上沿一致。
+            float bottomPadding = Mathf.Max(0f, -GridRoot.anchoredPosition.y);
+            panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, -bodyRoot.anchoredPosition.y + bodyHeight + bottomPadding);
         }
 
         /// <summary>计算矩形最低角相对于主体顶部的距离。</summary>

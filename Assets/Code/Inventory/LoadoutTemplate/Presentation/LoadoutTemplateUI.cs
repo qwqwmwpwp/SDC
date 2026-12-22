@@ -38,10 +38,28 @@ namespace RPG4.LoadoutTemplate
             new LoadoutSlotBinding { slotId = LoadoutEquipmentSlotId.PrimaryWeapon2 }
         };
         [SerializeField] private GameObject roleAddress;
+        [SerializeField] private Sprite[] emptySlots;
+
+        private void Awake()
+        {
+            foreach (var entry in slots)
+            {
+                if (entry == null || !entry.view) continue;
+                int index = (int)entry.slotId - (int)LoadoutEquipmentSlotId.Helmet;
+                entry.view.SetEquipment(entry.slotId, emptySlots != null && (uint)index < emptySlots.Length
+                    ? emptySlots[index] : null);
+            }
+        }
         internal object Route => roleAddress != null ? (object)roleAddress : string.Intern(ownerKey);
         internal void UseLocalRoute(GameObject address) => roleAddress = address;
-        public System.Collections.Generic.IReadOnlyList<LoadoutSlotBinding> EquipmentSlots => slots;
         public LoadoutWindowSession Session { get; private set; }
+
+        // 大厅和战斗各自确定实际手持槽，界面统一处理六个槽的描边。
+        public void SetHeld(LoadoutSlotId? slot)
+        {
+            foreach (var binding in slots)
+                if (binding?.view != null) binding.view.SetHeld((LoadoutSlotId)binding.slotId == slot);
+        }
 
         // 切换会话时释放旧视图，同一会话只更新消息中提供的端点。
         internal void Apply(LoadoutWindowState update)

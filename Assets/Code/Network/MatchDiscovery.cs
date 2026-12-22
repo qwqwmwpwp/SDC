@@ -90,7 +90,7 @@ internal sealed class MatchDiscovery : NetworkDiscoveryBase<FindRoom, RoomListin
         return new RoomListing
         {
             Id = room.Id, Version = MatchSession.Protocol, Count = room.Members.Length, Limit = room.Limit,
-            Host = session.Profile.Name, Scene = session.gameObject.scene.name, Map = session.Map,
+            Host = session.Profile.Name, Scene = session.MapScene, Map = session.Map,
             Port = session.Port, Mode = room.Mode, Running = room.Running, AllowLate = room.AllowLate
         };
     }

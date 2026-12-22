@@ -1,0 +1,7 @@
+{
+  "name": "SDC.Events",
+  "rootNamespace": "SDC.Events",
+  "references": [],
+  "autoReferenced": true,
+  "noEngineReferences": false
+}

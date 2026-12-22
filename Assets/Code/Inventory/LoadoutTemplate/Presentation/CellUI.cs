@@ -4,15 +4,13 @@ using UnityEngine.UI;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>有效格子的坐标与反馈视图，兼容空格滚动输入；物品拿取由物品视图发起。</summary>
+    /// <summary>显示格子反馈，将空白格上的拖动交给滚动区。</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(RectTransform), typeof(Image))]
     public sealed class CellUI : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IBeginDragHandler,
         IDragHandler, IEndDragHandler, IPointerEnterHandler, IPointerExitHandler
     {
-        [SerializeField] private Vector2Int coordinate;
         [SerializeField] private Image background;
-        [SerializeField] private Image highlight;
         [SerializeField] private Color hoveredColor = new Color(0.65f, 0.8f, 1f, 0.25f);
         [SerializeField] private Color allowedColor = new Color(0.2f, 0.85f, 0.45f, 0.45f);
         [SerializeField] private Color blockedColor = new Color(1f, 0.25f, 0.25f, 0.45f);
@@ -23,15 +21,12 @@ namespace RPG4.LoadoutTemplate
         private int scrollPointerId = int.MinValue;
         private PointerEventData lastScrollPointer;
 
-        public Vector2Int Coordinate => coordinate;
         public ContainerUI Owner { get; private set; }
         public RectTransform RectTransform => rect != null ? rect : (rect = (RectTransform)transform);
 
         private void Awake()
         {
-            CacheColor();
             if (background != null) background.raycastTarget = true;
-            if (highlight != null) highlight.raycastTarget = false;
             SetFeedback(CellFeedback.Normal);
         }
 
@@ -43,24 +38,14 @@ namespace RPG4.LoadoutTemplate
             scrollPointerId = int.MinValue;
         }
 
-        public void Bind(ContainerUI owner, Vector2Int value)
-        {
-            Owner = owner;
-            coordinate = value;
-            SetFeedback(CellFeedback.Normal);
-        }
+        internal void Bind(ContainerUI owner) => Owner = owner;
 
         public void SetFeedback(CellFeedback feedback)
         {
             CacheColor();
             Color color = feedback == CellFeedback.Allowed ? allowedColor
                 : feedback == CellFeedback.Blocked ? blockedColor : hoveredColor;
-            if (highlight != null)
-            {
-                highlight.enabled = feedback != CellFeedback.Normal;
-                highlight.color = color;
-            }
-            else if (background != null)
+            if (background != null)
                 background.color = feedback == CellFeedback.Normal ? normalColor : color;
         }
 

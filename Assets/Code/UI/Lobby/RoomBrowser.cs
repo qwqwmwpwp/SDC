@@ -91,7 +91,7 @@ internal sealed class RoomBrowser
     private string Blocked(RoomListing room)
     {
         if (room.Version != MatchSession.Protocol) return "版本不同";
-        if (room.Scene != session.gameObject.scene.name) return "地图不同";
+        if (!Battlefield.Available(room.Scene)) return "缺少地图";
         if (room.Count >= room.Limit) return "已满员";
         if (room.Running && !room.AllowLate && !session.HasKey(room.Id)) return "仅限重连";
         return null;

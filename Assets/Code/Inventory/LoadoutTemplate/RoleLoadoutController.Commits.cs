@@ -10,11 +10,6 @@ namespace RPG4.LoadoutTemplate
         internal LoadoutCommitCoordinator CommitCoordinator => commitCoordinator
             ?? (commitCoordinator = new LoadoutCommitCoordinator(this));
 
-        public event Action<LoadoutCommitRecord> Committed
-        {
-            add { CommitCoordinator.Committed += value; }
-            remove { CommitCoordinator.Committed -= value; }
-        }
         // 根据提交的端点编号判断手持装备是否需要同步，避免为筛选通知创建显示快照。
         public bool AffectsEquippedWeapon(LoadoutCommitRecord commit)
         {

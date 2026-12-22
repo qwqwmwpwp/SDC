@@ -1,26 +1,43 @@
 # 代码目录
 
-[Player.cs](Player.cs) 负责单个角色的更新时序。追踪跨模块调用时看 [项目概览](../../Docs/Project.md)，调整行为竞争、打断或接入新动作时看 [行为系统](Behavior/README.md)。
+按功能归档。跨模块排查从[项目概览](../../Docs/Project.md)进入，配置实例见[预制体与数据](../PrefabsAndData/README.md)。
 
-## 按修改目的找入口
-
-| 想改什么 | 从哪里看 |
+| 改动 | 入口 |
 | --- | --- |
-| 玩家操作、敌人巡逻与交战 | [Input](Input/) 中的玩家和敌人输入管线生成意愿，[Camera](Camera/) 提供观察与肩射视角 |
-| 行为切换、受击和移动规则 | [Behavior](Behavior/) 负责判断与执行。[Physics](Physics/) 处理刚体接触、支撑、弹道命中和布娃娃 |
-| 动作播放、步态与骨骼约束 | [Animation](Animation/) 处理通用表现，[Models](Models/) 维护特定模型的附属运动。选片、混合与录像见 [角色动画与回放规范](../../Docs/Animation.md) |
-| 装备、扣弹、背包和界面 | [Inventory](Inventory/) 负责装备与库存。[背包界面](Inventory/LoadoutTemplate/Presentation/) 处理容器展示和拖放，[UI](UI/) 负责武器与健康显示 |
-| 游戏标签与配置类型 | [Foundation/Tags](Foundation/Tags/) 提供游戏标签。配置类型随功能代码存放，配置实例放在 [预制体与数据目录](../PrefabsAndData/README.md) |
+| 大厅、房间、切图与同步 | [UI/Lobby](UI/Lobby/) 组织页面，[Network](Network/) 管理会话、控制权与网络消息 |
+| 角色与输入 | [Player](Player.cs) 调度角色更新，[Input](Input/) 提供玩家和 AI 输入，[Camera](Camera/) 提供视线与肩射镜头 |
+| 行为与物理 | [Behavior](Behavior/README.md) 决定身体占用和运动目标，[Physics](Physics/) 处理刚体、支撑、弹道及布娃娃 |
+| 动画与模型 | [Animation](Animation/) 选片、播放与约束，[Models](Models/) 处理模型专属运动 |
+| 库存与显示 | [Inventory](Inventory/) 管理装备和事务，[背包交互](#背包交互)处理输入与反馈，[UI](UI/) 显示角色预览和 HUD |
+| 公共能力 | [Foundation/Events](Foundation/Events/) 提供事件总线，[Foundation/Tags](Foundation/Tags/) 提供游戏标签 |
 
-## 编写和移动脚本
+## 跨系统事件
 
-- 按功能归档，由负责该功能的类型维护状态和规则。编辑器工具放在对应功能的 `Editor` 子目录。[动画回放的采样时钟](Animation/AnimationStudyFrameClock.cs) 需要在运行场景的临时对象上接收 `LateUpdate`，因此放在该目录外，用 `UNITY_EDITOR` 限定编译范围。
-- 类型名用 PascalCase，可挂载组件的文件名与类名一致。类型和方法声明上方用一句中文说明职责。每个源码文件最多 500 行，含注释和空行。
-- 移动或重命名已引用脚本时保留原有 `.meta`。跨目录移动前核对所属 `.asmdef` 和依赖方向，尤其是背包各程序集与 [照小兔独立程序集](Models/ZhaoXiaoTu/SDC.Models.ZhaoXiaoTu.asmdef)。
+[EventBus](Foundation/Events/EventBus.cs) 在本机主线程同步派发。业务模块定义频道和载荷，按需引用 [SDC.Events](Foundation/Events/SDC.Events.asmdef)。模块内部计算直接调用，跨端传输交给网络层。
 
-## 精简和性能优化
+- **命令与通知**　`SubscribeExclusive` 限定同一频道和来源只有一个命令执行者。无参通知用 `Subscribe`，有参通知用 `Subscribe<T>`，载荷类型与发布端一致。
+- **按引用匹配来源**　[背包频道](Inventory/LoadoutTemplate/LoadoutChannels.cs)按角色或窗口地址投递开关与状态，按开窗会话投递操作与回执，按角色库存实例发布 `Committed`。副本同步也会触发 `Committed`，避免重复执行交易。
+- **先订阅再发布**　本机请求可能同步完成。先登记请求号并监听回执，回调后复核会话，操作结束或窗口停用时释放订阅。
 
-- **明确决策归属。** 沿一次输入追到最终写入，让同一项判断由一个模块负责。可合并纯转发的请求和包装类。替换已确定要移除的实现时，先核对引用、保留要迁移的数据，再删除旧入口、调用处的旧分支和失效标定，最后接入新实现。
-- **按变化原因合并参数。** 始终一起启停、按相同规则恢复的约束可共用进度。会独立变化的量分开维护，例如角色目标速度和动画素材参考速度。新增参数前先看能否从已有观测或标定推导。
-- **减少逐帧工作。** 在编辑期生成共享标定，每个角色只维护自己的运行状态。交接时才比较候选片段，稳定待机时跳过无关计算。连续参数只提交变化值，控制器重绑后重新提交，即使数值未变。
-- **用同一口径比较。** 精简前记录实际工作区，计入新增、删除和未跟踪的源码。按相同文件范围分别报告运行时与编辑器的净变化，资源和生成数据单列。评估性能时区分调用次数、内存估算和实测耗时，说明新增缓存的占用与释放时机。
+## 背包交互
+
+战斗按 Tab 开关背包。[LocalRoleBackpack](Inventory/LocalRoleBackpack.cs) 和 `LoadoutTemplateUI` 的 `roleAddress` 应指向同一玩家根对象。[整备界面](UI/Lobby/Workshop.cs)和[整备控制器](Inventory/WorkshopEquipment.cs)用本次窗口的 GameObject 作地址。
+
+| 输入 | 预期与排查入口 |
+| --- | --- |
+| 左键拖动、R 旋转 | [LoadoutDragVisual](Inventory/LoadoutTemplate/Presentation/LoadoutDragVisual.cs) 以指针选容器，按抓取格和目标格距计算原点。旋转时抓取格随物品转动 |
+| Ctrl + 左键 | 战斗只拾取，丢弃须拖到地面。整备可与当前仓库页双向存取。按下和点击时都须按住 Ctrl，已拖动或来源快照变化时跳过 |
+| Esc、切页、关窗 | Esc 和切换装备、健康页可撤销尚未提交的拖动。[关窗](Inventory/LoadoutTemplate/Presentation/LoadoutWindowUI.cs)先还原物品，再隐藏 Canvas。拖动或等待回执时不能翻仓库页 |
+| 横拖角色 | [LoadoutCharacterPreview](UI/LoadoutCharacterPreview.cs) 只接受从角色画面开始的拖动。[LoadoutPortrait](UI/LoadoutPortrait.cs) 旋转预览镜头和灯，隐藏时停用展示台，销毁时释放纹理 |
+
+**快捷选位**　[LoadoutDragController](Inventory/LoadoutTemplate/Presentation/LoadoutDragController.cs) 从右栏取物时依次查背包、弹挂、口袋的空位。每处先试原朝向，长宽不同时再试旋转，最后查兼容的空装备槽。保险箱内格留给手动放置。
+
+**提交与回执**　[LoadoutOperations](Inventory/LoadoutTemplate/LoadoutOperations.cs) 判定落点。[LocalLoadoutWindow](Inventory/LoadoutTemplate/LocalLoadoutWindow.cs) 将整备操作交给本地事务，对局操作经 [InventorySession](Network/InventorySession.cs) 交主机复核。远端快照可能先于回执到达，来源图标消失时仍按会话和请求号等回执。8 秒超时只结束界面等待，重试前核对最新库存。
+
+## 编写与精简
+
+- 类型用 PascalCase，可挂载组件与文件同名。类型和方法上方用一句中文说明职责。每个源码文件最多 500 行，含注释和空行。
+- 编辑器工具放对应功能的 `Editor` 目录。需要挂到运行对象的[回放采样时钟](Animation/AnimationStudyFrameClock.cs)放在目录外，用 `UNITY_EDITOR` 限定。跨目录移动先查 `.asmdef` 的归属和引用方向。
+- 从输入追到最终写入，合并重复判断和纯转发。先保留迁移数据，再移除旧入口、旧分支和失效标定，接入新实现后查残留引用。
+- 可独立变化的参数分开维护。共享标定在编辑期生成，运行时只维护角色自身状态。缓存要有失效与释放时机。
+- 以实施前的工作区为基线，计入新增、删除和未跟踪文件。分别统计运行时与编辑器源码，资源和生成数据单列。区分调用次数、内存估算与实测耗时。

@@ -1762,6 +1762,22 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 4462804662283176445}
     m_Modifications:
+    - target: {fileID: 70004, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
+      propertyPath: model
+      value:
+      objectReference: {fileID: 919132149155446097, guid: 4512145fff234e05a2464131c0fcb660, type: 3}
+    - target: {fileID: 70004, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
+      propertyPath: secondaryMotion
+      value:
+      objectReference: {fileID: 7300660001}
+    - target: {fileID: 70004, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
+      propertyPath: modelName
+      value: 照小兔
+      objectReference: {fileID: 0}
+    - target: {fileID: 5216156455237671404, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 600003, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
       propertyPath: roleAddress
       value:

@@ -15,7 +15,7 @@ MonoBehaviour:
   definitionId: Rifle30Magazine
   displayName: 步枪30发弹匣
   size: {x: 1, y: 2}
-  icon: {fileID: 21300000, guid: 7b031b0c72714a24bc037d2f18d80065, type: 3}
+  icon: {fileID: 21300000, guid: 222c16335ce74af5a4326aed90ca06ff, type: 3}
   itemType:
     name: GameItems.Magazines.Rifle30
   equipmentType:

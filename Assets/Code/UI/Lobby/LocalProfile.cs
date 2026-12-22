@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using RPG4.LoadoutTemplate;
+using SDC.Events;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -21,11 +22,11 @@ internal sealed class LocalProfile : IDisposable
 
     private readonly string path = Path.Combine(Application.persistentDataPath, "Loadout.json");
     private SaveData data;
+    private readonly EventSubscription inventoryChanges;
     private bool dirty, readOnly, recovered;
     private byte[] equipment;
     private double nextSave;
     private const string SaveError = "本机保存失败，请检查存储空间和写入权限。";
-    private readonly ShoulderCameraRig cameraRig;
     internal RoleLoadoutController Role { get; }
     internal LootSource[] Pages { get; }
     internal string Name => data.nickname;
@@ -35,10 +36,10 @@ internal sealed class LocalProfile : IDisposable
     internal float Sensitivity => data.sensitivity;
     internal string Notice { get; private set; }
 
-    internal LocalProfile(RoleLoadoutController template, LobbyAssets assets, Transform parent,
-        ShoulderCameraRig cameraRig, byte sceneModel)
+    internal LocalProfile(LobbyAssets assets, Transform parent, byte sceneModel)
     {
-        this.cameraRig = cameraRig;
+        // 大厅只克隆装备数据根，无需加载地图和实例化可操控角色。
+        var template = assets.Model(sceneModel).GetComponent<CharacterEquipment>().Role;
         LoadoutKit kit = null;
         foreach (string source in new[] { path, path + ".bak" })
         {
@@ -77,7 +78,7 @@ internal sealed class LocalProfile : IDisposable
         Role.gameObject.name = "本机整备";
         if (!Role.InitializeAuthority(0, out var reason, kit)) throw new InvalidDataException(reason);
         Pages = kit?.Warehouse ?? InitialStock(assets.startingStock);
-        Role.Committed += Changed;
+        inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, Role, this, Changed);
         ApplySettings();
         dirty = kit == null || recovered;
         Flush();
@@ -124,7 +125,6 @@ internal sealed class LocalProfile : IDisposable
     private void ApplySettings()
     {
         AudioListener.volume = data.volume;
-        cameraRig.SensitivityScale = data.sensitivity;
         data.quality = Mathf.Clamp(data.quality, 0, QualitySettings.names.Length - 1);
         if (data.quality != QualitySettings.GetQualityLevel()) QualitySettings.SetQualityLevel(data.quality);
     }
@@ -179,10 +179,10 @@ internal sealed class LocalProfile : IDisposable
 
     public void Dispose()
     {
+        inventoryChanges.Dispose();
         if (!Role) return;
         nextSave = 0;
         Flush();
-        Role.Committed -= Changed;
         Object.Destroy(Role.gameObject);
     }
 }

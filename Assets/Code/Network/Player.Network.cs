@@ -16,7 +16,8 @@ public partial class Player
     internal int BotIndex { get; private set; } = -1;
     internal bool IsBot => BotIndex >= 0;
     internal bool IsLocal { get; private set; }
-    internal NetworkConnectionToClient Owner { get; private set; }
+    // 连接只在本局有效。编辑器重载地图时不能让 Unity 反序列化 Mirror 连接。
+    [field: System.NonSerialized] internal NetworkConnectionToClient Owner { get; private set; }
     internal InventorySession Inventory { get; set; }
     internal CombatAuthority RemoteCombat { get; set; }
     internal int Faction => health.Faction;

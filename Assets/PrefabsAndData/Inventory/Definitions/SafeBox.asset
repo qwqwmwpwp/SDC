@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   displayName: 安全箱
   size: {x: 2, y: 2}
-  icon: {fileID: 21300000, guid: 3794fb0d991246a19c6fbbbf1267fe8f, type: 3}
+  icon: {fileID: 21300008, guid: e1177319e59742aba07d703331529e56, type: 3}
   itemType:
     name: GameItems.Equipment.Containers.SafeBox
   equipmentType:

@@ -1,6 +1,7 @@
 using System;
 using Mirror;
 using RPG4.LoadoutTemplate;
+using SDC.Events;
 using UnityEngine;
 
 // 一个对局角色的库存同步和窗口会话。远端主机只保存会话身份，不创建该玩家的 UI。
@@ -16,6 +17,7 @@ internal sealed class InventorySession : ILoadoutConnection, IDisposable
     private const float SearchStep = .25f;
     private LoadoutTransferSession transfers;
     private bool disposed;
+    private readonly EventSubscription inventoryChanges;
     internal bool IsOpen => active != null;
     public bool CanOpen => !disposed && Player && Player.isActiveAndEnabled && !Player.IsDead &&
         Role && Role.isActiveAndEnabled && Role.EnsureInitialized(out _);
@@ -31,7 +33,8 @@ internal sealed class InventorySession : ILoadoutConnection, IDisposable
         if (MatchSession.IsServer)
         {
             if (!Role.InitializeAuthority(player.NetId, out string error, kit)) throw new InvalidOperationException(error);
-            if (MatchSession.IsOnline) Role.Committed += OnCommit;
+            if (MatchSession.IsOnline) inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(
+                LoadoutChannels.Committed, Role, this, OnCommit);
         }
         else Role.BindReplica(player.NetId, player.IsLocal ? RequestSelection : null);
     }
@@ -230,7 +233,7 @@ internal sealed class InventorySession : ILoadoutConnection, IDisposable
     {
         if (disposed) return;
         disposed = true;
-        if (Role) Role.Committed -= OnCommit;
+        inventoryChanges.Dispose();
         if (IsOpen) window?.Close(active);
         window = null;
         CloseWindow();

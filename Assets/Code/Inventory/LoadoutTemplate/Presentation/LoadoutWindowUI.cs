@@ -1,6 +1,8 @@
+using SDC.Events;
 using SDC.Presentation;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UI;
 
 namespace RPG4.LoadoutTemplate
 {
@@ -10,16 +12,28 @@ namespace RPG4.LoadoutTemplate
     {
         [SerializeField] private LoadoutTemplateUI bindings;
         [SerializeField] private GameObject windowRoot;
-        [Tooltip("接线战利品 UI 根节点。打开战利品来源时显示，普通打开背包时隐藏。")]
+        [Tooltip("地面、战利品和仓库共用的右栏根节点。")]
         [SerializeField] private GameObject lootRoot;
-        [SerializeField] private LootWindowUI lootBindings;
+        [SerializeField] private LootContainerListUI lootBindings;
         [SerializeField] private UnityEngine.EventSystems.EventSystem pointerInput;
-        [SerializeField] private bool initiallyOpen;
-        [SerializeField] private bool showCursor = true;
-        private LoadoutWindowRoute route;
+        [SerializeField] private GameObject battleTrim;
+        [SerializeField] private Image backdrop;
+        [SerializeField] private Color lobbyShade = new Color32(4, 9, 14, 184);
+        private EventSubscription states;
+        private object route;
         private bool isOpen, cursorCaptured;
         public bool IsOpen => isOpen;
-        public bool IsLootOpen => isOpen && lootRoot && lootRoot.activeSelf;
+        public bool ConsumesEscape
+        {
+            get
+            {
+                var drag = GetComponent<LoadoutDragController>();
+                return drag && (drag.IsDragging || drag.IsWaiting || drag.CancelledThisFrame);
+            }
+        }
+        internal bool IsLobby { get; private set; }
+        internal bool IsExternal(Component view) => lootRoot && view && view.transform.IsChildOf(lootRoot.transform);
+        private bool IsLootOpen => isOpen && lootRoot && lootRoot.activeSelf;
 
         // 先订阅角色状态再请求同步，窗口重新启用时可收到完整快照。
         private void OnEnable()
@@ -28,22 +42,20 @@ namespace RPG4.LoadoutTemplate
             { Debug.LogWarning("背包窗口缺少有效的面板绑定或独立显隐根。", this); return; }
             if (!bindings.ValidateConfiguration(out string error)) { Debug.LogWarning(error, this); return; }
             Display(false, false);
-            route = LoadoutWindowRoute.For(bindings.Route);
-            route.Changed += OnState;
-            route.RequestState();
+            var bus = EventBus.Global;
+            route = bindings.Route; // 停用期间角色可能已销毁，关窗仍沿用本次绑定的地址。
+            states = bus.Subscribe<LoadoutWindowState>(LoadoutChannels.WindowChanged, route, this, OnState);
+            bus.Publish(LoadoutChannels.WindowStateRequested, route);
         }
-
-        // 初始打开请求在控制器和视图均已启用后发出。
-        private void Start() { if (initiallyOpen) OpenBackpack(); }
 
         // 将本地按键转换为窗口意图。
         private void Update()
         {
-            if (Keyboard.current?.tabKey.wasPressedThisFrame == true && !LocalCursor.HasOtherPointer(cursorCaptured))
-                RequestOpen(!isOpen);
+            if (IsLobby || Keyboard.current?.tabKey.wasPressedThisFrame != true || LocalCursor.HasOtherPointer(cursorCaptured)) return;
+            if (isOpen) Close();
+            else OpenBackpack();
         }
 
-        // 公开普通背包的打开入口。
         public void OpenBackpack() => RequestOpen(true);
 
         // 请求角色结束当前背包或拾取会话。
@@ -52,31 +64,37 @@ namespace RPG4.LoadoutTemplate
         // 整备页由大厅统一处理返回、确认和光标。背包仍使用原有的一套装备、容器和拖拽绑定。
         public void ConfigureLobby()
         {
-            initiallyOpen = false;
-            showCursor = false;
+            IsLobby = true;
+            battleTrim.SetActive(false);
+            backdrop.sprite = null;
+            backdrop.color = lobbyShade;
             bindings.UseLocalRoute(gameObject);
             var canvas = windowRoot.GetComponent<Canvas>();
-            canvas.GetComponent<UnityEngine.UI.CanvasScaler>().enabled = false;
+            canvas.GetComponent<CanvasScaler>().enabled = false;
             var root = (RectTransform)canvas.transform;
             root.anchorMin = root.anchorMax = root.pivot = Vector2.one * 0.5f;
             root.anchoredPosition3D = Vector3.zero;
             root.sizeDelta = new Vector2(1920f, 1080f);
             root.localScale = Vector3.one;
             windowRoot.GetComponentInChildren<LoadoutLeftTabsUI>(true).EquipmentOnly();
-            lootRoot.GetComponentInChildren<ContainerUI>(true).StorageTitle = "本地仓库";
+            lootBindings.SetStorageTitle("本地仓库");
         }
 
         // 通过角色地址传递开关意图。
-        private void RequestOpen(bool open) => route?.RequestOpen(open);
+        private void RequestOpen(bool open)
+        {
+            if (states.IsAlive) EventBus.Global.Publish(LoadoutChannels.WindowRequested, route, open);
+        }
 
         // 只接受角色发布的状态，先激活根节点再填充对应面板。
         private void OnState(LoadoutWindowState update)
         {
             if (update.Session != null && !update.Session.IsActive) return;
+            string error = "背包窗口缺少右栏容器列表。";
             if (update.HasLoot && update.Loot != null &&
-                (lootBindings == null || !lootBindings.ValidateSections(update.Loot, out _)))
+                (!lootBindings || !lootBindings.ValidateConfiguration(out error)))
             {
-                Debug.LogWarning("战利品分区与窗口配置不匹配。", this);
+                Debug.LogWarning(error, this);
                 Close();
                 return;
             }
@@ -96,17 +114,24 @@ namespace RPG4.LoadoutTemplate
                 var events = Instantiate(pointerInput);
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(events.gameObject, gameObject.scene);
             }
+            // Canvas 失活过程中不能重新挂接拖动物品，先在层级仍可用时还原。
+            if (!open || IsLootOpen && !loot)
+            {
+                var drag = GetComponent<LoadoutDragController>();
+                drag?.CancelDrag();
+                drag?.HidePointer();
+            }
             isOpen = open;
             if (lootRoot) lootRoot.SetActive(open && loot);
             windowRoot.SetActive(open);
-            SetCursorCapture(open && showCursor);
+            SetCursorCapture(open && !IsLobby);
         }
 
         // 窗口停用时通知角色释放输入占用。
         private void OnDisable()
         {
             if (isOpen) Close();
-            if (route != null) route.Changed -= OnState;
+            states.Dispose();
             route = null;
             if (!isOpen) return; // 正常关闭会同步收到空会话，只有路由已撤销时需要本地清理。
             bindings?.Disconnect();

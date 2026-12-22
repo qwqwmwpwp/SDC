@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   displayName: 战术弹挂
   size: {x: 2, y: 2}
-  icon: {fileID: 21300000, guid: 35fde32347a740df8939847890ab0ec3, type: 3}
+  icon: {fileID: 21300002, guid: e1177319e59742aba07d703331529e56, type: 3}
   itemType:
     name: GameItems.Equipment.Containers.ChestRig
   equipmentType:

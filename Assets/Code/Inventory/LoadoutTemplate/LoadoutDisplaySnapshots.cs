@@ -14,51 +14,36 @@ namespace RPG4.LoadoutTemplate
         {
             sourceIdentity = LoadoutRuleSnapshot.IdentityOf(item);
             Id = item.Id;
-            DefinitionId = item.DefinitionId;
-            RuntimeItemId = item.RuntimeItemId;
             Origin = item.Origin;
             OriginalSize = item.OriginalSize;
             Rotated = item.Rotated;
             Icon = item.Icon;
             Count = item.Count;
             Name = item.Name;
-            ContainerType = item.ContainerType;
+            // 只在构造界面快照时读运行时数据，弹匣内子弹与堆叠数量分别显示。
+            var weapon = item.RuntimeItem?.WeaponState;
+            var magazine = weapon?.Magazine?.MagazineState ?? item.RuntimeItem?.MagazineState;
+            IsGun = weapon != null;
+            Chambered = weapon != null && !weapon.ChamberAmmo.IsEmpty;
+            Capacity = magazine?.Capacity ?? 0;
+            Rounds = magazine?.RoundCount ?? 0;
             ItemType = item.ItemType;
-            EquipmentType = item.EquipmentType;
-            IsContainer = item.IsContainer;
-        }
-
-        private ItemDisplaySnapshot(ItemDisplaySnapshot item, bool rotated)
-        {
-            sourceIdentity = item.sourceIdentity;
-            Id = item.Id;
-            DefinitionId = item.DefinitionId;
-            RuntimeItemId = item.RuntimeItemId;
-            Origin = item.Origin;
-            OriginalSize = item.OriginalSize;
-            Rotated = rotated;
-            Icon = item.Icon;
-            Count = item.Count;
-            Name = item.Name;
-            ContainerType = item.ContainerType;
-            ItemType = item.ItemType;
-            EquipmentType = item.EquipmentType;
             IsContainer = item.IsContainer;
         }
 
         public string Id { get; }
-        public string DefinitionId { get; }
-        public ulong RuntimeItemId { get; }
         public Vector2Int Origin { get; }
         public Vector2Int OriginalSize { get; }
-        public bool Rotated { get; }
+        public bool Rotated { get; private set; }
         public Vector2Int Size => Rotated ? new Vector2Int(OriginalSize.y, OriginalSize.x) : OriginalSize;
         public Sprite Icon { get; }
         public int Count { get; }
         public string Name { get; }
-        public ContainerKind ContainerType { get; }
+        public bool IsGun { get; }
+        public bool Chambered { get; }
+        public int Rounds { get; }
+        public int Capacity { get; }
         public BackpackTag ItemType { get; }
-        public BackpackTag EquipmentType { get; }
         public bool IsContainer { get; }
 
         public static ItemDisplaySnapshot Capture(ItemDisplayData item) =>
@@ -68,8 +53,14 @@ namespace RPG4.LoadoutTemplate
         public bool HasSameSource(ItemDisplaySnapshot other) =>
             other != null && sourceIdentity == other.sourceIdentity;
 
-        public ItemDisplaySnapshot WithRotation(bool rotated) =>
-            rotated == Rotated ? this : new ItemDisplaySnapshot(this, rotated);
+        // 预览只改变方向，复用原快照的只读字段和图标，不重新读取运行时物品。
+        public ItemDisplaySnapshot WithRotation(bool rotated)
+        {
+            if (rotated == Rotated) return this;
+            var copy = (ItemDisplaySnapshot)MemberwiseClone();
+            copy.Rotated = rotated;
+            return copy;
+        }
     }
 
     /// <summary>界面端点投影，包含同一时刻捕获的显示值与规则值。</summary>
@@ -79,7 +70,6 @@ namespace RPG4.LoadoutTemplate
         {
             Id = source.Id;
             Kind = source.Kind;
-            Icon = source.Icon;
             EventSource = source.EventSource;
             Revision = source.Revision;
             IsSlot = source.IsSlot;
@@ -97,7 +87,6 @@ namespace RPG4.LoadoutTemplate
 
         public string Id { get; }
         public ContainerKind Kind { get; }
-        public Sprite Icon { get; }
         public IReadOnlyList<ItemDisplaySnapshot> Items { get; }
         public IReadOnlyList<Vector2Int> ValidCells { get; }
         public object EventSource { get; }

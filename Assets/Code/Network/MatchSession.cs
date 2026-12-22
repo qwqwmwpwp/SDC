@@ -1,31 +1,33 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using kcp2k;
 using Mirror;
 using RPG4.LoadoutTemplate;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 // 每一局只维护一组角色。房主直接参与主机模拟，只有加入者经 KCP 收发消息。
 [DisallowMultipleComponent, DefaultExecutionOrder(20)]
 public sealed class MatchSession : MonoBehaviour
 {
-    [SerializeField] private Player playerTemplate;
-    [SerializeField] private EnemyInputPipeline[] enemyTemplates;
-    [SerializeField] private ShoulderCameraRig cameraRig;
-    [SerializeField] private LocalHealthHud healthHud;
-    [SerializeField] private LocalWeaponHud weaponHud;
+    [SerializeField] private LobbyAssets lobby;
+    [SerializeField] private GameObject lobbyCamera;
+    [SerializeField] private string defaultMap = "SampleScene";
     [SerializeField, Range(2, 32)] private int maxPlayers = 8;
     [SerializeField, Range(10, 50)] private int motionRate = 25;
 
     internal enum Mode : byte { Offline, Coop, Versus, Mixed }
-    [SerializeField] private LobbyAssets lobby;
-    [SerializeField] private byte sceneModel;
-    internal const int Protocol = 3;
+    internal const int Protocol = 4;
     internal const double JoinTimeout = 12d;
     private static MatchSession active;
     private static readonly Dictionary<uint, Player> roster = new();
     private readonly Dictionary<Guid, Guid> returnKeys = new();
     private MatchPanel panel;
+    private Battlefield battle;
+    private string battleScene;
+    private AsyncOperation loading;
+    private bool returning;
     private KcpTransport transport;
     private Guid seatKey;
     private uint nextId;
@@ -39,13 +41,9 @@ public sealed class MatchSession : MonoBehaviour
     internal RoomState Room { get; private set; }
     internal int MaxPlayers => Mathf.Clamp(maxPlayers, 2, 32);
     internal ushort Port => transport ? transport.Port : (ushort)7777;
-    internal string Map => gameObject.scene.name switch
-    {
-        "SampleScene" => "训练场",
-        "SampleScene_照小兔" => "训练场 · 照小兔",
-        "Factory_Buildings" => "工厂",
-        _ => gameObject.scene.name
-    };
+    internal string MapScene => Room.Scene ?? defaultMap;
+    internal string Map => Battlefield.MapName(MapScene);
+    internal bool MapLoaded => battle && !returning;
     internal static bool IsOnline => active && (active.isClient || active.Server != null);
     internal static bool IsServer => !active || !active.isClient;
     internal static Player Local { get; private set; }
@@ -53,34 +51,45 @@ public sealed class MatchSession : MonoBehaviour
     internal static Dictionary<uint, Player>.ValueCollection Players => roster.Values;
     internal static Player Find(uint id) => roster.TryGetValue(id, out var player) ? player : null;
     internal static Player OwnedBy(NetworkConnectionToClient peer) =>
-        peer?.authenticationData is MatchRoom.Seat seat && seat.Peer == peer && seat.Actor &&
+        peer?.authenticationData is MatchRoom.Seat seat && seat.Peer == peer && peer.isReady && seat.Actor &&
         seat.Actor.Owner == peer ? seat.Actor : null;
     internal uint NextId() => ++nextId;
     internal bool HasKey(Guid room) => returnKeys.ContainsKey(room);
 
-    // 首屏只创建独立整备数据与界面。没有进入对局前不启用角色、镜头控制或 AI。
+#if UNITY_EDITOR
+    // 直接从地图按 Play 时保留当前场景，补载大厅服务并直接开始单机调试。
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void StartFromMap()
+    {
+        if (SceneManager.sceneCount == 1 && Battlefield.Find(SceneManager.GetActiveScene()))
+            SceneManager.LoadSceneAsync("Lobby", LoadSceneMode.Additive);
+    }
+#endif
+
+    // 大厅在对局期间保留连接、档案和输入系统，地图不再重复创建它们。
     private void Start()
     {
-        if (active || !playerTemplate || !cameraRig || !weaponHud || !healthHud || !lobby ||
-            playerTemplate.gameObject.activeSelf || Array.Exists(enemyTemplates, t => !t || t.gameObject.activeSelf))
+        if (active || !lobby || !lobby.standard || !lobby.rabbit || !lobbyCamera)
         {
-            Debug.LogError("对局需要唯一入口、停用的角色模板、大厅资源和场景镜头与 HUD。", this);
+            Debug.LogError("大厅需要唯一的对局入口、角色预制体和大厅相机。", this);
             enabled = false;
             return;
         }
         active = this;
         background = Application.runInBackground;
-        Profile = new LocalProfile(playerTemplate.GetComponent<CharacterEquipment>().Role, lobby, transform, cameraRig, sceneModel);
+        var preview = Battlefield.Find(SceneManager.GetActiveScene());
+        if (preview) defaultMap = preview.gameObject.scene.name;
+        Profile = new LocalProfile(lobby, transform, preview ? preview.DefaultModel : (byte)0);
         Discovery = gameObject.AddComponent<MatchDiscovery>();
         Discovery.Initialize(this);
         panel = new MatchPanel(this, lobby);
+        lobbyCamera.SetActive(!preview);
         panel.Home();
+        if (preview) Solo();
     }
 
-    private Player Template(byte model) => model == sceneModel ? playerTemplate : lobby.Model(model);
-
     internal bool PrepareKit(byte model, byte[] data, out LoadoutKit kit, out string error) =>
-        LoadoutKit.TryPrepare(Template(model).GetComponent<CharacterEquipment>().Role, data, out kit, out error);
+        LoadoutKit.TryPrepare(lobby.Model(model).GetComponent<CharacterEquipment>().Role, data, out kit, out error);
 
     internal bool PrepareLocalKit(out LoadoutKit kit)
     {
@@ -93,9 +102,10 @@ public sealed class MatchSession : MonoBehaviour
 
     internal void Solo()
     {
-        if (IsOnline || Local || !PrepareLocalKit(out var kit)) return;
-        SpawnHuman(NextId(), Mode.Offline, null, Profile.Model, kit);
-        StartBattle(Mode.Offline);
+        if (IsOnline || battleScene != null) return;
+        if (!Battlefield.Available(MapScene)) { Notify("未找到默认战场，请检查构建场景"); return; }
+        if (!PrepareLocalKit(out var kit)) return;
+        LoadMap(kit);
     }
 
     private void Setup(ushort port)
@@ -106,14 +116,15 @@ public sealed class MatchSession : MonoBehaviour
         Transport.active = transport;
     }
 
-    internal void Host(Mode mode, ushort port, int limit, bool late)
+    internal void Host(Mode mode, ushort port, int limit, bool late, string scene)
     {
-        if (IsOnline || Local) return;
+        if (IsOnline || battleScene != null) return;
+        if (!Battlefield.Available(scene)) { Notify("所选地图不可用"); return; }
         try
         {
             Setup(port);
             NetworkServer.Listen(MaxPlayers);
-            Server = new MatchRoom(this, mode, limit, late);
+            Server = new MatchRoom(this, mode, limit, late, scene);
             ActorMessages.RegisterServer();
             InventoryNetwork.RegisterServer();
             CombatNetwork.RegisterServer();
@@ -131,7 +142,7 @@ public sealed class MatchSession : MonoBehaviour
 
     internal void Join(string address, ushort port)
     {
-        if (IsOnline || Local) return;
+        if (IsOnline || battleScene != null) return;
         isClient = true;
         panel.Connecting();
         try
@@ -159,11 +170,11 @@ public sealed class MatchSession : MonoBehaviour
         }
     }
 
-    // 先协商场景和协议，主机确认后才接受对局操作。
+    // 先协商协议，战场由房间指定，直连与列表加入使用同一条路径。
     private void Connected()
     {
         NetworkClient.connection.isAuthenticated = true;
-        NetworkClient.Send(new JoinMatch { Version = Protocol, Scene = gameObject.scene.name });
+        NetworkClient.Send(new JoinMatch { Version = Protocol });
     }
 
     private void RequestSeat(RoomOffer offer)
@@ -176,15 +187,21 @@ public sealed class MatchSession : MonoBehaviour
     {
         bool entered = isClient && Room.Self == 0;
         Room = state;
-        // 收到入座确认再保留重连凭据。重连时角色快照已先到达。
         if (entered) returnKeys[state.Id] = seatKey;
-        if (entered && !Local) panel.Waiting();
+        if (isClient && !Battlefield.Available(state.Scene))
+        {
+            disconnect = "本机缺少房间指定的地图";
+            return;
+        }
+        // 未准备的中途加入者仍停在房间。重连席位和本次已准备的成员自动进入载入流程。
+        if (state.Running && state.Prepared && battleScene == null) LoadMap(null);
+        else if (entered) panel.Waiting();
         else panel.RoomChanged();
     }
 
     internal void Ready(bool value)
     {
-        if (!isClient || Room.Self == 0 || Local) return;
+        if (!isClient || Room.Self == 0 || battleScene != null) return;
         byte[] data = null;
         if (value && !Profile.TryGetEquipment(out data, out string error)) { Notify(error); return; }
         NetworkClient.Send(new PrepareSeat { Revision = Room.Revision, Model = Profile.Model, Equipment = data });
@@ -192,12 +209,58 @@ public sealed class MatchSession : MonoBehaviour
 
     internal void Notify(string text) => panel.Notify(text);
 
+    // 地图独立加载。切换时大厅仍能处理网络消息和取消请求。
+    private void LoadMap(LoadoutKit offline)
+    {
+        battleScene = MapScene;
+        panel.Loading("正在载入 " + Map, Leave);
+        Scene scene = SceneManager.GetSceneByName(battleScene);
+        if (scene.isLoaded) { MapReady(scene, offline); return; }
+        try
+        {
+            loading = SceneManager.LoadSceneAsync(battleScene, LoadSceneMode.Additive);
+        }
+        catch (Exception error) { Debug.LogWarning(error.Message, this); }
+        if (loading == null) { Exit("地图载入失败"); return; }
+        loading.completed += operation =>
+        {
+            if (active != this || loading != operation) return;
+            loading = null;
+            var loaded = SceneManager.GetSceneByName(battleScene);
+            // 取消时地图也会短暂激活，不能让两台相机和两个声音监听器同时工作。
+            if (loaded.isLoaded) lobbyCamera.SetActive(false);
+            if (!returning) MapReady(loaded, offline);
+        };
+    }
+
+    // 只有场景、模板和观察者均可用，才允许主机向本机发送出生和库存快照。
+    private void MapReady(Scene scene, LoadoutKit offline)
+    {
+        battle = Battlefield.Find(scene);
+        // 编辑器直接从战场启动时它已经是活动场景，重复设为活动场景会返回 false。
+        if (!battle || !battle.Initialize(Profile.Sensitivity) ||
+            (SceneManager.GetActiveScene() != scene && !SceneManager.SetActiveScene(scene)))
+        {
+            Exit("地图缺少可用的战场入口");
+            return;
+        }
+        if (offline != null)
+        {
+            SpawnHuman(NextId(), Mode.Offline, null, Profile.Model, offline);
+            StartBattle(Mode.Offline);
+            return;
+        }
+        panel.Loading("正在等待其他玩家载入 " + Map, Leave);
+        if (isClient && NetworkClient.isConnected)
+            NetworkClient.Send(new MapLoadedMessage { Room = Room.Id, Revision = Room.Revision });
+    }
+
     internal void StartBattle(Mode mode)
     {
         if (mode != Mode.Versus)
-            for (int i = 0; i < enemyTemplates.Length; ++i)
+            for (int i = 0; i < battle.Enemies.Length; ++i)
             {
-                var enemy = enemyTemplates[i].transform;
+                var enemy = battle.Enemies[i].transform;
                 Spawn(NextId(), i, false, 2, enemy.position, enemy.rotation, null, 0, null);
             }
         panel.EnterGame();
@@ -206,26 +269,8 @@ public sealed class MatchSession : MonoBehaviour
     internal Player SpawnHuman(uint id, Mode mode, NetworkConnectionToClient owner, byte model, LoadoutKit kit)
     {
         int faction = mode is Mode.Versus or Mode.Mixed ? (int)id + 2 : 1;
-        Transform origin = playerTemplate.transform;
-        Vector3 position = owner == null ? origin.position : FindSpawn(origin);
-        return Spawn(id, -1, owner == null, faction, position, origin.rotation, owner, model, kit);
-    }
-
-    // 从出生点附近向外寻找有地面、站得下且没有其他角色占用的位置。
-    private static Vector3 FindSpawn(Transform origin)
-    {
-        Physics.SyncTransforms();
-        for (int ring = 1; ring <= 5; ++ring)
-        for (int step = 0; step < ring * 8; ++step)
-        {
-            var point = origin.position + Quaternion.Euler(0f, 45f * step / ring, 0f) * origin.right * (1.6f * ring);
-            if (!Physics.Raycast(point + Vector3.up, Vector3.down, out var floor, 2f, Physics.DefaultRaycastLayers,
-                QueryTriggerInteraction.Ignore) || floor.normal.y < 0.7f) continue;
-            point = floor.point + Vector3.up * 0.01f;
-            if (!Physics.CheckCapsule(point + Vector3.up * 0.38f, point + Vector3.up * 1.5f, 0.35f,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return point;
-        }
-        return origin.position;
+        return Spawn(id, -1, owner == null, faction, battle.StartPosition(owner == null),
+            battle.StartRotation, owner, model, kit);
     }
 
     // 等待期间不接收其他人的战场事件。成员开始参与本局时才收齐初始状态，本人最后生成。
@@ -249,6 +294,7 @@ public sealed class MatchSession : MonoBehaviour
 
     private void ReceiveSpawn(SpawnActor message)
     {
+        if (!MapLoaded || !isClient) return;
         var p = Spawn(message.Id, message.Bot, message.Local, message.Faction, message.Motion.Position,
             Quaternion.Euler(0f, message.Motion.Yaw, 0f), null, message.Model, null);
         p.ReceiveInitial(message.Motion, message.Life, message.Control);
@@ -259,38 +305,13 @@ public sealed class MatchSession : MonoBehaviour
     private Player Spawn(uint id, int bot, bool local, int faction, Vector3 position, Quaternion rotation,
         NetworkConnectionToClient owner, byte model, LoadoutKit kit)
     {
-        Player source = bot < 0 ? Template(model) : enemyTemplates[bot].GetComponent<Player>();
-        // 可选角色预制体自身处于启用状态，先在停用模板下完成接线，防止 Awake 抢先运行。
-        Player actor = Instantiate(source, position, rotation, playerTemplate.transform);
-        actor.gameObject.SetActive(false);
-        actor.transform.SetParent(null, true);
-        actor.name = source.name + " #" + id;
+        var actor = battle.Create(bot, model, lobby.Model(model), position, rotation);
+        actor.name += " #" + id;
         actor.Configure(id, bot, local, faction, owner, model);
         roster.Add(id, actor);
         if (local) Local = actor;
-        if (actor.TryGetComponent(out PlayerInputPipeline input))
-        {
-            input.enabled = local;
-            if (local) input.Bind(cameraRig);
-        }
-        if (actor.TryGetComponent(out EnemyInputPipeline ai)) ai.enabled = IsServer && bot >= 0;
-        if (actor.TryGetComponent(out LocalRoleBackpack backpack)) backpack.enabled = local;
-        if (!local)
-        {
-            var ui = actor.GetComponentInChildren<LoadoutTemplateUI>(true);
-            if (ui) ui.gameObject.SetActive(false);
-        }
-        actor.Inventory = new InventorySession(actor, kit);
-        actor.gameObject.SetActive(true);
-        if (local) BindView(actor);
+        battle.Activate(actor, kit);
         return actor;
-    }
-
-    private void BindView(Player player)
-    {
-        cameraRig.Bind(player);
-        healthHud.Bind(player);
-        weaponHud.Bind(player);
     }
 
     internal void Remove(Player player)
@@ -307,12 +328,34 @@ public sealed class MatchSession : MonoBehaviour
         Destroy(player.gameObject);
     }
 
-    internal void Leave()
+    internal void Leave() => Exit(null);
+
+    // 先释放网络与角色，再撤场。载入操作不可取消，需等原操作完成后卸载同一张地图。
+    private void Exit(string reason)
     {
+        if (returning) return;
+        returning = true;
         bool online = IsOnline;
         StopSession();
+        StartCoroutine(ReturnToLobby(online, reason));
+    }
+
+    private IEnumerator ReturnToLobby(bool online, string reason)
+    {
+        if (battleScene != null)
+        {
+            panel.Loading("正在返回大厅…");
+            if (loading != null) yield return loading;
+            SceneManager.SetActiveScene(gameObject.scene);
+            var scene = SceneManager.GetSceneByName(battleScene);
+            if (scene.isLoaded) yield return SceneManager.UnloadSceneAsync(scene);
+            battleScene = null;
+            lobbyCamera.SetActive(true);
+        }
+        returning = false;
         if (online) panel.Browse();
         else panel.Home();
+        if (!string.IsNullOrEmpty(reason)) Notify(reason);
     }
 
     // 入座后可以长时间整备。握手超时只计算尚未进入房间的阶段。
@@ -322,9 +365,8 @@ public sealed class MatchSession : MonoBehaviour
             disconnect ??= "加入超时";
         if (disconnect != null)
         {
-            string reason = disconnect;
-            Leave();
-            Notify(reason);
+            Exit(disconnect);
+            return;
         }
         panel.Tick();
         Server?.Tick();
@@ -355,7 +397,8 @@ public sealed class MatchSession : MonoBehaviour
         Server?.Shutdown();
         if (isClient) NetworkClient.Shutdown();
         else if (transport && Transport.active == transport) NetworkServer.Shutdown();
-        if (Local && cameraRig && healthHud && weaponHud) BindView(null);
+        if (Local && battle) battle.BindView(null);
+        battle = null;
         Local = null;
         foreach (var actor in Players)
             if (actor) Despawn(actor);

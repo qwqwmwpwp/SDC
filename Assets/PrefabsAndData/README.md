@@ -1,33 +1,51 @@
 # 预制体与数据
 
-`Assets/PrefabsAndData` 按功能存放可复用的预制体和随包配置。预制体按对象命名，配置按对象与用途命名。脚本和 ScriptableObject 类型放在 [Code](../Code/README.md)，模型、贴图与动画源文件放在 [Art](../Art/README.md)。
+预制体按对象命名，配置按对象与用途命名。类型定义放在 [Code](../Code/README.md)，源素材放在 [Art](../Art/README.md)。改共享配置前，用 `.meta` 中的 GUID 查引用，再看变体与场景覆盖。
+
+## 大厅与整备
+
+[车站大厅.asset](UI/车站大厅.asset) 绑定两款角色、[输入系统](UI/InventoryEventSystem.prefab)、[背包界面](#背包界面)和[大厅素材](../Art/UI/Lobby/)。
+
+- **按钮错位**　`normal` 和 `active` 都按 [TitleMenu](../Code/UI/Lobby/TitleMenu.cs) 的顺序配置。依次为 `play`、`lobby`、`settings`、`quit`、`create`、`join`。
+- **初始物品不符**　[本地档案](../Code/UI/Lobby/LocalProfile.cs)优先读 `Loadout.json`，再读备份。`startingStock` 只填充新档仓库的第一页。新档随身装备看玩家预制体对[角色装备控制器](Inventory/角色装备控制器.prefab)的覆盖。
+
+## 背包界面
+
+打开[背包UI管理器](UI/背包UI管理器.prefab)调整三栏，参考分辨率为 1920 × 1080。管理器开启 Canvas 供预览，两款[玩家预制体](#角色配置)保持开局隐藏。
+
+| 要改什么 | 修改位置与生效条件 |
+| --- | --- |
+| 角色和装备 | [角色展示](UI/角色展示.prefab) 调画面区域、阴影和生命条。管理器的 `LoadoutCharacterPreview` 绑定待机片段，照小兔覆盖模型、名称和附属运动。六个装备槽共用[通用物品槽UI](UI/通用物品槽UI.prefab) |
+| 标题和格距 | [背包](UI/背包.prefab) 的 `ContainerUI` 管理标题、容量和本体槽。按画布单位计，随身格 `cellSize` 为 68 × 68，地面和仓库格边长 `externalCellSize` 为 96，格间距 `spacing` 为 1 |
+| 边框和反馈 | `ContainerUI → Grid View` 调整外线、内线宽度，默认 2 和 1.5。格线颜色在 `ItemLayer → LoadoutFrame`，底色与放置反馈在[单元格](UI/单元格.prefab)。[物品UI](UI/物品UI.prefab) 单独控制物品整框、名称和数量 |
+| 提示和页签 | [物品信息](UI/物品信息.prefab) 显示悬浮详情和操作结果。[LoadoutLeftTabsUI](../Code/Inventory/LoadoutTemplate/Presentation/LoadoutLeftTabsUI.cs) 控制页签。改键时核对[战斗提示](UI/战斗标识与操作提示.prefab)和 `Workshop` 的整备提示 |
+
+**改容量**　`LoadoutFrame.previewGrid` 只画编辑器示例。运行时标题显示已占格数与有效格总数。随身容器在[角色装备控制器](Inventory/角色装备控制器.prefab)的 `BackpackContainerController` 上选 `layoutMode`，矩形用 `gridSize`，异形用 `validCells`，当前最多 5 列。地面行数见 [LootSource](../Code/Inventory/LoadoutTemplate/LootSource.cs)，仓库页数和行数见 [LoadoutKit](../Code/Inventory/LoadoutTemplate/LoadoutKit.cs)。
+
+**改层级**　`ItemLayer` 直接挂在 `gridRoot` 下，共用左上原点。格子根节点关闭自动布局，格线、拖动残影和浮窗关闭射线检测。[右栏列表](../Code/Inventory/LoadoutTemplate/Presentation/LootContainerListUI.cs)复用 `firstView`，追加分区从 `containerPrefab` 实例化。
+
+**整备**　[Workshop](../Code/UI/Lobby/Workshop.cs) 在激活前调用 `ConfigureLobby`。大厅隐藏战斗装饰、角色预览和页签，右栏显示当前仓库页。存取规则见[背包交互](../Code/README.md#背包交互)。
 
 ## 角色配置
 
-[原玩家](Characters/player.prefab) 和 [照小兔](Characters/player_照小兔.prefab) 是两份独立预制体。[敌人](Characters/Enemy.prefab) 是原玩家的变体，覆盖了输入管线和阵营等设置。修改原玩家时要考虑敌人的继承项，修改共用配置时还要考虑照小兔。
+[默认玩家](Characters/player.prefab)和[照小兔](Characters/player_照小兔.prefab)各自独立。[敌人](Characters/Enemy.prefab)继承默认玩家并覆盖输入等设置。入场阵营由 `Player.Configure` 指定。
 
-| 想调整的内容 | 配置入口 |
+| 要改什么 | 配置入口 |
 | --- | --- |
-| 实际移动速度、加速、制动和转向 | 角色预制体上的 [Player](../Code/Player.cs) 参数及场景实例覆盖 |
-| 走跑混合的参考速度、弧线跑转速 | [PlayerAnimations.asset](Characters/PlayerAnimations.asset) 提供参考值，实际刚体速度由运动规则和物理步决定 |
-| 动画状态、片段和混合树 | [player.controller](Characters/player.controller) 由两份玩家预制体共用 |
-| 生命、部位容量、伤害倍率、硬直和击倒门槛 | 两份玩家预制体共用 [CharacterCombatStats.asset](Characters/CharacterCombatStats.asset) |
+| 刚体速度、加速、制动和转向 | [Player](../Code/Player.cs) 参数与地图实例覆盖。选中模型匹配 `sceneModel` 时使用地图模板，其他模型用大厅引用的预制体 |
+| 走跑混合参考速度、弧线跑转速 | 两款角色共用 [PlayerAnimations.asset](Characters/PlayerAnimations.asset) |
+| 状态、片段、混合树 | 共用 [player.controller](Characters/player.controller) |
+| 生命、部位容量、伤害倍率和受击门槛 | 共用 [CharacterCombatStats.asset](Characters/CharacterCombatStats.asset) |
 
 ## 动画标定与绑定
 
-[绑定工具](../Code/Animation/Editor/CharacterControllerBindings.cs) 在相关资源导入后，从控制器和[动画素材](../Art/README.md)提取接地相位、跑停距离、掉头转角标定和受伤动作时长，刷新两份玩家预制体。也可从 `Player` 组件菜单选择「更新动画状态与步态」。同一轮刷新复用同一控制器的解析结果，仍要分别检查角色、变体和场景实例的覆盖项。
+[绑定工具](../Code/Animation/Editor/CharacterControllerBindings.cs)随相关资源导入刷新两款玩家预制体，也可在 `Player` 组件菜单选择「更新动画状态与步态」。
 
-- **共享轨迹**　[FootTrackBaker](../Code/Animation/Editor/FootTrackBaker.cs) 将双脚承重和相对位置写入 `PlayerAnimations.asset`，按 [CharacterMotion](../Code/Animation/CharacterMotion.cs) 编号索引。调整枚举顺序时，按动作名迁移旧槽位，或更新烘焙版本并重新生成。仅比较槽数和采样点数无法发现同长度的错位。
-- **绑定失败**　先查[控制器布局](../../Docs/Animation.md#当前控制器约定)、必需状态、模型的双脚支撑通道和速度标定。必需项校验失败时保留该角色原有标定。布局有效时，个别跑停或掉头片段缺失、标定失效，只停用对应槽位，优先使用其他有效候选，无可用候选时回到普通步态。
+- [FootTrackBaker](../Code/Animation/Editor/FootTrackBaker.cs) 按 [CharacterMotion](../Code/Animation/CharacterMotion.cs) 编号将双脚承重和相对位置写入 `PlayerAnimations.asset`。枚举重排可能让同长度的轨迹错位，按动作名迁移或升级烘焙版本后重建。
+- 绑定失败先查[控制器布局](../../Docs/Animation.md#当前控制器约定)、必需状态、支撑通道和速度标定。必需项失败保留原标定。单个跑停或掉头槽缺片时先用其他有效候选，全缺才回到普通步态。
 
 ## 物品与手持模型
 
-- [Definitions](Inventory/Definitions/) 记录显示名、图标、占格、装备类型和可选的专用手持预制体。[SlotRules](Inventory/SlotRules/) 存放各装备槽的规则。
-- [Manifests](Inventory/Manifests/) 存放运行时物品的片段模板。[物品清单目录](Inventory/物品清单目录.asset) 按完整物品类型标签查找清单，新增需要按类型恢复的物品时核对登记。
-- [Weapons](Weapons/) 存放武器、配件和枪口特效预制体。[UI](UI/) 存放背包、健康面板和武器 HUD 的界面预制体。
-
-**同一清单可以对应不同外观。** [MetalRifle](Inventory/Definitions/MetalRifle.asset) 与 [AK47](Inventory/Definitions/AK47.asset) 共用 [金属步枪清单](Inventory/Manifests/金属步枪_写实.asset)。前者沿用清单的 [手持模型](Weapons/Weapon_Rifle_Real_Metal_Held.prefab)，后者在物品定义中指定了 [AK47 模型](Weapons/AK47.prefab)。只换外观时先核对定义的 `heldPrefab`，避免误改共享清单。
-
-## 维护引用
-
-多个对象共用一组参数时引用同一份配置。改动前从资源的 `.meta` 取得 GUID，查找引用它的预制体、场景和配置，再核对变体及实例覆盖。移动或改名时保留原有 `.meta`。
+- **显示与占格**　[Definitions](Inventory/Definitions/) 配置名称、[图标](../Art/README.md#背包素材)和装备类型，[SlotRules](Inventory/SlotRules/) 控制可放位置。[创建物品](../Code/Inventory/LoadoutTemplate/LoadoutItemDefinition.cs)时，有运行时实例就按[装配结果](../Code/Inventory/Items/ItemAssemblySizeCalculator.cs)取尺寸，否则用定义的 `size`。
+- **恢复与登记**　[恢复物品](../Code/Inventory/LoadoutTemplate/LoadoutReplicaItems.cs)时，`definitionId` 须能从初始槽位、容器本体与内容或 `runtimeItemDefinitions` 查到。[清单](Inventory/Manifests/)定义运行时片段，按类型恢复时还须用完整类型标签在[物品清单目录](Inventory/物品清单目录.asset)登记。
+- **手持外观**　优先用定义的 `heldPrefab`，再取清单。[MetalRifle](Inventory/Definitions/MetalRifle.asset) 与 [AK47](Inventory/Definitions/AK47.asset) 共用[金属步枪清单](Inventory/Manifests/金属步枪_写实.asset)。前者沿用[清单模型](Weapons/Weapon_Rifle_Real_Metal_Held.prefab)，后者指定 [AK47 模型](Weapons/AK47.prefab)。

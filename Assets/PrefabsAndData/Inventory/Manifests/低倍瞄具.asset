@@ -54,5 +54,5 @@ MonoBehaviour:
       data:
         fragmentTag:
           name: FragmentTags.Default.IconFragment
-        icon: {fileID: 21300000, guid: a3ed10bf66bd47a5973e87ea768c0261, type: 3}
+        icon: {fileID: 21300000, guid: ab8a7fafd63a44e59daa68637f7f7c53, type: 3}
         iconDimensions: {x: 256, y: 256}

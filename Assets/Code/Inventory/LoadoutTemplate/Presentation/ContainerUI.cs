@@ -1,82 +1,63 @@
-using System;
-using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>独立模板容器：只投影外部快照，不拥有或提交真实库存。</summary>
+    /// <summary>根据窗口快照显示容器本体、有效格和物品。</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(RectTransform))]
     public sealed class ContainerUI : MonoBehaviour
     {
         [Header("容器身份")]
         [SerializeField] private ContainerKind containerType = ContainerKind.ChestRig;
-        [SerializeField] private string initialContainerId = "chest-rig";
-        [Header("界面引用")]
+        [Header("容器标题")]
+        [SerializeField] private Image headerBackground;
+        [SerializeField] private Color lootHeaderColor = new Color32(93, 45, 42, 235);
         [SerializeField] private TMP_Text title;
-        [SerializeField] private ContainerSlotUI containerSlot;
+        [SerializeField] private TMP_Text capacity;
+        [SerializeField] private GameObject groundHint;
+        [SerializeField] private Image headerIcon;
+        [SerializeField] private Sprite[] headerIcons;
+        [Header("容器布局")]
+        [SerializeField] private LoadoutSlotUI containerSlot;
         [SerializeField] private RectTransform gridRoot;
         [SerializeField] private RectTransform itemLayer;
         [SerializeField] private RectTransform bodyRoot;
-        [SerializeField, Min(0f)] private float minimumBodyHeight = 222f;
-        [SerializeField, Min(0f)] private float headerHeight = 28f;
-        [Header("初始布局")]
-        [Tooltip("初始列数和行数；实际容器快照提供有效格坐标时，以快照形状为准。")]
-        [SerializeField] private Vector2Int initialGridSize = new Vector2Int(3, 4);
-        [Tooltip("Rectangle 使用行列数；Coordinates 使用有效坐标集合；AuthoredCells 使用预置格子的坐标。")]
-        [SerializeField] private ContainerLayoutMode layoutMode = ContainerLayoutMode.Rectangle;
-        [Tooltip("Coordinates 模式的有效格坐标；不存在的坐标构成布局中的空洞。")]
-        [SerializeField] private Vector2Int[] initialValidCells = Array.Empty<Vector2Int>();
-        [Tooltip("可选的预置格子，仅作为复用池；失效、重复或不属于当前网格的引用会跳过，不影响从预制体生成。")]
-        [SerializeField] private CellUI[] cells = Array.Empty<CellUI>();
+        [SerializeField, Min(0f)] private float slotSpacing = 10f;
+        [Header("格子与物品")]
         [Tooltip("用于按容器布局生成格子的预制体，根节点须挂载 CellUI。")]
         [SerializeField] private CellUI cellPrefab;
         [SerializeField] private ItemViewUI itemPrefab;
         [SerializeField] private Vector2 cellSize = new Vector2(70f, 70f);
         [SerializeField] private Vector2 spacing;
+        [SerializeField] private float externalCellSize = 96f;
+        [SerializeField] private ContainerGridView gridView = new ContainerGridView();
+        [SerializeField] private LoadoutFrame placement;
 
-        private IReadOnlyList<Vector2Int> initialCoordinates = Array.Empty<Vector2Int>();
         private ContainerDisplayProjection projection = ContainerDisplayProjection.Empty;
-        private ContainerGridView gridView = new ContainerGridView();
-        private bool initialized;
-        private bool hasSnapshot;
-        private bool connectionMode;
-        private bool endpointReady;
-        private ContainerDisplaySnapshot snapshot;
+        private Color? normalHeaderColor;
         private LoadoutWindowSession session;
-        private string containerId;
 
         public ContainerKind ContainerType => containerType;
         internal string StorageTitle { get; set; }
-        public string ContainerId => initialized ? containerId : initialContainerId;
-        public int BindingVersion { get; private set; }
-        public Sprite ContainerIcon { get; private set; }
-        public object Session => session;
-        public ContainerDisplaySnapshot Snapshot => snapshot;
-        public int ViewId => GetInstanceID();
-        public bool HasPlacementPreview => gridView.HasPlacementPreview;
-        public ContainerSlotUI Slot => containerSlot;
-        public bool IsReady => initialized && hasSnapshot && isActiveAndEnabled
-            && (!connectionMode || (endpointReady && session != null && session.IsActive));
-        public event Action<ContainerUI> Changed;
+        internal LoadoutWindowSession Session => session;
+        internal ContainerDisplaySnapshot Snapshot { get; private set; }
+        internal bool HasPlacementPreview => gridView.HasPlacementPreview;
+        internal LoadoutSlotUI Slot => containerSlot;
+        internal bool IsReady => isActiveAndEnabled && Snapshot?.IsReady == true && session?.IsActive == true;
 
-        /// <summary>初始化标题和容器槽，并隐藏尚未绑定的预置格。</summary>
-        private void Awake()
+        private ContainerGridLayout LayoutFor(ContainerDisplaySnapshot state)
         {
-            if (title != null) title.text = TitleFor(containerType);
-            if (session != null && session.IsActive) return;
-            foreach (CellUI cell in cells ?? Array.Empty<CellUI>())
-                if (cell != null && cell.transform.parent == gridRoot) cell.gameObject.SetActive(false);
-            containerSlot?.Bind(this);
-            containerSlot?.Disconnect();
-            containerSlot?.Apply(null);
+            var size = state?.Kind == ContainerKind.None && externalCellSize > 0 ? Vector2.one * externalCellSize : cellSize;
+            return new ContainerGridLayout(gridRoot, itemLayer, bodyRoot, size, spacing);
         }
 
         // 隐藏容器时取消交互，保留窗口最近一次推送的数据。
         private void OnDisable()
         {
-            CancelInteractions();
+            gridView.CancelInteractions();
+            containerSlot?.CancelInteraction();
             ClearFeedback();
         }
 
@@ -87,248 +68,141 @@ namespace RPG4.LoadoutTemplate
             if (value == null || !value.IsActive) { Disconnect(); return; }
             if (!ReferenceEquals(value, session)) Disconnect();
             session = value;
-            connectionMode = true;
-            containerSlot?.Bind(this);
-            if (grid != null && !grid.HasSameState(snapshot))
+            if (grid != null && !grid.HasSameState(Snapshot))
             {
-                GetComponentInParent<LoadoutDragController>()?.Invalidate(snapshot?.EventSource);
-                if (!ApplySnapshotCore(grid, true, out string error))
+                GetComponentInParent<LoadoutDragController>()?.Invalidate(Snapshot?.EventSource);
+                if (!ApplyGrid(grid, out string error))
                 {
-                    InvalidateView();
+                    Disconnect();
                     Debug.LogWarning(error, this);
+                    return;
                 }
             }
-            if (body != null || loot)
+
+            // 个人库存的增量消息可能只更新格子。外部物资每次给出完整分区，地面和仓库没有本体槽。
+            if (containerSlot && (body != null || loot))
             {
-                if (loot && title != null && grid?.Kind == ContainerKind.None && !grid.WithdrawalOnly)
-                    title.text = StorageTitle ?? "附近地面（拖入丢弃，拖回拾取）";
-                containerSlot?.SetBodyVisible(body != null);
-                containerSlot?.BindDisplay(value, body);
+                containerSlot.gameObject.SetActive(body != null);
+                containerSlot.BindDisplay(value, body);
             }
         }
 
-        // 解除与当前会话的显示绑定。
-        public void Disconnect()
+        internal void Disconnect()
         {
             session = null;
-            connectionMode = false;
+            Snapshot = null;
             containerSlot?.Disconnect();
-            containerSlot?.SetBodyVisible(true);
-            InvalidateView();
-        }
-
-        /// <summary>依次取消物品和容器槽上正在进行的交互。</summary>
-        private void CancelInteractions()
-        {
             gridView.CancelInteractions();
-            containerSlot?.CancelInteraction();
-        }
-
-        /// <summary>先废止绑定并取消交互，再隐藏视图和清空显示投影。</summary>
-        private void InvalidateView()
-        {
-            endpointReady = false;
-            snapshot = null;
-            hasSnapshot = false;
-            ContainerIcon = null;
-            BindingVersion++;
-            CancelInteractions();
             ClearFeedback();
-            gridView.Hide(gridRoot, cells);
+            gridView.Hide();
             projection = ContainerDisplayProjection.Empty;
-            containerSlot?.Apply(null);
-            Changed?.Invoke(this);
         }
 
-        /// <summary>通过当前连接或初始配置建立可用的容器显示。</summary>
-        private bool EnsureInitialized(out string error)
+        private bool ApplyGrid(ContainerDisplaySnapshot grid, out string error)
+        {
+            if (string.IsNullOrWhiteSpace(grid.Id)) return Fail("容器快照编号不能为空。", out error);
+            if (grid.Kind != ContainerKind.None && !SupportedKind(grid.Kind)) return Fail("容器快照类别无效。", out error);
+            var layout = LayoutFor(grid);
+            if (!layout.Validate(out error) || !ValidatePrefabs(out error) ||
+                !ContainerDisplayProjection.TryFromSnapshot(grid, out var next, out error)) return false;
+
+            // 先切换快照，旧物品被回收时就不会按旧位置还原。
+            Snapshot = grid;
+            projection = next;
+            ArrangeContents(grid);
+            gridView.Render(this, layout, grid.ValidCells, projection, cellPrefab, itemPrefab);
+            UpdateHeader(grid);
+            ClearFeedback();
+            return true;
+        }
+
+        internal bool ValidateDisplayConfiguration(out string error) =>
+            LayoutFor(null).Validate(out error) && ValidatePrefabs(out error);
+
+        private bool ValidatePrefabs(out string error)
         {
             error = null;
-            if (connectionMode)
+            if (!cellPrefab || !itemPrefab) return Fail("背包缺少格子或物品视图预制体。", out error);
+            if (!headerBackground || !title || !capacity || !groundHint)
+                return Fail("背包缺少标题栏、名称、容量或地面提示。", out error);
+            if (!containerSlot || !bodyRoot || !placement || !gridView.HasGridLines)
+                return Fail("背包缺少容器槽、主体、格线或放置描边。", out error);
+            return true;
+        }
+
+        // 口袋只有一行，地面与仓库没有本体槽。保留随身区网格的统一左边界。
+        private void ArrangeContents(ContainerDisplaySnapshot state)
+        {
+            bodyRoot.anchoredPosition = Vector2.down * headerBackground.rectTransform.rect.height;
+            bool loose = state.Kind == ContainerKind.None;
+            var slot = containerSlot.RectTransform;
+            float height = state.Kind == ContainerKind.Pocket ? cellSize.y : cellSize.y * 2 + spacing.y;
+            slot.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, loose ? 0 : height);
+            gridRoot.anchoredPosition = slot.anchoredPosition + Vector2.right * (loose ? 0 : slot.rect.width + slotSpacing);
+        }
+
+        private void UpdateHeader(ContainerDisplaySnapshot state)
+        {
+            bool loot = StorageTitle == null && (state.Kind == ContainerKind.None || state.WithdrawalOnly);
+            normalHeaderColor ??= headerBackground.color;
+            headerBackground.color = loot ? lootHeaderColor : normalHeaderColor.Value;
+            int symbol = StorageTitle == null ? (int)state.Kind : (int)ContainerKind.Backpack;
+            if (headerIcon && headerIcons != null && (uint)symbol < headerIcons.Length)
             {
-                if (initialized && endpointReady) return true;
-                return Fail("容器尚未收到显示数据。", out error);
+                headerIcon.sprite = headerIcons[symbol];
+                headerIcon.enabled = headerIcon.sprite != null;
+                headerIcon.color = loot ? new Color32(255, 222, 203, 255) : LoadoutArt.Muted;
             }
-            if (initialized) return true;
-            return Configure(new ContainerUIConfiguration
-            {
-                Id = initialContainerId, Kind = containerType, LayoutMode = layoutMode,
-                GridSize = initialGridSize, ValidCells = initialValidCells,
-                CellSize = cellSize, Spacing = spacing
-            }, out error);
-        }
-
-        /// <summary>先验证完整布局和现有物品，再一次性应用外部配置。失败时保留已有显示状态。</summary>
-        public bool Configure(ContainerUIConfiguration configuration, out string error)
-        {
-            error = null;
-            if (connectionMode)
-                return Fail("界面已建立数据连接，身份和有效格以事件快照为准。", out error);
-            if (configuration == null) return Fail("未提供容器配置。", out error);
-            if (!SupportedKind(configuration.Kind) || string.IsNullOrWhiteSpace(configuration.Id))
-                return Fail("请配置容器类型和初始容器编号。", out error);
-            if (hasSnapshot && (configuration.Kind != containerType
-                || !string.Equals(configuration.Id, containerId, StringComparison.Ordinal)))
-                return Fail("容器已绑定显示快照，配置不能改变其身份或类别；请使用对应容器的新快照重新绑定。", out error);
-            ContainerGridLayout layout = CreateLayout(configuration.CellSize, configuration.Spacing);
-            if (!layout.Validate(out error)) return false;
-            ContainerGridView nextGrid = PrepareGridView();
-            if (!ContainerDisplayProjection.TryBuildConfiguredShape(configuration, nextGrid.AuthoredCoordinates,
-                out ContainerDisplayProjection next, out error)) return false;
-            if (next.Coordinates.Count > nextGrid.CellCount && (cellPrefab == null || cellPrefab.RectTransform == null))
-                return Fail("生成初始格子需要接线格子预制体。", out error);
-            if (!next.TryIndexItems(projection.Items.Values, snapshot?.RejectContainers ?? true, out error)) return false;
-            if (next.Items.Count > 0 && itemPrefab == null)
-                return Fail("显示物品需要接线物品模板。", out error);
-
-            containerType = configuration.Kind;
-            initialContainerId = configuration.Id;
-            layoutMode = configuration.LayoutMode;
-            initialGridSize = configuration.GridSize;
-            initialValidCells = configuration.ValidCells == null ? Array.Empty<Vector2Int>()
-                : (Vector2Int[])configuration.ValidCells.Clone();
-            cellSize = configuration.CellSize;
-            spacing = configuration.Spacing;
-            initialCoordinates = next.Coordinates;
-            containerId = initialContainerId;
-            projection = next;
-            gridView = nextGrid;
-            initialized = true;
-            BindingVersion++;
-            containerSlot?.Bind(this);
-            containerSlot?.Apply(ContainerIcon);
-            if (title != null) title.text = TitleFor(containerType);
-            gridView.Render(this, layout, projection, cellPrefab, itemPrefab);
-            ClearFeedback();
-            Changed?.Invoke(this);
-            return true;
-        }
-
-        /// <summary>完整校验通过后才替换显示缓存；拒绝快照不会清空旧物品或改写旧形状。</summary>
-        public bool ApplySnapshot(ContainerDisplaySnapshot snapshot, out string error)
-        {
-            error = null;
-            if (connectionMode)
-                return Fail("界面已建立数据连接，请通过事件同步最新快照。", out error);
-            if (!EnsureInitialized(out error)) return false;
-            return ApplySnapshotCore(snapshot, false, out error);
-        }
-
-        /// <summary>验证快照与显示资源，换版后再绑定和刷新视图。</summary>
-        private bool ApplySnapshotCore(ContainerDisplaySnapshot snapshot, bool allowRebind, out string error)
-        {
-            error = null;
-            if (snapshot == null || string.IsNullOrWhiteSpace(snapshot.Id))
-                return Fail("容器快照及容器编号不能为空。", out error);
-            if (snapshot.Kind != ContainerKind.None && !SupportedKind(snapshot.Kind)) return Fail("容器快照类别无效。", out error);
-            if (!allowRebind && snapshot.Kind != containerType)
-                return Fail("容器快照类型与当前面板不匹配。", out error);
-            if (allowRebind && snapshot.ValidCells == null)
-                return Fail("容器数据快照必须提供有效格坐标。", out error);
-            ContainerGridLayout layout = CreateLayout(cellSize, spacing);
-            if (!layout.Validate(out error)) return false;
-            ContainerGridView nextGrid = PrepareGridView();
-            if (!ContainerDisplayProjection.TryFromSnapshot(snapshot, initialCoordinates,
-                out ContainerDisplayProjection next, out error)) return false;
-            if (next.Coordinates.Count > nextGrid.CellCount && (cellPrefab == null || cellPrefab.RectTransform == null))
-                return Fail("新形状需要更多格子，请接线格子预制体。", out error);
-            if (next.Items.Count > 0 && (itemPrefab == null || !(itemPrefab.transform is RectTransform)))
-                return Fail("显示物品需要带矩形节点的物品预制体。", out error);
-
-            if (!initialized) initialCoordinates = next.Coordinates;
-            gridView = nextGrid;
-            projection = next;
-            containerId = snapshot.Id;
-            if (!allowRebind) containerType = snapshot.Kind;
-            ContainerIcon = snapshot.Icon;
-            this.snapshot = snapshot;
-            initialized = true;
-            hasSnapshot = true;
-            if (allowRebind) endpointReady = snapshot.IsReady;
-            // 在视图重建之前换版，旧拖拽在子物体失活时也能识别为过时状态。
-            BindingVersion++;
-            containerSlot?.Bind(this);
-            gridView.Render(this, layout, projection, cellPrefab, itemPrefab);
-            if (title != null) title.text = TitleFor(containerType);
-            if (!allowRebind) containerSlot?.Apply(ContainerIcon);
-            containerSlot?.SetDimmed(false);
-            ClearFeedback();
-            Changed?.Invoke(this);
-            return true;
-        }
-
-        /// <summary>验证容器展示所需的布局和预制体。</summary>
-        internal bool ValidateDisplayConfiguration(out string error)
-        {
-            if (!CreateLayout(cellSize, spacing).Validate(out error)) return false;
-            if (cellPrefab == null || itemPrefab == null)
-                return Fail("背包缺少格子或物品视图预制体。", out error);
-            return true;
-        }
-
-        /// <summary>以当前接线构造布局，允许先用候选尺寸验证配置。</summary>
-        private ContainerGridLayout CreateLayout(Vector2 size, Vector2 gap) =>
-            new ContainerGridLayout(gridRoot, itemLayer, bodyRoot, minimumBodyHeight, headerHeight, size, gap);
-
-        /// <summary>首次绑定时准备预置格子池；只有通过完整校验后才由面板持有。</summary>
-        private ContainerGridView PrepareGridView()
-        {
-            if (initialized) return gridView;
-            var candidate = new ContainerGridView();
-            candidate.CollectAuthoredCells(this, gridRoot, cells);
-            return candidate;
-        }
-
-        /// <summary>按当前占格索引读取覆盖指定格子的物品。</summary>
-        public bool TryGetItemAt(Vector2Int coordinate, out ItemDisplaySnapshot item) =>
-            projection.TryGetItemAt(coordinate, out item);
-
-        /// <summary>读取当前快照中的指定物品。</summary>
-        public bool TryGetItem(string id, out ItemDisplaySnapshot item) => projection.TryGetItem(id, out item);
-
-        /// <summary>查找仍属于当前投影的物品视图。</summary>
-        public bool TryGetItemView(string id, out ItemViewUI view)
-        {
-            view = null;
-            return projection.TryGetItem(id, out _) && gridView.TryGetItemView(id, out view);
+            title.text = state.Kind == ContainerKind.None
+                ? StorageTitle ?? (state.WithdrawalOnly ? "战利品" : "附近地面")
+                : TitleFor(state.Kind);
+            capacity.text = $"{projection.OccupiedCount} / {state.ValidCells.Count}";
+            groundHint.SetActive(loot && !state.WithdrawalOnly);
         }
 
         /// <summary>恢复当前快照中的位置；已被新快照移除的物品不会重新生成。</summary>
-        public void RestoreItemVisual(string id)
+        internal void RestoreItemVisual(string id)
         {
-            if (projection.TryGetItem(id, out ItemDisplaySnapshot item))
-                gridView.RestoreItem(this, CreateLayout(cellSize, spacing), item);
+            if (projection.Items.TryGetValue(id, out var item))
+                gridView.RestoreItem(this, LayoutFor(Snapshot), item);
         }
 
-        /// <summary>确认面板可交互且布局中存在指定格子。</summary>
-        public bool IsValidCell(Vector2Int coordinate) => IsReady && projection.ContainsCell(coordinate);
+        internal Vector3 CellCorner(Vector2Int cell)
+        {
+            Vector2 offset = LayoutFor(Snapshot).ToPixel(cell);
+            return gridRoot.TransformPoint(new Vector2(gridRoot.rect.xMin, gridRoot.rect.yMax) + offset);
+        }
 
         /// <summary>将屏幕点映射到就绪面板上的有效格。</summary>
-        public bool TryResolveCell(Vector2 screen, Camera camera, out Vector2Int coordinate)
+        internal bool TryResolveCell(Vector2 screen, Camera camera, out Vector2Int coordinate)
         {
             coordinate = default;
-            return IsReady && CreateLayout(cellSize, spacing).TryResolveCell(screen, camera, out coordinate)
+            return IsReady && LayoutFor(Snapshot).TryResolveCell(screen, camera, out coordinate)
                 && projection.ContainsCell(coordinate);
         }
 
         /// <summary>显示拖动操作给出的占格预览。</summary>
-        public void ShowPlacement(PlacementPreview preview) => gridView.ShowPlacement(preview);
+        internal void ShowPlacement(PlacementPreview preview, Color tint)
+        {
+            gridView.ShowPlacement(preview);
+            var layout = LayoutFor(Snapshot);
+            var r = placement.rectTransform;
+            r.SetAsLastSibling();
+            ContainerGridLayout.SetRect(r, layout.ToPixel(preview.Origin), layout.GetItemPixelSize(preview.Size));
+            placement.color = tint;
+            placement.enabled = true;
+        }
 
         /// <summary>清除网格和容器槽上的交互反馈。</summary>
-        public void ClearFeedback()
+        internal void ClearFeedback()
         {
+            if (placement) placement.enabled = false;
             gridView.ClearFeedback();
-            SetSlotFeedback(CellFeedback.Normal);
+            containerSlot?.SetFeedback(CellFeedback.Normal);
         }
 
         /// <summary>计算物品当前占地对应的像素尺寸。</summary>
-        public Vector2 GetItemPixelSize(Vector2Int size) => CreateLayout(cellSize, spacing).GetItemPixelSize(size);
-
-        /// <summary>更新容器槽的交互反馈。</summary>
-        public void SetSlotFeedback(CellFeedback feedback)
-        {
-            if (containerSlot != null) containerSlot.SetFeedback(feedback);
-        }
+        internal Vector2 GetItemPixelSize(Vector2Int size) => LayoutFor(Snapshot).GetItemPixelSize(size);
 
         /// <summary>判断类别是否属于有网格面板的容器。</summary>
         private static bool SupportedKind(ContainerKind value) => value == ContainerKind.ChestRig

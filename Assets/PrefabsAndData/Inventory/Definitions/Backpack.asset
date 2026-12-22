@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   displayName: 背包
   size: {x: 2, y: 2}
-  icon: {fileID: 21300000, guid: b21d329e0d0643b9b6443801c30fcdc0, type: 3}
+  icon: {fileID: 21300006, guid: e1177319e59742aba07d703331529e56, type: 3}
   itemType:
     name: GameItems.Equipment.Containers.Backpack
   equipmentType:

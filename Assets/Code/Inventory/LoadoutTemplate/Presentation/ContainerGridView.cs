@@ -5,30 +5,21 @@ using UnityEngine;
 namespace RPG4.LoadoutTemplate
 {
     /// <summary>管理显示格子池和物品视图，按已通过校验的投影刷新布局与放置反馈。</summary>
+    [Serializable]
     internal sealed class ContainerGridView
     {
-        private readonly List<Vector2Int> authoredCoordinates = new List<Vector2Int>();
+        [Tooltip("格线直接绘制在物品层上，颜色由该图形控制。")]
+        [SerializeField] private LoadoutFrame gridLines;
+        [SerializeField, Min(0.5f)] private float outerLineWidth = 2f;
+        [SerializeField, Min(0.5f)] private float innerLineWidth = 1.5f;
         private readonly List<CellUI> cellPool = new List<CellUI>();
-        private readonly Dictionary<Vector2Int, CellUI> cellViews = new Dictionary<Vector2Int, CellUI>();
+        private readonly List<Rect> borders = new List<Rect>();
+        private IReadOnlyList<Vector2Int> coordinates = Array.Empty<Vector2Int>();
         private readonly Dictionary<string, ItemViewUI> itemViews = new Dictionary<string, ItemViewUI>(StringComparer.Ordinal);
         private readonly Vector3[] extentCorners = new Vector3[4];
 
-        internal IReadOnlyList<Vector2Int> AuthoredCoordinates => authoredCoordinates;
-        internal int CellCount => cellPool.Count;
         internal bool HasPlacementPreview { get; private set; }
-
-        /// <summary>首次配置时从可复用的预置格子读取原始坐标，重复或失效的引用跳过。</summary>
-        internal void CollectAuthoredCells(ContainerUI owner, RectTransform root, CellUI[] cells)
-        {
-            var references = new HashSet<CellUI>();
-            foreach (CellUI cell in cells ?? Array.Empty<CellUI>())
-            {
-                if (cell == null || cell.RectTransform == null || cell.transform.parent != root
-                    || (cell.Owner != null && cell.Owner != owner) || !references.Add(cell)) continue;
-                authoredCoordinates.Add(cell.Coordinate);
-                cellPool.Add(cell);
-            }
-        }
+        internal bool HasGridLines => gridLines != null;
 
         /// <summary>取消各物品视图正在进行的交互。</summary>
         internal void CancelInteractions()
@@ -38,22 +29,22 @@ namespace RPG4.LoadoutTemplate
         }
 
         /// <summary>隐藏格子和物品，保留池和物品视图供下次绑定复用。</summary>
-        internal void Hide(RectTransform gridRoot, CellUI[] cells)
+        internal void Hide()
         {
             foreach (ItemViewUI view in itemViews.Values)
                 if (view != null) view.gameObject.SetActive(false);
             foreach (CellUI cell in cellPool)
                 if (cell != null) cell.gameObject.SetActive(false);
-            foreach (CellUI cell in cells ?? Array.Empty<CellUI>())
-                if (cell != null && cell.transform.parent == gridRoot) cell.gameObject.SetActive(false);
-            cellViews.Clear();
+            if (gridLines) gridLines.enabled = false;
+            coordinates = Array.Empty<Vector2Int>();
         }
 
         /// <summary>先绑定有效格坐标与尺寸，再将物品视图放到对应占格。</summary>
-        internal void Render(ContainerUI owner, ContainerGridLayout layout, ContainerDisplayProjection projection,
-            CellUI cellPrefab, ItemViewUI itemPrefab)
+        internal void Render(ContainerUI owner, ContainerGridLayout layout, IReadOnlyList<Vector2Int> shape,
+            ContainerDisplayProjection projection, CellUI cellPrefab, ItemViewUI itemPrefab)
         {
-            ApplyShape(owner, layout, projection.Coordinates, cellPrefab);
+            ApplyShape(owner, layout, shape, cellPrefab);
+            DrawBorders(layout, projection);
             RefreshItems(owner, layout, projection.Items, itemPrefab);
         }
 
@@ -62,7 +53,7 @@ namespace RPG4.LoadoutTemplate
         {
             while (cellPool.Count < shape.Count)
                 cellPool.Add(UnityEngine.Object.Instantiate(cellPrefab, layout.GridRoot));
-            cellViews.Clear();
+            coordinates = shape;
             int width = 0, height = 0;
             for (int i = 0; i < cellPool.Count; i++)
             {
@@ -71,10 +62,9 @@ namespace RPG4.LoadoutTemplate
                 if (active)
                 {
                     Vector2Int coordinate = shape[i];
-                    cell.Bind(owner, coordinate);
+                    cell.Bind(owner);
                     ContainerGridLayout.SetRect(cell.RectTransform, layout.ToPixel(coordinate), layout.CellSize);
                     cell.SetFeedback(CellFeedback.Normal);
-                    cellViews.Add(coordinate, cell);
                     width = Math.Max(width, coordinate.x + 1);
                     height = Math.Max(height, coordinate.y + 1);
                 }
@@ -84,6 +74,37 @@ namespace RPG4.LoadoutTemplate
             ContainerGridLayout.SetRect(layout.ItemLayer, Vector2.zero, extent);
             layout.ApplyExtent(owner, extent, extentCorners);
             layout.ItemLayer.SetAsLastSibling();
+        }
+
+        // 所有格线共用一张网格。物品在其上方，跨格物品只露出自己的整框。
+        private void DrawBorders(ContainerGridLayout layout, ContainerDisplayProjection projection)
+        {
+            borders.Clear();
+            float outer = outerLineWidth, inner = innerLineWidth;
+            // 网格行号向下增加，转换到 UI 时才翻转 Y 轴。
+            var nextRow = new Vector2Int(0, 1);
+            for (int i = 0; i < coordinates.Count; i++)
+            {
+                var cell = coordinates[i];
+                var p = layout.ToPixel(cell);
+                var next = layout.ToPixel(cell + Vector2Int.one);
+                bool right = projection.ContainsCell(cell + Vector2Int.right);
+                bool below = projection.ContainsCell(cell + nextRow);
+                float rightEdge = p.x + layout.CellSize.x, bottomEdge = p.y - layout.CellSize.y;
+                float endX = right ? next.x : rightEdge, endY = below ? next.y : bottomEdge;
+
+                // 共享边由左格或上格画在间隙中心，缺邻格的边向内封口。
+                if (!projection.ContainsCell(cell + Vector2Int.left))
+                    borders.Add(new Rect(p.x, endY, outer, p.y - endY));
+                if (!projection.ContainsCell(cell - nextRow))
+                    borders.Add(new Rect(p.x, p.y - outer, endX - p.x, outer));
+                borders.Add(new Rect(right ? (rightEdge + next.x - inner) * .5f : rightEdge - outer,
+                    endY, right ? inner : outer, p.y - endY));
+                borders.Add(new Rect(p.x, below ? (bottomEdge + next.y - inner) * .5f : bottomEdge,
+                    endX - p.x, below ? inner : outer));
+            }
+            gridLines.SetSegments(borders);
+            gridLines.enabled = borders.Count > 0;
         }
 
         /// <summary>复用当前快照仍包含的物品视图，并移除已消失的编号。</summary>
@@ -110,25 +131,16 @@ namespace RPG4.LoadoutTemplate
                     itemViews[item.Id] = view;
                 }
                 PlaceItem(owner, layout, view, item);
-                view.SetDimmed(false);
                 if (!view.gameObject.activeSelf) view.gameObject.SetActive(true);
             }
-        }
-
-        /// <summary>查找指定编号已有的物品视图。</summary>
-        internal bool TryGetItemView(string id, out ItemViewUI view)
-        {
-            view = null;
-            return id != null && itemViews.TryGetValue(id, out view) && view != null;
         }
 
         /// <summary>用当前投影恢复拖拽物品的父节点、位置、朝向和交互状态。</summary>
         internal void RestoreItem(ContainerUI owner, ContainerGridLayout layout, ItemDisplaySnapshot item)
         {
-            if (!TryGetItemView(item.Id, out ItemViewUI view)) return;
+            if (!itemViews.TryGetValue(item.Id, out var view) || !view) return;
             PlaceItem(owner, layout, view, item);
             view.SetDragState(false);
-            view.SetDimmed(false);
         }
 
         /// <summary>共用快照的尺寸和朝向，将物品定位到物品层。</summary>
@@ -137,8 +149,7 @@ namespace RPG4.LoadoutTemplate
             if (view.transform.parent != layout.ItemLayer) view.transform.SetParent(layout.ItemLayer, false);
             Vector2 size = layout.GetItemPixelSize(item.Size);
             ContainerGridLayout.SetRect(view.RectTransform, layout.ToPixel(item.Origin), size);
-            view.Bind(owner, item);
-            view.Apply(item, size);
+            view.Bind(owner, item, size);
         }
 
         /// <summary>刷新有效格上的放置结果，并清除新占格范围外的反馈。</summary>
@@ -147,21 +158,22 @@ namespace RPG4.LoadoutTemplate
             HasPlacementPreview = true;
             CellFeedback feedback = preview.Allowed ? CellFeedback.Allowed : CellFeedback.Blocked;
             // 只遍历已存在的有效格，空洞既不生成格子，也不成为射线目标。
-            foreach (KeyValuePair<Vector2Int, CellUI> entry in cellViews)
+            for (int i = 0; i < coordinates.Count; i++)
             {
-                if (entry.Value == null) continue;
-                long x = (long)entry.Key.x - preview.Origin.x;
-                long y = (long)entry.Key.y - preview.Origin.y;
+                long x = (long)coordinates[i].x - preview.Origin.x;
+                long y = (long)coordinates[i].y - preview.Origin.y;
                 bool covered = x >= 0 && y >= 0 && x < preview.Size.x && y < preview.Size.y;
-                entry.Value.SetFeedback(covered ? feedback : CellFeedback.Normal);
+                cellPool[i].SetFeedback(covered ? feedback : CellFeedback.Normal);
             }
         }
 
         /// <summary>清除上一次放置预览的格子反馈。</summary>
         internal void ClearFeedback()
         {
+            if (!HasPlacementPreview) return;
             HasPlacementPreview = false;
-            foreach (CellUI cell in cellViews.Values) if (cell != null) cell.SetFeedback(CellFeedback.Normal);
+            for (int i = 0; i < coordinates.Count; i++)
+                if (cellPool[i]) cellPool[i].SetFeedback(CellFeedback.Normal);
         }
     }
 }

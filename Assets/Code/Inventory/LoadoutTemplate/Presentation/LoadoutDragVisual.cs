@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace RPG4.LoadoutTemplate
@@ -10,6 +11,9 @@ namespace RPG4.LoadoutTemplate
     internal sealed class LoadoutDragVisual : IDisposable
     {
         private readonly MonoBehaviour host;
+        internal Component Source => host;
+        private GameObject ghost;
+        private ContainerDisplaySnapshot pressed;
         private readonly LoadoutSlotUI slot;
         private RectTransform rect;
         private Quaternion slotIconRotation;
@@ -34,6 +38,7 @@ namespace RPG4.LoadoutTemplate
         private bool sourceScrollEnabled, targetScrollEnabled, restoring;
         private int pointerId;
         private Vector2 lastPosition;
+        private Vector2Int grabbedCell;
 
         // 格内物品直接移动自己的视图，并保留还原其布局所需的绑定。
         internal LoadoutDragVisual(ItemViewUI host, RectTransform rect,
@@ -59,11 +64,25 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 更新控件当前所属窗口，换窗时先归还旧拖动。
-        internal void Bind(object value)
+        internal void Bind(LoadoutWindowSession value)
         {
             if (ReferenceEquals(session, value)) return;
             Cancel();
-            session = value as LoadoutWindowSession;
+            pressed = null;
+            session = value;
+        }
+
+        // 按下与点击之间若发生拖动、换页或来源更新，不对替换进来的物品发出操作。
+        internal void Press() => pressed = Keyboard.current?.ctrlKey.isPressed == true ? readSnapshot() : null;
+
+        internal void Click(PointerEventData pointer)
+        {
+            if (pointer.button != PointerEventData.InputButton.Left) return;
+            var from = pressed;
+            pressed = null;
+            if (from == null || moving || pointer.dragging || !host.isActiveAndEnabled ||
+                Keyboard.current?.ctrlKey.isPressed != true || !ReferenceEquals(from, readSnapshot())) return;
+            host.GetComponentInParent<LoadoutDragController>()?.QuickTransfer(this, session, from, readItem(), pointer.position);
         }
 
         // 取得拖动权后创建槽位图标或移出格内物品，抓取偏移按各自的移动轴心计算。
@@ -71,6 +90,7 @@ namespace RPG4.LoadoutTemplate
         {
             if (moving || session == null || !session.IsActive || pointer == null
                 || pointer.button != PointerEventData.InputButton.Left || !host.isActiveAndEnabled) return;
+            pressed = null;
             controller = host.GetComponentInParent<LoadoutDragController>();
             if (controller == null) return;
             Canvas canvas = host.GetComponentInParent<Canvas>();
@@ -89,6 +109,7 @@ namespace RPG4.LoadoutTemplate
             PauseSourceScroll();
             if (slot != null)
             {
+                ghost = LoadoutFrame.AddDashed(slot.transform, LoadoutArt.Muted).gameObject;
                 rect = slot.CreateDragIcon(movementLayer, item.Icon);
                 slotIconRotation = rect.localRotation;
                 SetSlotIconRotation(item);
@@ -97,9 +118,26 @@ namespace RPG4.LoadoutTemplate
             else
             {
                 SaveTransform();
+                // 只保留不参与命中的来源图像，实际物品仍由当前快照控制。
+                var image = LoadoutArt.Child<Image>(originalParent, "拖动来源");
+                ghost = image.gameObject;
+                image.sprite = item.Icon;
+                image.preserveAspect = true;
+                image.color = new Color(1f, 1f, 1f, .23f);
+                var shadow = image.rectTransform;
+                shadow.anchorMin = shadow.anchorMax = originalAnchorMin;
+                shadow.anchoredPosition = rect.anchoredPosition + new Vector2(originalSize.x, -originalSize.y) * .5f;
+                shadow.sizeDelta = item.Rotated ? new Vector2(originalSize.y, originalSize.x) : originalSize;
+                shadow.localRotation = Quaternion.Euler(0, 0, item.Rotated ? -90 : 0);
+                LoadoutFrame.AddDashed(shadow, LoadoutArt.Muted);
                 Vector3 corner = rect.TransformPoint(new Vector3(rect.rect.xMin, rect.rect.yMax, 0f));
                 grabOffset = pointer.position - RectTransformUtility.WorldToScreenPoint(pointer.pressEventCamera, corner);
+                // 记录抓住的那一格。地面和随身格距不同，屏幕像素偏移只用于自由移动。
                 Vector2 size = rect.rect.size;
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, pointer.pressPosition,
+                    pointer.pressEventCamera, out var point);
+                grabbedCell = new Vector2Int(GrabIndex(point.x - rect.rect.xMin, size.x, item.Size.x),
+                    GrabIndex(rect.rect.yMax - point.y, size.y, item.Size.y));
                 rect.SetParent(movementLayer, true);
                 rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
                 rect.sizeDelta = size;
@@ -108,6 +146,9 @@ namespace RPG4.LoadoutTemplate
             setDragging(true);
             MoveAndReport(lastPosition);
         }
+
+        private static int GrabIndex(float offset, float length, int count) =>
+            Mathf.Clamp(Mathf.CeilToInt(offset * count / length - .0001f) - 1, 0, count - 1);
 
         // 更新当前指针对应的预览。
         internal void Move(PointerEventData pointer)
@@ -145,7 +186,12 @@ namespace RPG4.LoadoutTemplate
             if (slot != null)
                 SetSlotIconRotation(rotated);
             else if (host is ItemViewUI view)
+            {
+                grabbedCell = rotated.Rotated
+                    ? new Vector2Int(rotated.Size.x - 1 - grabbedCell.y, grabbedCell.x)
+                    : new Vector2Int(grabbedCell.y, rotated.Size.y - 1 - grabbedCell.x);
                 view.ApplyDragAppearance(rotated, view.Owner != null ? view.Owner.GetItemPixelSize(rotated.Size) : originalSize);
+            }
             MoveAndReport(lastPosition);
         }
 
@@ -183,14 +229,11 @@ namespace RPG4.LoadoutTemplate
         private void MoveAndReport(Vector2 position)
         {
             if (movementLayer == null) { Cancel(); return; }
+            controller.Point(position);
             if (RectTransformUtility.ScreenPointToLocalPointInRectangle(movementLayer,
                 position - grabOffset, movementCamera, out Vector2 local))
                 rect.position = movementLayer.TransformPoint(local);
-            // 格子物品使用左上角内侧作为原点，槽位物品使用图像中心定位。
-            float x = source.IsSlot ? rect.rect.center.x : rect.rect.xMin + .01f;
-            float y = source.IsSlot ? rect.rect.center.y : rect.rect.yMax - .01f;
-            Vector2 probe = RectTransformUtility.WorldToScreenPoint(movementCamera,
-                rect.TransformPoint(new Vector3(x, y, 0f)));
+            // 只命中鼠标所在的容器。以原图左上角探测会误选相邻的口袋或装备槽。
             LoadoutSlotUI targetSlot = null;
             ContainerUI targetGrid = null;
             Vector2Int origin = Vector2Int.zero;
@@ -198,23 +241,7 @@ namespace RPG4.LoadoutTemplate
             EventSystem system = EventSystem.current;
             if (system != null)
             {
-                var pointer = new PointerEventData(system) { position = probe };
-                // 大件物品横跨数格，拖到单个装备槽时按鼠标所在位置选槽，
-                // 放入网格时仍以物品左上角判定真实占格。
-                if (!source.IsSlot)
-                {
-                    pointer.position = position;
-                    hits.Clear();
-                    system.RaycastAll(pointer, hits);
-                    var under = hits.Count == 0 ? null : hits[0].gameObject.GetComponentInParent<LoadoutSlotUI>();
-                    if (under && under.isActiveAndEnabled && ReferenceEquals(under.Session, session))
-                    {
-                        SetTargetScroll(under.GetComponentInParent<ScrollRect>());
-                        controller.Preview(under, null, Vector2Int.zero);
-                        return;
-                    }
-                    pointer.position = probe;
-                }
+                var pointer = new PointerEventData(system) { position = position };
                 hits.Clear();
                 system.RaycastAll(pointer, hits);
                 if (hits.Count > 0 && hits[0].gameObject != null)
@@ -222,7 +249,7 @@ namespace RPG4.LoadoutTemplate
                     GameObject hit = hits[0].gameObject;
                     LoadoutSlotUI slot = hit.GetComponentInParent<LoadoutSlotUI>();
                     if (slot != null && slot.isActiveAndEnabled && ReferenceEquals(slot.Session, session))
-                    targetSlot = slot;
+                        targetSlot = slot;
                     else
                     {
                         CellUI cell = hit.GetComponentInParent<CellUI>();
@@ -230,13 +257,25 @@ namespace RPG4.LoadoutTemplate
                         ContainerUI owner = cell != null ? cell.Owner : other != null ? other.Owner : null;
                         Camera camera = hits[0].module != null ? hits[0].module.eventCamera : null;
                         if (owner != null && owner.IsReady && ReferenceEquals(owner.Session, session)
-                            && owner.TryResolveCell(probe, camera, out origin))
-                        targetGrid = owner;
+                            && owner.TryResolveCell(position, camera, out origin))
+                        {
+                            targetGrid = owner;
+                            if (!source.IsSlot) origin = Vector2Int.Max(Vector2Int.zero, origin - grabbedCell);
+                        }
                     }
                     scroll = hit.GetComponentInParent<ScrollRect>();
                 }
             }
             SetTargetScroll(targetSlot != null || targetGrid != null ? scroll : null);
+            if (targetGrid && host is ItemViewUI view)
+            {
+                var targetSize = targetGrid.GetItemPixelSize(controller.DraggedItem.Size);
+                if (rect.sizeDelta != targetSize) view.ApplyDragAppearance(controller.DraggedItem, targetSize);
+                // 跨网格时按目标格距吸附，下一次命中仍从原始鼠标抓取点计算。
+                rect.position = targetGrid.CellCorner(origin);
+                var edge = rect.TransformPoint(new Vector2(rect.rect.xMax, rect.rect.yMin));
+                controller.Point(RectTransformUtility.WorldToScreenPoint(movementCamera, edge));
+            }
             controller.Preview(targetSlot, targetGrid, origin);
         }
 
@@ -260,6 +299,12 @@ namespace RPG4.LoadoutTemplate
             moving = false;
             try
             {
+                if (ghost)
+                {
+                    ghost.SetActive(false);
+                    UnityEngine.Object.Destroy(ghost);
+                    ghost = null;
+                }
                 if (slot != null)
                 {
                     if (rect != null)
@@ -307,6 +352,7 @@ namespace RPG4.LoadoutTemplate
         {
             Cancel();
             session = null;
+            pressed = null;
             source = null;
             item = null;
         }

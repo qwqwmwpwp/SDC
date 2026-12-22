@@ -11,8 +11,9 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private GameObject healthPage;
         [SerializeField] private Button equipmentTab;
         [SerializeField] private Button healthTab;
-        [SerializeField] private Sprite activeTab;
-        [SerializeField] private Sprite idleTab;
+        [SerializeField] private Image equipmentMark, healthMark;
+        [SerializeField] private Color activeTab = new Color32(38, 72, 68, 224);
+        [SerializeField] private Color idleTab = new Color32(13, 22, 26, 184);
         [SerializeField] private LoadoutDragController dragController;
 
         internal void EquipmentOnly()
@@ -55,8 +56,15 @@ namespace RPG4.LoadoutTemplate
         {
             equipmentPage.SetActive(!showHealth);
             healthPage.SetActive(showHealth);
-            equipmentTab.image.overrideSprite = showHealth ? idleTab : activeTab;
-            healthTab.image.overrideSprite = showHealth ? activeTab : idleTab;
+            Style(equipmentTab, !showHealth, equipmentMark);
+            Style(healthTab, showHealth, healthMark);
+        }
+
+        private void Style(Button tab, bool selected, Image mark)
+        {
+            mark.color = selected ? LoadoutArt.Mint : LoadoutArt.Line;
+            tab.image.color = selected ? activeTab : idleTab;
+            tab.GetComponentInChildren<TMPro.TMP_Text>(true).color = selected ? Color.white : LoadoutArt.Muted;
         }
     }
 }
