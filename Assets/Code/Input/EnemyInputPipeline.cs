@@ -13,7 +13,13 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private Player observedPlayer;
 
     // 只观察所属战场中仍存在的角色。
-    internal void Bind(System.Collections.Generic.IReadOnlyList<Player> roster) => candidates = roster;
+    internal override bool Bind(in CharacterInputSetup setup)
+    {
+        if (!setup.AllowsAI) return false;
+        candidates = setup.Actors;
+        return true;
+    }
+
     [SerializeField] private Transform[] patrolPoints = System.Array.Empty<Transform>();
     [SerializeField, Min(0.1f)] private float sightRange = 18f;
     [SerializeField, Range(1f, 180f)] private float fieldOfView = 110f;
@@ -29,9 +35,8 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private const float EyeHeight = 1.55f;
     private EnemyRoute route;
     private Player owner;
-    private CharacterEquipment equipment;
     private EventSubscription inventoryChanges;
-    private int lastCollect = -1, weaponChangedFrame = -1;
+    private int lastCollect = -1;
     private double stopFireAt = -1d;
     private bool aligned;
     private RaycastHit[] hits = new RaycastHit[8];
@@ -40,34 +45,25 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private float confirmation, searched;
     private bool recognized;
     private Vector3 lastSeenFeet, lastSeenPoint, aimDirection;
-    private Vector3? aimPoint;
 
     private bool Available(Player target) => target && target.isActiveAndEnabled && !target.IsDead &&
         target != owner && target.Faction != owner.Faction;
-    public override bool AllowsShotCommit => base.AllowsShotCommit && fire.AllowsShot;
+    public override bool AllowsShotCommit => base.AllowsShotCommit && fire.AllowsShot && owner &&
+        owner.Combat != null && owner.Combat.WeaponChangedFrame != Time.frameCount;
 
-    // 在主线程绑定本角色的行为、装备和独享导航查询。
+    // 在主线程绑定本角色和独享导航查询。
     private void Awake()
     {
         route = new EnemyRoute();
         owner = GetComponent<Player>();
-        equipment = GetComponent<CharacterEquipment>();
     }
 
-    // 订阅本角色装备的身份和弹药变动。
+    // 只在订阅时读取库存地址，运行时从战斗模块取得武器状态。
     private void OnEnable()
     {
-        if (!equipment) return;
-        equipment.WeaponChanged += OnWeaponChanged;
-        if (equipment.Role) inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(
-            LoadoutChannels.Committed, equipment.Role, this, OnInventoryChanged);
-    }
-
-    // 装备变更的当帧放弃旧枪动作，下一帧按新枪重新决定。
-    private void OnWeaponChanged()
-    {
-        weaponChangedFrame = Time.frameCount;
-        fire.Reset();
+        if (TryGetComponent(out CharacterEquipment equipment) && equipment.Role)
+            inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(
+                LoadoutChannels.Committed, equipment.Role, this, OnInventoryChanged);
     }
 
     // 角色库存发布提交后重新允许检查补给。
@@ -77,13 +73,12 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     public override void Collect(Vector3 characterForward, ref CharacterInputFrame frame)
     {
         float seconds = Time.deltaTime;
+        var combat = owner ? owner.Combat : null;
         bool resumed = lastCollect != Time.frameCount - 1;
+        // 上次采集后即使卸下又装回同一支枪，也不能延续先前的点射计数。
+        if (resumed || combat != null && combat.WeaponChangedFrame >= lastCollect) fire.Reset();
+        if (resumed) aligned = false;
         lastCollect = Time.frameCount;
-        if (resumed)
-        {
-            fire.Reset();
-            aligned = false;
-        }
         bool visible = FindTarget(characterForward);
         bool available = Available(observedPlayer);
         if (!available)
@@ -96,12 +91,10 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         frame.WantsWalk = true;
         frame.ViewForward = characterForward;
         frame.WantsAim = available && (state == State.Engage || state == State.Investigate && recognized);
-        UpdateAim(characterForward, seconds, ref frame);
+        var aimPoint = UpdateAim(characterForward, seconds, ref frame);
 
-        bool controlsWeapon = owner && owner.AllowsWeapon && weaponChangedFrame != Time.frameCount;
-        bool executing = controlsWeapon && owner.IsAttacking;
-        bool burstFinished = fire.Collect(controlsWeapon ? equipment : null, executing, owner && owner.Attack?.Reloading == true,
-            state == State.Engage, visible, aligned, ref frame);
+        var status = combat != null && combat.WeaponChangedFrame != Time.frameCount ? combat.Status : default;
+        bool burstFinished = fire.Collect(status, state == State.Engage, visible, aligned, ref frame);
         Ray? sight = aimPoint.HasValue && fire.AllowsShot
             ? new Ray(transform.position + Vector3.up * EyeHeight, aimDirection) : (Ray?)null;
         View = new ViewIntent(aimPoint, sight);
@@ -111,28 +104,27 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     }
 
     // 用同一受限角速度更新姿态和观察射线，以不同的进入、退出误差稳定开火许可。
-    private void UpdateAim(Vector3 forward, float seconds, ref CharacterInputFrame frame)
+    private Vector3? UpdateAim(Vector3 forward, float seconds, ref CharacterInputFrame frame)
     {
-        aimPoint = null;
         if (!frame.WantsAim)
         {
             aimDirection = forward;
             aligned = false;
-            return;
+            return null;
         }
         Vector3 eye = transform.position + Vector3.up * EyeHeight;
         Vector3 offset = lastSeenPoint - eye;
         if (offset.sqrMagnitude < 0.0001f)
         {
             aligned = false;
-            return;
+            return null;
         }
         if (aimDirection.sqrMagnitude < 0.001f) aimDirection = forward;
         aimDirection = Vector3.RotateTowards(aimDirection, offset.normalized,
             aimDegreesPerSecond * Mathf.Deg2Rad * seconds, 0f);
-        aimPoint = eye + aimDirection * offset.magnitude;
         frame.ViewForward = Vector3.ProjectOnPlane(aimDirection, Vector3.up).normalized;
         aligned = Vector3.Angle(aimDirection, offset) <= (aligned ? Mathf.Max(fireAngle, stopFireAngle) : fireAngle);
+        return eye + aimDirection * offset.magnitude;
     }
 
     // 优先保持可见的当前目标。换人时不能沿用上一人的确认时间或已获准的扳机。
@@ -262,8 +254,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private void OnDisable()
     {
         inventoryChanges.Dispose();
-        if (equipment) equipment.WeaponChanged -= OnWeaponChanged;
-        if (owner) owner.CancelWeaponInput();
+        if (owner && owner.Input.Contains(this)) owner.CancelWeaponInput();
         fire.Reset();
         combatMovement.Reset();
         aligned = false;
@@ -274,7 +265,6 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         recognized = false;
         confirmation = searched = 0f;
         waypoint = 0;
-        aimPoint = null;
         aimDirection = Vector3.zero;
         route.Reset();
     }

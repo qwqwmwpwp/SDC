@@ -7,7 +7,6 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
 {
     [SerializeField] private InputActionAsset actions;
     private ShoulderCameraRig shoulderView;
-    internal bool MenuBlocked { get; set; }
 
     private InputActionMap map;
     private InputAction move;
@@ -17,19 +16,23 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     private InputAction fire;
     private InputAction reload;
     private Player character;
-    private LocalRoleBackpack backpack;
     private bool HasShoulderView => shoulderView && shoulderView.isActiveAndEnabled;
     private readonly InputAction[] selections = new InputAction[4];
     private static readonly LoadoutSlotId[] WeaponSlots = { LoadoutSlotId.PrimaryWeapon1, LoadoutSlotId.PrimaryWeapon2,
         LoadoutSlotId.SecondaryWeapon, LoadoutSlotId.MeleeWeapon };
 
     // 角色激活前完成本机镜头接线。远端玩家无需创建输入映射。
-    internal void Bind(ShoulderCameraRig rig) => shoulderView = rig;
+    internal override bool Bind(in CharacterInputSetup setup)
+    {
+        if (!setup.Local) return false;
+        shoulderView = setup.Camera;
+        return true;
+    }
 
     // 创建本实例独立的动作映射并缓存绑定，避免角色之间互相启停输入。
-    private void Awake()
+    private bool EnsureActions()
     {
-        if (!enabled) return;
+        if (map != null) return true;
         map = actions ? actions.FindActionMap("Player")?.Clone() : null;
         move = map?.FindAction("Move");
         look = map?.FindAction("Look");
@@ -38,35 +41,32 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         fire = map?.FindAction("Attack");
         reload = map?.FindAction("Reload");
         character = GetComponentInParent<Player>();
-        backpack = GetComponentInParent<LocalRoleBackpack>();
         for (int i = 0; i < selections.Length; i++) selections[i] = map?.FindAction("Weapon" + (i + 1));
         if (move == null || aim == null || walk == null)
         {
             Debug.LogError("玩家输入管线需要输入资源中的 Player/Move、Aim 和 Walk 动作。", this);
-            enabled = false;
+            map?.Dispose();
+            map = null;
+            return false;
         }
+        return true;
     }
 
     // 开始跟踪本实例的输入动作。
     private void OnEnable()
     {
-        map?.Enable();
-        if (!backpack) return;
-        backpack.WindowOpened += CancelWeaponInput;
-        if (backpack.IsOpen) CancelWeaponInput();
-    }
-
-    // 窗口占用操作时阻止本帧尚未完成的提交。
-    private void CancelWeaponInput()
-    {
-        if (character) character.CancelWeaponInput();
+        if (!EnsureActions())
+        {
+            enabled = false;
+            return;
+        }
+        map.Enable();
     }
 
     // 停用输入源时只撤回未提交的执行许可。
     private void OnDisable()
     {
-        CancelWeaponInput();
-        if (backpack) backpack.WindowOpened -= CancelWeaponInput;
+        if (character && character.Input.Contains(this)) character.CancelWeaponInput();
         map?.Disable();
     }
 
@@ -76,12 +76,6 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     // 用本帧水平视向换算移动和转身，镜头俯仰保留在观察目标上。
     public override void Collect(Vector3 characterForward, ref CharacterInputFrame frame)
     {
-        if (MenuBlocked)
-        {
-            frame.HasLocalControl = frame.WeaponInputBlocked = true;
-            frame.FireHeld = fire?.IsPressed() == true;
-            return;
-        }
         if (HasShoulderView && look == null)
         {
             Debug.LogError("肩视角需要输入资源中的 Player/Look 动作。", this);
@@ -94,8 +88,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
             if (selections[i] != null && selections[i].WasPressedThisFrame())
                 frame.Selection = WeaponSlots[i];
         }
-        bool browsing = backpack && backpack.IsOpen;
-        frame.WeaponInputBlocked |= browsing;
+        bool browsing = character && character.Input.Browsing;
         var camera = HasShoulderView ? shoulderView : null;
         Vector2 angles = default;
         Vector3 forward = camera

@@ -26,10 +26,6 @@ public sealed class CharacterEquipment : MonoBehaviour
     public FirearmRuntime CurrentWeapon { get; private set; }
     public event Action WeaponChanged;
 
-    // 读取当前手持枪在本角色库存中的有弹兼容备用匣数。
-    internal int CountSpareMagazines() => CurrentWeapon != null
-        ? FirearmInventory.CountSpareMagazines(CurrentWeapon.Item) : 0;
-
     // 检查本角色的装备接线并绑定枪械库存操作。
     private void Awake()
     {
@@ -149,7 +145,15 @@ public sealed class CharacterEquipment : MonoBehaviour
         bool wasEquipped = shown.IsValid;
         CurrentWeapon = null;
         shown = ItemId.None;
-        if (wasEquipped) WeaponChanged?.Invoke();
+        // 订阅者异常不能阻止其他订阅者撤销动作，也不能丢掉旧枪的冷却和解绑。
+        if (wasEquipped && WeaponChanged != null)
+        {
+            foreach (Action listener in WeaponChanged.GetInvocationList())
+            {
+                try { listener(); }
+                catch (Exception error) { Debug.LogException(error, this); }
+            }
+        }
         if (previous != null && previous.NeedsRetention(Time.timeAsDouble))
             coolingWeapons[previous.ItemId] = previous;
         if (sourceView) sourceView.Unbind();

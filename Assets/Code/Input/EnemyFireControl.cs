@@ -1,4 +1,3 @@
-using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
 using UnityEngine;
 
@@ -9,7 +8,7 @@ internal sealed class EnemyFireControl
     [SerializeField, Min(1)] private int minBurst = 2;
     [SerializeField, Min(1)] private int maxBurst = 3;
     [SerializeField] private Vector2 burstPause = new Vector2(0.45f, 0.85f);
-    private FirearmRuntime weapon;
+    private ItemId weapon;
     private ulong startSequence;
     private bool waitingForFirst;
     private int burstSize;
@@ -27,7 +26,7 @@ internal sealed class EnemyFireControl
     // 结束本轮并清除旧武器的计数，恢复控制时重新检查装备。
     internal void Reset()
     {
-        weapon = null;
+        weapon = ItemId.None;
         waitingForFirst = false;
         burstSize = 0;
         resumeAt = 0d;
@@ -36,10 +35,9 @@ internal sealed class EnemyFireControl
     }
 
     // 登记本帧武器输入，实际弹数达到本轮目标时通知走位决策。
-    internal bool Collect(CharacterEquipment equipment, bool executing, bool reloading, bool engaged, bool visible, bool aligned,
-        ref CharacterInputFrame frame)
+    internal bool Collect(in CharacterCombatStatus status, bool engaged, bool visible, bool aligned, ref CharacterInputFrame frame)
     {
-        FirearmRuntime current = equipment ? equipment.CurrentWeapon : null;
+        var current = status.AllowsWeapon ? status.WeaponId : ItemId.None;
         if (weapon != current)
         {
             Reset();
@@ -47,7 +45,7 @@ internal sealed class EnemyFireControl
         }
         frame.WithdrawFire = true;
         AllowsShot = false;
-        if (!engaged || weapon == null)
+        if (!engaged || weapon.IsNone)
         {
             waitingForFirst = false;
             burstSize = 0;
@@ -55,46 +53,46 @@ internal sealed class EnemyFireControl
         }
 
         double now = Time.timeAsDouble;
-        WeaponItemState item = weapon.Item.WeaponState;
+        ulong sequence = status.ShotSequence;
         // 申请被替换时允许重新发起，只有实际提交了第一发才开始计算本轮数量。
-        if (waitingForFirst && item.ShotSequence > startSequence)
+        if (waitingForFirst && sequence > startSequence)
         {
             waitingForFirst = false;
             int minimum = Mathf.Max(1, minBurst);
-            burstSize = item.Definition.FireMode == WeaponFireMode.Automatic
+            burstSize = status.Automatic
                 ? Random.Range(minimum, Mathf.Max(minimum, maxBurst) + 1) : 1;
         }
-        if (burstSize > 0 && item.ShotSequence >= startSequence && item.ShotSequence - startSequence >= (ulong)burstSize)
+        if (burstSize > 0 && sequence >= startSequence && sequence - startSequence >= (ulong)burstSize)
         {
             burstSize = 0;
             float shortest = Mathf.Max(0f, burstPause.x);
             resumeAt = now + Random.Range(shortest, Mathf.Max(shortest, burstPause.y));
             return true;
         }
-        if (!executing)
+        if (!status.IsAttacking)
         {
             waitingForFirst = false;
             burstSize = 0;
         }
-        if (reloading || !ReadyToShoot(equipment, visible, ref frame) || !aligned)
+        if (status.Reloading || !ReadyToShoot(status, visible, ref frame) || !aligned)
         {
             waitingForFirst = false;
             burstSize = 0;
             return false;
         }
-        SubmitTrigger(item, visible, now, ref frame);
+        SubmitTrigger(status, visible, now, ref frame);
         return false;
     }
 
     // 检查库存变动后的实际供弹条件，换弹期间把上半身交给已获批的武器动作。
-    private bool ReadyToShoot(CharacterEquipment equipment, bool visible, ref CharacterInputFrame frame)
+    private bool ReadyToShoot(in CharacterCombatStatus status, bool visible, ref CharacterInputFrame frame)
     {
         if (ammoDirty)
         {
             ammoDirty = false;
-            canFire = equipment.Role.CanFire(weapon.ItemId);
+            canFire = status.CanFire();
         }
-        if (!canFire && weapon.Item.WeaponState.ChamberAmmo.IsEmpty && visible && !checkedReload)
+        if (!canFire && status.ChamberEmpty && visible && !checkedReload)
         {
             checkedReload = true;
             // 输入只登记意愿，下次角色更新时再仲裁。
@@ -104,19 +102,18 @@ internal sealed class EnemyFireControl
     }
 
     // 每轮开始只按下一次扳机，自动武器继续按住；遮挡期间只延续已经开始的一轮。
-    private void SubmitTrigger(WeaponItemState item, bool visible, double now, ref CharacterInputFrame frame)
+    private void SubmitTrigger(in CharacterCombatStatus status, bool visible, double now, ref CharacterInputFrame frame)
     {
         bool starting = !waitingForFirst && burstSize == 0;
-        bool automatic = item.Definition.FireMode == WeaponFireMode.Automatic;
         if (starting)
         {
-            if (!visible || now < resumeAt || now < weapon.NextShotTime) return;
+            if (!visible || now < resumeAt || now < status.NextShotTime) return;
             waitingForFirst = true;
-            startSequence = item.ShotSequence;
+            startSequence = status.ShotSequence;
         }
         AllowsShot = true;
         frame.WithdrawFire = false;
-        frame.FireHeld = automatic;
+        frame.FireHeld = status.Automatic;
         frame.FirePressed = starting;
     }
 }

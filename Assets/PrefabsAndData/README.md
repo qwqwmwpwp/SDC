@@ -28,11 +28,14 @@
 
 ## 角色配置
 
-[默认玩家](Characters/player.prefab)和[照小兔](Characters/player_照小兔.prefab)各自独立。[敌人](Characters/Enemy.prefab)继承默认玩家并覆盖输入等设置。入场阵营由 `Player.Configure` 指定。
+[默认玩家](Characters/player.prefab)和[照小兔](Characters/player_照小兔.prefab)各自独立。[敌人](Characters/Enemy.prefab)继承默认玩家，移除玩家输入组件并覆盖 `inputPipelines[0]`。入场阵营由 `Player.Configure` 指定。
+
+[战场](../Code/Match/Battlefield.cs)从大厅登记的模型预制体生成玩家，地图上的 `playerTemplate` 提供出生位置。直接从战场启动时，`sceneModel` 参与档案初始化，已有存档可指定其他模型。敌人从场景中的 `enemyTemplates` 生成，保留巡逻点等实例覆盖。
 
 | 要改什么 | 配置入口 |
 | --- | --- |
-| 刚体速度、加速、制动和转向 | [Player](../Code/Player.cs) 参数与地图实例覆盖。选中模型匹配 `sceneModel` 时使用地图模板，其他模型用大厅引用的预制体 |
+| 输入来源 | 在角色根节点挂载输入组件，按采集顺序填入 `Player.inputPipelines`。改动数组后核对敌人变体的槽位和引用，见[替换规则](../Code/Behavior/README.md#输入源接入与替换) |
+| 刚体速度、加速、制动和转向 | 修改实际生成来源上的 [Player](../Code/Player.cs) 参数。两款玩家分别检查，敌人另查变体和场景覆盖 |
 | 走跑混合参考速度、弧线跑转速 | 两款角色共用 [PlayerAnimations.asset](Characters/PlayerAnimations.asset) |
 | 状态、片段、混合树 | 共用 [player.controller](Characters/player.controller) |
 | 生命、部位容量、伤害倍率和受击门槛 | 共用 [CharacterCombatStats.asset](Characters/CharacterCombatStats.asset) |

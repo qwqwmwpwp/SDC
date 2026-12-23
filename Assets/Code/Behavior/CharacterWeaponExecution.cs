@@ -29,20 +29,18 @@ internal sealed class CharacterWeaponExecution : IShotPath
     private readonly CharacterWeaponMount mount;
     private readonly CharacterPoseState pose;
     private readonly ICharacterSync sync;
+    private readonly CharacterView view;
     internal IFirearmRequests Requests => sync?.Requests;
     private WeaponEmitter emitter;
     private List<BulletImpact> predictedHits;
-    private FirearmRuntime pending;
-    private bool sustained;
+    private (FirearmRuntime gun, ShotTrigger trigger, bool sustained) pending;
     private int frame = -1;
     private Ray sight;
-    private CharacterInputPipeline source;
-    internal bool HasActionPose { get; private set; }
-    internal bool AwaitingShoulder => pending != null && frame < 0;
+    internal bool AwaitingShoulder => pending.gun != null && frame < 0;
 
     // 绑定角色已有的视角、装备、姿态与可选同步端。
     internal CharacterWeaponExecution(Player actor, CharacterInputControl controls,
-        CharacterEquipment equipment, CharacterHealth health, CharacterPoseState pose, ICharacterSync sync)
+        CharacterEquipment equipment, CharacterHealth health, CharacterPoseState pose, ICharacterSync sync, CharacterView view)
     {
         this.actor = actor;
         this.controls = controls;
@@ -51,16 +49,7 @@ internal sealed class CharacterWeaponExecution : IShotPath
         mount = actor.WeaponMount;
         this.pose = pose;
         this.sync = sync;
-    }
-
-    // 当次启用期间只有具备模型表现能力的角色才能采集本机射线。
-    internal void Enable(bool hasActionPose) => HasActionPose = hasActionPose;
-
-    // 停用先撤回本帧未提交的枪口采样。
-    internal void Disable()
-    {
-        HasActionPose = false;
-        ClearPending();
+        this.view = view;
     }
 
     // 选槽待确认只限制开火、换弹，不阻止继续移动、瞄准和改选。
@@ -75,43 +64,38 @@ internal sealed class CharacterWeaponExecution : IShotPath
         (equipment.Role.IsAuthority || Requests?.CanRequest == true);
 
     // 单击可跨帧等到抵肩。已经准备的射击最多只有本帧一次提交机会。
-    internal void Queue(FirearmRuntime weapon, bool continued)
+    internal void Queue(FirearmRuntime gun, ShotTrigger trigger, bool continued)
     {
-        ClearPending();
-        pending = weapon;
-        sustained = continued;
+        pending = (gun, trigger, continued);
+        frame = -1;
     }
 
     // 抵肩并成功应用姿势后才申请本帧观察射线。
     internal bool PrepareSight(bool presented)
     {
-        if (!AwaitingShoulder || !AllowsAction(pending) || !presented || !pose.IsShouldered || !CanAim) return false;
+        if (!AwaitingShoulder || !presented || !pose.IsShouldered || !CanAim || !AllowsAction(pending.gun)) return false;
         frame = Time.frameCount;
         return true;
-    }
-
-    // 记录最后一个有效视角，镜头反馈也使用该来源。
-    internal void SetSight(CharacterInputPipeline pipeline, Ray line)
-    {
-        if (frame != Time.frameCount || !AllowsAction(pending)) return;
-        source = pipeline;
-        sight = line;
     }
 
     // 本地帧末先取走资格，库存或伤害回调即使触发换装也不能重复执行。
     internal bool CommitLocal(FrameToken token, out double recoveryEnd)
     {
         recoveryEnd = 0;
-        if (frame != Time.frameCount || !source || !source.AllowsShotCommit || !token.IsRunning) return false;
-        var action = pending;
-        var observer = source;
+        if (frame != Time.frameCount || !token.IsRunning) return false;
+        var (action, originalTrigger, sustained) = pending;
         ClearPending();
-        if (!AllowsAction(action) || !equipment.TryCaptureShot(action.ItemId, out var origin) ||
+        if (!view.TryGetShotSight(originalTrigger, out sight) || !token.IsRunning ||
+            !AllowsAction(action) || !equipment.TryCaptureShot(action.ItemId, out var origin) ||
             !Submit(action, origin, this, null, sustained, out var shot, out recoveryEnd)) return false;
         if (!token.IsRunning) return true;
-        if (AllowsAction(action) && mount) mount.Kick();
-        var shoulder = observer && observer.isActiveAndEnabled ? observer.View.Shoulder : null;
-        if (shoulder && shoulder.isActiveAndEnabled) shoulder.AddShotRecoil(shot.RecoilPitch, shot.RecoilYaw);
+        // 已经完成扣弹与结算，反馈异常不应影响本次成功回执和后续规划。
+        try
+        {
+            if (AllowsAction(action) && mount) mount.Kick();
+            view.ApplyShotRecoil(shot.RecoilPitch, shot.RecoilYaw);
+        }
+        catch (System.Exception error) { Debug.LogException(error, actor); }
         return true;
     }
 
@@ -127,13 +111,19 @@ internal sealed class CharacterWeaponExecution : IShotPath
         var impacts = path.Resolve(health, origin, shot);
         if (actor.IsAuthority)
         {
-            sync?.ShotCommitted(shot.WeaponId);
+            // 先通知旁观端播放这发，避免致死消息先卸下武器。表现发送失败也要结算已扣弹的命中。
+            try { sync?.ShotCommitted(shot.WeaponId); }
+            catch (System.Exception error) { Debug.LogException(error, actor); }
             impacts.ApplyDamage();
         }
         if (mount && mount.isActiveAndEnabled)
         {
-            if (report.HasValue) mount.PlayRemoteShot(origin);
-            else mount.PlayShot(origin, false);
+            try
+            {
+                if (report.HasValue) mount.PlayRemoteShot(origin);
+                else mount.PlayShot(origin, false);
+            }
+            catch (System.Exception error) { Debug.LogException(error, mount); }
         }
         return true;
     }
@@ -154,11 +144,10 @@ internal sealed class CharacterWeaponExecution : IShotPath
         finally { hits?.Clear(); }
     }
 
-    // 清除跨帧扳机和本帧视线，保留已经提交的结果。
+    // 一并清除跨帧扳机及本帧提交资格，保留已经结算的结果。
     internal void ClearPending()
     {
-        pending = null;
+        pending = default;
         frame = -1;
-        source = null;
     }
 }

@@ -6,25 +6,26 @@
 
 | 阶段 | 负责对象与数据 |
 | --- | --- |
-| 启动与整备 | [MatchSession](../Assets/Code/Network/MatchSession.cs) 载入本机档案，初始化房间发现和[菜单](../Assets/Code/Network/MatchPanel.cs)。大厅阶段不加载战斗地图。 |
-| 组队 | [MatchRoom](../Assets/Code/Network/MatchRoom.cs) 管理席位、地图和准备状态。房间配置变更会撤销准备。主客机协议须一致，版本见 `MatchSession.Protocol`。 |
-| 开局 | 大厅常驻。各端用 `LoadSceneMode.Additive` 异步加载战场并将其设为活动场景。主机等首批已准备的在线成员全部载入，再生成角色、发送出生和库存快照。 |
+| 启动与整备 | [MatchSession](../Assets/Code/Match/MatchSession.cs) 载入本机档案，组织切图和[菜单](../Assets/Code/UI/Lobby/MatchPanel.cs)。大厅阶段不加载战斗地图。 |
+| 组队 | [MatchRoom](../Assets/Code/Network/MatchRoom.cs) 管理席位、地图和准备状态。房间配置变更会撤销准备。主客机协议须一致，版本见 [OnlineSession.Protocol](../Assets/Code/Network/OnlineSession.cs)。 |
+| 开局 | 大厅常驻，各端叠加载入战场并设为活动场景。主机等首批在线成员载图完成，生成停用的角色并发送出生和库存快照。首批客机全部确认本人库存后，主机才激活角色并放行。 |
 | 退场 | 停止会话、释放角色并卸载地图。载入中取消会等该次加载完成再卸载。单机回首页，联机回房间列表。 |
 
-[构建列表](../ProjectSettings/EditorBuildSettings.asset)的首项是大厅。单机默认进入[训练场](../Assets/Scenes/SampleScene.unity)，房主还可选[训练场 · 照小兔](../Assets/Scenes/SampleScene_照小兔.unity)和[工厂](../Assets/Scenes/Factory_Buildings.unity)。每张地图的 [Battlefield](../Assets/Code/Network/Battlefield.cs) 持有停用的角色模板、出生点、镜头和 HUD。实际模型由整备选择。新增地图时，核对构建列表、`Battlefield.Maps`、`MapName` 和地图根节点绑定。
+[构建列表](../ProjectSettings/EditorBuildSettings.asset)的首项是大厅。单机默认进入[训练场](../Assets/Scenes/SampleScene.unity)，房主还可选[训练场 · 照小兔](../Assets/Scenes/SampleScene_照小兔.unity)和[工厂](../Assets/Scenes/Factory_Buildings.unity)。新增地图需同步更新构建列表和 [MatchCatalog.Maps](../Assets/Code/Match/MatchCatalog.cs)，核对地图根节点 [Battlefield](../Assets/Code/Match/Battlefield.cs) 的出生点、敌人模板、镜头和 HUD。玩家与敌人的生成来源见[角色配置](../Assets/PrefabsAndData/README.md#角色配置)。
 
 ## 按现象定位
 
 | 现象 | 排查顺序 |
 | --- | --- |
 | 看不到房间或进不去 | [局域网发现](../Assets/Code/Network/MatchDiscovery.cs) → [列表的版本、地图与席位判断](../Assets/Code/UI/Lobby/RoomBrowser.cs) → `MatchRoom.Admit`。用直连区分发现和入座问题。 |
-| 已准备但仍在等待 | 查看玩家准备 `Seat.Ready` → 地图确认 `MapLoadedMessage` → 初始同步 `MatchSession.Attach`。重连还要查原席位是否已被替换。 |
+| 已准备但仍在等待 | 查 `Seat.Ready` → `MapLoadedMessage` → [OnlineSession.Attach](../Assets/Code/Network/OnlineSession.cs) → `InventoryConfirmed` → `EnterBattle`。Mirror 就绪只允许接收增量，放行另等本人库存确认。重连还要查原席位是否已被替换。 |
 | 装备没带进对局 | [本地档案](../Assets/Code/UI/Lobby/LocalProfile.cs) → [出战校验](../Assets/Code/Inventory/LoadoutTemplate/LoadoutKit.cs) → [库存同步](../Assets/Code/Network/InventorySession.cs)。区分随身物品、仓库和其他玩家能看到的外观。 |
 | 背包预览与实机不同 | 布局和格数查[背包界面](../Assets/PrefabsAndData/README.md#背包界面)及玩家预制体覆盖，图标错位查[素材与切片](../Assets/Art/README.md#背包素材) |
-| 右栏没有物品 | [附近地面](../Assets/Code/Network/InventoryGround.cs)新建时为空。大厅仓库先核对[档案来源](../Assets/PrefabsAndData/README.md#大厅与整备)和当前页 |
+| 右栏没有物品 | [附近地面](../Assets/Code/Inventory/InventoryGround.cs)新建时为空。大厅仓库先核对[档案来源](../Assets/PrefabsAndData/README.md#大厅与整备)和当前页 |
 | 开包、拾取或拖放异常 | 按[背包交互](../Assets/Code/README.md#背包交互)核对窗口地址、指针命中和会话回执 |
-| 背包与武器显示不一致 | 比较[当前装备](../Assets/Code/Inventory/CharacterEquipment.cs)和[武器 HUD](../Assets/Code/UI/LocalWeaponHud.cs)读取的 `ItemId`，再查库存提交和待确认的射击。 |
-| 玩家、敌人或远端角色动作不同 | 先查[角色驱动端](../Assets/Code/Behavior/README.md#谁驱动角色)，再比较输入、行为占用和[网络控制状态](../Assets/Code/Network/Player.Network.cs)。 |
+| 背包与武器显示不一致 | 对照库存已确认的物品和[当前装备](../Assets/Code/Inventory/CharacterEquipment.cs)的 `ItemId`。再查[武器 HUD](../Assets/Code/UI/LocalWeaponHud.cs)读取的待选槽和[预测余弹](../Assets/Code/Behavior/CharacterCombatStatus.cs)。 |
+| 玩家、敌人或远端角色动作不同 | 先查[角色驱动端](../Assets/Code/Behavior/README.md#谁驱动角色)，再比较输入、行为占用和[网络控制状态](../Assets/Code/Network/PlayerSync.cs)。 |
+| 换源后误射、换弹被打断 | 查[输入源接入与替换](../Assets/Code/Behavior/README.md#输入源接入与替换)，核对切换发生在按键采集前、计划交接后还是帧末提交前。 |
 | 转向前冲、滑步或动作跳变 | 对照[刚体运动](../Assets/Code/Physics/CharacterPhysics.cs)、[位置纠偏](../Assets/Code/Network/MotionSync.cs)和[动画交接](Animation.md#动作怎样交接)。 |
 | 扣弹与伤害不一致 | 查[开火时序](../Assets/Code/Behavior/README.md#开火与换弹)、[主机开火许可](../Assets/Code/Network/CombatAuthority.cs)和[逐弹丸复核](../Assets/Code/Network/CombatHitValidator.cs)，再看[伤害汇总](../Assets/Code/Physics/BulletImpacts.cs)。 |
 
@@ -35,3 +36,16 @@
 - **移动与动画**　连续动作手感仍待实测。转向距离的测量方法见[设计决策](Decisions.md#移动与转向)，画面判读见[录像检查](Animation.md#用录像检查切换)。
 
 **跨栏复查**　从地面抓住 1 × 2 弹匣中部拖到空背包第一行。原位留虚线，仅背包内两格高亮。松开后占用增加 2 格，物品内部无分隔线。按 Esc 取消时，位置和占用不变。
+
+### 角色改动的验证边界
+
+角色调度与战斗改造精简后，临时副本的 28 项 Play Mode 检查通过。覆盖抵肩前点射与撤销、玩家和 AI 切换、同帧开关背包、受击交接、换枪、HUD 预测回退及部分回调异常。远端请求和预测使用内存模拟，本次未验证双端联网、Player 构建或操作手感。
+
+以下是静态审查发现的待复验情形。现有玩家与敌人预制体均为单输入槽。
+
+| 复验条件 | 风险及观察点 |
+| --- | --- |
+| 输入系统已记录按键，角色采集前同帧卸下又装回原键鼠源 | [重新启用映射](../Assets/Code/Input/PlayerInputPipeline.cs)可能重读旧的开火、换弹或选槽按键。区分它与已验证的采集后撤销。 |
+| 自定义输入源在采集或许可查询中停用 | 查是否仍采纳选槽或换弹。扳机和视线分属不同来源时，确认任一方失效都能阻止扣弹。 |
+| 客机预测扣弹后、请求发出前发生异常 | [预测库存](../Assets/Code/Inventory/CharacterFirearmInventory.cs)可能等不到回执。检查最后一发的余弹与后续开火资格。 |
+| 只停用并恢复角色库存组件 | [AI 火控](../Assets/Code/Input/EnemyFireControl.cs)可能把暂时不可用缓存为缺弹。保持同一把枪且无新库存提交，观察能否恢复开火。 |

@@ -21,7 +21,6 @@ public sealed class Battlefield : MonoBehaviour
 
     private readonly List<Player> actors = new();
     private Func<byte, Player> resolveModel;
-    private PlayerInputPipeline localInput;
     private bool authority;
     private InventoryGround ground;
     internal Player Local { get; private set; }
@@ -121,21 +120,7 @@ public sealed class Battlefield : MonoBehaviour
         actor.Configure(id, bot, local, faction, authority, model);
         actors.Add(actor);
         if (local) Local = actor;
-        if (actor.TryGetComponent(out PlayerInputPipeline input))
-        {
-            input.enabled = local;
-            if (local)
-            {
-                localInput = input;
-                input.MenuBlocked = true;
-                input.Bind(cameraRig);
-            }
-        }
-        if (actor.TryGetComponent(out EnemyInputPipeline ai))
-        {
-            ai.enabled = authority && actor.IsBot;
-            if (ai.enabled) ai.Bind(actors);
-        }
+        actor.Input.Bind(new CharacterInputSetup(local, authority && actor.IsBot, cameraRig, actors));
         if (actor.TryGetComponent(out LocalRoleBackpack backpack)) backpack.enabled = local;
         if (!local)
         {
@@ -170,9 +155,7 @@ public sealed class Battlefield : MonoBehaviour
     // 进入菜单即撤销尚未提交的操作，关闭后由输入管线重新采样。
     internal void SetMenuOpen(bool open)
     {
-        if (!localInput || localInput.MenuBlocked == open) return;
-        localInput.MenuBlocked = open;
-        if (open) Local.CancelWeaponInput();
+        if (Local) Local.Input.SetMenuOpen(open);
     }
 
     // 由权威端在角色本帧更新后复核仍开启的拾取窗口。
@@ -202,7 +185,6 @@ public sealed class Battlefield : MonoBehaviour
     {
         if (Local) BindView(null);
         Local = null;
-        localInput = null;
         foreach (var actor in actors)
             if (actor) Despawn(actor);
         actors.Clear();

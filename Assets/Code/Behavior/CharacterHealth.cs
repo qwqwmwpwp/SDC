@@ -20,7 +20,14 @@ public sealed class CharacterHealth : MonoBehaviour
     public int Faction => faction;
     public float CurrentHealth { get; private set; }
     public float MaxHealth => stats.maxHealth;
-    public event Action Changed;
+    // 只在订阅变化时更新快照。连发命中不重复分配，回调内增删不改变本轮通知顺序。
+    private Action changed;
+    private Delegate[] listeners = Array.Empty<Delegate>();
+    public event Action Changed
+    {
+        add { changed += value; listeners = changed?.GetInvocationList() ?? Array.Empty<Delegate>(); }
+        remove { changed -= value; listeners = changed?.GetInvocationList() ?? Array.Empty<Delegate>(); }
+    }
 
     // 只由出生流程在激活前指定。未配置的独立角色自行结算。
     internal void Configure(int team, bool authority)
@@ -125,7 +132,10 @@ public sealed class CharacterHealth : MonoBehaviour
     // 通知前已完成所有写入，监听者可同步触发下一次伤害。
     private void NotifyChanged()
     {
-        try { Changed?.Invoke(); }
-        catch (Exception error) { Debug.LogException(error, this); }
+        foreach (Action listener in listeners)
+        {
+            try { listener(); }
+            catch (Exception error) { Debug.LogException(error, this); }
+        }
     }
 }

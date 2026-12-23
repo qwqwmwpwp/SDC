@@ -98,7 +98,12 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     // 动作先于本帧的控制状态发送，保持可靠消息顺序。
     public void AfterActions(ReactionDemand? reaction)
     {
-        if (reaction.HasValue) ActorMessages.React(Actor.ActorId, reaction.Value);
+        if (reaction.HasValue)
+        {
+            // 局部受击表现发送失败不能截断击倒、硬直的控制交接。
+            try { ActorMessages.React(Actor.ActorId, reaction.Value); }
+            catch (Exception error) { Debug.LogException(error, Actor); }
+        }
         PublishControl();
     }
 

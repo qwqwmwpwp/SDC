@@ -33,7 +33,7 @@ internal sealed class CombatAuthority
         age = NetworkTime.unscaledTime - order.Time;
         gun = equipment ? equipment.CurrentWeapon : null;
         return age >= -0.25 && age <= maxAge && sync.Owner != null && sync.ControlVersion == order.Control &&
-            sync.Actor && sync.Actor.Attack != null && gun != null && gun.ItemId.Value == order.Weapon;
+            sync.Actor && sync.Actor.Combat != null && gun != null && gun.ItemId.Value == order.Weapon;
     }
 
     // 最新样本即刻受理，迟到样本只查已核准轨迹。拒绝射击不撤回独立成立的运动。
@@ -45,7 +45,7 @@ internal sealed class CombatAuthority
         if (!sync.TryLocateShot(request, origin, age, out var pose)) return false;
         var report = new ReportedRound(sync.Owner.remoteTimeStamp, request.Sequence, request.Pellets?.Length ?? 0);
         var path = new ReportedPath(this, request, pose, age);
-        return sync.Actor.Attack.SubmitRemote(gun, origin, path, report);
+        return sync.Actor.Combat.SubmitRemote(gun, origin, path, report);
     }
 
     // 值类型携带当次证据，只有整发提交后才做逐颗复核。模型位置只供枪焰使用。
@@ -79,7 +79,7 @@ internal sealed class CombatAuthority
     // 换弹不涉及历史枪口，沿用操作请求时限。
     internal bool BeginReload(in CombatOrder order) =>
         Calibrate(order, 1.25, out _, out var gun) &&
-        sync.Actor.Attack.BeginRemoteReload(gun, order.Request, ReplyReload);
+        sync.Actor.Combat.BeginRemoteReload(gun, order.Request, ReplyReload);
 
     // 只向仍然在场的操作者交付阶段结果。
     private void ReplyReload(ItemId weapon, ulong request, bool completed)
@@ -90,7 +90,7 @@ internal sealed class CombatAuthority
 
     // 按原枪和操作号撤销。断线时直接中断当前行为。
     internal void Cancel(in CombatOrder order) =>
-        sync.Actor.Attack?.ResolveReload(new ItemId(order.Weapon), order.Request, false);
+        sync.Actor.Combat?.ResolveReload(new ItemId(order.Weapon), order.Request, false);
 
     // 连接失效时撤销尚未提交的武器动作。
     internal void Cancel()

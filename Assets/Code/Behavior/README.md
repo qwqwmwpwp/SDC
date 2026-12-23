@@ -1,4 +1,4 @@
-# 角色行为系统
+# 角色行为与帧时序
 
 [Player.CurrentBehaviors](../Player.cs) 返回当前[槽位](BehaviorSlots.cs)的副本。上下身指向同一非空实例时，该行为占用全身，每轮只推进一次。下一轮的 [BehaviorPlan](BehaviorPlan.cs) 只表示已获准的申请。
 
@@ -7,23 +7,32 @@
 | 运行位置 | 行为来源 |
 | --- | --- |
 | 本机玩家、单机或主机控制的 AI | [玩家输入](../Input/PlayerInputPipeline.cs)或[敌人输入](../Input/EnemyInputPipeline.cs)驱动完整规划 |
-| 主机上的远端玩家 | 规划器只处理击倒、硬直和移动补位。普通运动由客机上报，开火与换弹由 [CombatAuthority](../Network/CombatAuthority.cs) 复核 |
-| 客机上的其他角色 | 没有普通规划器，按运动快照和主机控制状态表现 |
+| 主机上的远端玩家 | 普通运动由客机上报。主机处理击倒、硬直、移动补位和换弹续接，远端开火按请求逐发复核 |
+| 客机上的其他角色 | 按运动快照和主机控制状态表现，没有普通规划器，`Player.Combat` 为空 |
 
-[控制交接](../Network/Player.Network.cs)优先于普通计划。击倒至起身由主机接管全身。死亡跳过普通竞争，直接进入 [DeathBehavior](DeathBehavior.cs)。
+[控制交接](../Network/PlayerSync.cs)优先于普通计划。击倒至起身由主机接管全身。死亡跳过普通竞争，直接进入 [DeathBehavior](DeathBehavior.cs)。
 
 ## 从申请到执行
 
-本机玩家的普通计划在帧末形成，下次更新时交接。
+下表按本机角色正常运行的一帧排列，括号内为脚本执行顺序。开火、选槽等一次性请求随计划交接，移动方向和视向使用本轮采样。
 
 | 时机 | 调用与结果 |
 | --- | --- |
-| 本帧末 | 各角色完成 `LateUpdate` 后，[CharacterPlanPhase](CharacterPlanPhase.cs) 调用 `Player.FinishFrame`。存活且已提交的角色按输入与待处理冲击规划下一轮。客机角色受主机强制控制时跳过普通规划。 |
-| 下次 `Update` | [交接器](CharacterPlanHandoff.cs)交出计划。先查死亡，再由[状态机](BehaviorStateMachine.cs)依次退出、续接、进入。首次启用或恢复时，缺少下身计划才用默认输入补判。 |
-| `UpdateActive` | 采集最新输入，处理上轮获准且仍有效的选槽，再推进上身和独立下身。`Present` 更新姿态，[CharacterView](../Camera/CharacterView.cs) 刷新视线。 |
-| `LateUpdate` | 模型求值后采样姿势并复核待发射击，仍有效的帧才标记为已提交。 |
+| `Player.Update`（−5） | [交接器](CharacterPlanHandoff.cs)交出上轮计划。先查死亡和强制控制，再由[状态机](BehaviorStateMachine.cs)退出、续接、进入。首次启用或恢复时，缺少下身计划才用默认输入补判。 |
+| `UpdateActive` | 先排除已撤销的选槽，再采集输入、执行仍有效的选槽、推进上下身。移动用本轮预读的水平视向。应用姿态和动画后，[CharacterView](../Camera/CharacterView.cs) 刷新镜头，从实际画面中心取射线。AI 使用世界空间观察线。 |
+| `Player.LateUpdate`（−5） | 模型求值后采样姿势，复核待发射击。帧令牌仍有效就标记本轮已提交，即使没有开枪。 |
+| [CharacterPlanPhase](CharacterPlanPhase.cs)（+1） | 所有角色完成上述提交后，`FinishFrame` 用合并输入和待处理冲击规划下一轮。死亡、强制控制或未完成提交时跳过普通规划。 |
+| 背包（+5）与武器 HUD（+10） | 读取提交后的库存与[战斗状态](CharacterCombatStatus.cs)。 |
 
 `FixedUpdate` 独立取最近的运动目标，死亡或运动副本跳过主动驱动。瞄准横移时，上身可指定朝向和速度，下身保留实时移动方向。[速度请求](MovementRequest.cs)留空沿用下身选择，显式给零表示停步。
+
+## 输入源接入与替换
+
+1. 继承 [CharacterInputPipeline](../Input/CharacterInputPipeline.cs)，按[预制体配置](../../PrefabsAndData/README.md#角色配置)登记。战场在激活角色前调用 `Bind`，此时不能依赖 `Awake` 已执行。检查身份及所需场景引用，不适用时返回 `false`。
+2. [CharacterInputControl](../Input/CharacterInputControl.cs) 按槽位顺序合并输入。`Collect` 只改自己负责的字段，保留前序管线的阻断。每轮重新提供观察意图。扳机和视线可来自不同管线，`AllowsShotCommit` 应只读。已挂载的来源停用时要主动撤销武器输入。
+3. 用 `Player.Input.SourceAt` 查询槽位。角色存活且由本机驱动时，可用 `TryReplace` 接入同一角色根节点上的来源，传 `null` 卸下。返回成功且来源改变后，旧输入和视线立即失效，下次采集使用新来源。当前任一槽位变化都会撤销**整组武器操作**，包括其他来源发起的换弹。联机控制权保持不变。
+
+**验收**　抵肩前点按开火再松开，条件持续满足时应只发一枪。等待期间换源，旧请求应取消。若冲击已进入计划，下一轮硬直仍应接管上身。另见[已知边界](../../../Docs/Project.md#角色改动的验证边界)。
 
 ## 谁能打断谁
 
@@ -33,9 +42,10 @@
 
 ## 开火与换弹
 
-- [AttackBehavior](AttackBehavior.cs) 以 `WeaponOrder` 绑定武器实例。进入或续接时查 `IsValid`，执行时查 `CanContinue`。撤销后本轮不重新竞争。
-- [CharacterWeaponExecution](CharacterWeaponExecution.cs) 在抵肩且本帧姿态有效时允许采集视线。提交前复核输入源、武器和帧令牌。[CharacterEquipment](../Inventory/CharacterEquipment.cs) 取得实际枪口后开火。换枪、停用或致死都可能让旧请求失效。
-- [FirearmActionState](../Inventory/WeaponRuntime/FirearmActionState.cs) 按动作进度换匣、上膛。主机通过 `CombatAuthority.TickReload` 推进远端换弹。中断时保留已提交的弹药变化。
+- **申请与撤销。** [AttackBehavior](AttackBehavior.cs) 用 `WeaponOrder` 绑定原枪，获准开火时同时保留原扳机来源。进入或续接查 `IsValid`，执行查 `CanContinue`。改选当帧由 [CharacterCombat](CharacterCombat.cs) 撤旧枪动作，保留改选意图。开包即撤武器输入，同帧关包也不能恢复旧请求。
+- **本机提交。** 点射可跨帧等到抵肩。姿态有效后，[武器执行](CharacterWeaponExecution.cs) 请求本帧视线，帧末复核扳机源、视线源、帧令牌和枪械身份，再由[装备模块](../Inventory/CharacterEquipment.cs)取实际枪口。提交成功才向原视角反馈后坐。
+- **远端提交。** [CombatAuthority](../Network/CombatAuthority.cs) 校准操作者请求和历史枪口后走 `CharacterCombat.SubmitRemote`，允许同帧复核多发。主机核准整发并扣弹，再逐弹丸复核，按目标结算伤害。合法落空仍消耗弹药。
+- **换弹。** 主机收到远端请求后用 `BeginRemoteReload` 启动。与本机一样，由 `AttackBehavior.Update` 推进 [ReloadAction](ReloadAction.cs)。换匣、上膛和动作结束是不同时间点，中断保留已提交的弹药变化。客机按原枪和请求号匹配回执。
 
 ## 接入普通行为
 

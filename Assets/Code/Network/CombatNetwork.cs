@@ -91,7 +91,7 @@ internal sealed class CombatNetwork : IFirearmRequests
         {
             var actor = session.Local?.Actor;
             if (actor && actor.ActorId == message.Actor)
-                actor.Attack?.ResolveReload(new ItemId(message.Weapon), message.Request, message.Completed);
+                actor.Combat?.ResolveReload(new ItemId(message.Weapon), message.Request, message.Completed);
         });
     }
 

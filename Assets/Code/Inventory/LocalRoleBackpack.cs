@@ -44,7 +44,7 @@ public sealed class LocalRoleBackpack : MonoBehaviour
         window.Connect();
     }
 
-    // 将同帧开窗通知交给本机输入管线。
+    // 让本机角色在开窗当帧撤回武器操作。
     private void OnWindowOpened() => WindowOpened?.Invoke();
 
     // 在角色帧结束时合并更新当前窗口的物品显示。

@@ -8,13 +8,11 @@ internal readonly struct ViewIntent
     internal readonly Vector2 Angles;
     internal readonly Vector3? Point;
     internal readonly Ray? Sight;
-    private readonly int frame;
-    internal bool IsCurrent => frame == Time.frameCount && (Local || Point.HasValue || Sight.HasValue);
+    internal bool HasValue => Local || Point.HasValue || Sight.HasValue;
 
     // 玩家提供本轮预读的镜头角度，未绑定肩视角时沿用主摄像机。
     internal ViewIntent(ShoulderCameraRig shoulder, Vector2 angles) : this()
     {
-        frame = Time.frameCount;
         Local = true;
         Shoulder = shoulder;
         Angles = angles;
@@ -23,7 +21,6 @@ internal readonly struct ViewIntent
     // AI 提供观察目标和仍获准的世界观察线。
     internal ViewIntent(Vector3? point, Ray? sight) : this()
     {
-        frame = Time.frameCount;
         Point = point;
         Sight = sight;
     }
@@ -35,50 +32,95 @@ internal sealed class CharacterView
     internal Vector3 AimDirection { get; private set; }
     private readonly Transform root;
     private ReticleTarget reticle;
-    private readonly CharacterInputPipeline[] pipelines;
+    private readonly CharacterInputControl input;
     private readonly CharacterWeaponMount mount;
-    private readonly CharacterWeaponExecution execution;
+    private CharacterInputPipeline source;
+    private ShoulderCameraRig feedback;
+    private FrameToken captured;
+    private uint sourceVersion;
+    private Ray sight;
 
     // 操作者可以来自玩家或 AI，视角刷新遵守原有输入管线顺序。
-    internal CharacterView(Transform root, CharacterInputPipeline[] pipelines, CharacterWeaponMount mount,
-        CharacterWeaponExecution execution)
+    internal CharacterView(Transform root, CharacterInputControl input, CharacterWeaponMount mount)
     {
         this.root = root;
-        this.pipelines = pipelines;
+        this.input = input;
         this.mount = mount;
-        this.execution = execution;
     }
 
-    // 每个管线最多刷新一次，只有有效结果才能替换先前的射线来源。
-    internal void Refresh(bool aimCamera, bool presented, FrameToken token)
+    // 瞄准点和操作射线只在视角求值完整结束后发布。镜头失败不撤销已经采集的选槽和受击。
+    internal void Refresh(bool aimCamera, bool needsSight, FrameToken token)
     {
+        source = null;
+        feedback = null;
+        captured = default;
         AimDirection = root.forward;
+        sourceVersion = input.SourceVersion;
+        try { Resolve(aimCamera, needsSight, token); }
+        catch (System.Exception error)
+        {
+            source = null;
+            Debug.LogException(error, root);
+        }
+    }
+
+    private void Resolve(bool aimCamera, bool needsSight, FrameToken token)
+    {
         bool needsPoint = mount && mount.NeedsAimPoint;
-        bool needsSight = execution.PrepareSight(presented);
-        if (!token.IsRunning) return;
         Vector3? point = null;
-        foreach (var pipeline in pipelines)
+        Vector3 direction = AimDirection;
+        foreach (var (pipeline, intent) in input.Views)
         {
             if (!pipeline || !pipeline.isActiveAndEnabled) continue;
-            var intent = pipeline.View;
-            if (!intent.IsCurrent) continue;
             Ray? line = intent.Sight;
-            if (line.HasValue) AimDirection = line.Value.direction;
+            if (line.HasValue) direction = line.Value.direction;
             if (intent.Local)
             {
                 var shoulder = intent.Shoulder;
                 if (shoulder && shoulder.isActiveAndEnabled) shoulder.RefreshView(aimCamera, intent.Angles);
-                if (!token.IsRunning) return;
+                if (!token.IsRunning || sourceVersion != input.SourceVersion) return;
                 Camera camera = shoulder && shoulder.isActiveAndEnabled ? shoulder.OutputCamera : Camera.main;
-                if (camera) AimDirection = camera.transform.forward;
+                if (camera) direction = camera.transform.forward;
                 if (!needsPoint && !needsSight) continue;
                 if (needsPoint)
                     point = camera ? (reticle ??= new ReticleTarget()).Resolve(camera, root) : (Vector3?)null;
                 if (needsSight && camera) line = camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             }
             else if (needsPoint) point = intent.Point;
-            if (needsSight && line.HasValue) execution.SetSight(pipeline, line.Value);
+            if (!needsSight || !line.HasValue) continue;
+            source = pipeline;
+            sight = line.Value;
+            feedback = intent.Shoulder;
         }
         if (needsPoint && mount) mount.SetAimPoint(point);
+        AimDirection = direction;
+        captured = token;
+    }
+
+    // 保存射线时的输入源仍可在帧末撤回；同帧替换再换回也不复用旧结果。
+    private bool Current => captured.IsRunning && sourceVersion == input.SourceVersion &&
+        source && source.isActiveAndEnabled;
+
+    internal bool TryGetShotSight(in ShotTrigger trigger, out Ray line)
+    {
+        line = default;
+        if (!Current) return false;
+        try
+        {
+            // 自定义来源的许可查询也可能停用输入。返回前确认仍在原轮次。
+            if (!trigger.AllowsCommit(sourceVersion, source) || !Current) return false;
+        }
+        catch (System.Exception error)
+        {
+            Debug.LogException(error, root);
+            return false;
+        }
+        line = sight;
+        return true;
+    }
+
+    internal void ApplyShotRecoil(float pitch, float yaw)
+    {
+        if (Current && feedback && feedback.isActiveAndEnabled) feedback.AddShotRecoil(pitch, yaw);
     }
 }

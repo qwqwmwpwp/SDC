@@ -36,11 +36,9 @@ public class Player : MonoBehaviour
     private readonly CharacterPlanHandoff handoff = new CharacterPlanHandoff();
     private BehaviorPlanner planner;
     private BehaviorStateMachine stateMachine;
-    private AttackBehavior attack;
     private CharacterInputControl controls;
     private MoveBehavior movement;
     private CharacterEquipment equipment;
-    private CharacterWeaponExecution execution;
     private CharacterHealth health;
     private CharacterPhysics characterPhysics;
     private CharacterPosture posture;
@@ -64,7 +62,9 @@ public class Player : MonoBehaviour
     internal bool IsAuthority => health?.IsAuthority ?? true;
     internal int Faction => health.Faction;
     internal BattleInventory Inventory { get; set; }
-    internal AttackBehavior Attack => attack;
+    // 战场可以在角色激活前装配输入，独立放置的角色由 Awake 首次取得同一入口。
+    internal CharacterInputControl Input => controls ??= new CharacterInputControl(this, inputPipelines);
+    internal CharacterCombat Combat { get; private set; }
     internal bool CanUseWeapon => isActiveAndEnabled && !IsDead && !blockPending &&
         !Forced && !(DrivesActions && Replica) && !CurrentBehaviors.BlocksEquipment;
     internal Vector3 InteractionPosition => sync?.InteractionPosition ?? BodyPosition;
@@ -84,12 +84,10 @@ public class Player : MonoBehaviour
     public Vector3 BodyPosition => characterPhysics?.Position ?? transform.position;
     internal CharacterObservation Observation => RagdollActive
         ? CharacterObservation.AtPelvis(BodyPosition) : observation;
-    internal bool IsAttacking => attack != null && attack.IsAttacking;
-    internal bool AllowsWeapon => execution?.AllowsWeapon == true;
     public BehaviorSlots CurrentBehaviors => stateMachine?.Current ?? default;
     internal bool UsesAimCamera { get; private set; }
     public bool IsDead => health && health.IsDead;
-    public CharacterRigPose RigPose => rigPose;
+    internal bool HasActionPose => characterAnimation != null;
     public CharacterWeaponMount WeaponMount => rigPose.WeaponMount;
 
     // 外部调速只修改本实例的原有序列化字段，下轮参数采集时生效。
@@ -153,21 +151,8 @@ public class Player : MonoBehaviour
         if (!IsDead) receivedHit = hit;
     }
 
-    // 装备变化不吞掉下一次选槽。已获准但尚未提交的旧武器操作必须同步退出。
-    internal void RevokeWeaponAction()
-    {
-        controls?.RevokeAction();
-        attack?.Interrupt();
-        stateMachine?.ReleaseInvalid();
-    }
-
     // 输入源撤销可能发生在行为执行期间或帧末。
-    internal void CancelWeaponInput()
-    {
-        controls?.CancelWeaponInput();
-        attack?.Interrupt();
-        stateMachine?.ReleaseInvalid();
-    }
+    internal void CancelWeaponInput() => Combat?.CancelWeaponInput();
 
     // 每个角色的判断器和状态机共用一组行为实例，注册顺序决定申请先后。
     private void Awake()
@@ -178,20 +163,17 @@ public class Player : MonoBehaviour
         posture = new CharacterPosture(GetComponent<CapsuleCollider>());
         stagger = new StaggerBehavior(health.Stats);
         knockdown = new KnockdownBehavior(health.Stats, injuryTimings, posture.CanStand);
-        controls = new CharacterInputControl(inputPipelines);
+        var input = Input;
         movement = new MoveBehavior();
         stateMachine = new BehaviorStateMachine(movement);
         equipment = GetComponent<CharacterEquipment>();
         if (DrivesActions || IsAuthority)
         {
-            execution = new CharacterWeaponExecution(this, controls, equipment, health, poseState, sync);
-            attack = new AttackBehavior(this, equipment, controls, execution);
-            if (DrivesActions)
-            {
-                view = new CharacterView(transform, inputPipelines, WeaponMount, execution);
-                planner = new BehaviorPlanner(movement, knockdown, stagger, attack, new AimBehavior(execution));
-            }
-            else planner = new BehaviorPlanner(movement, knockdown, stagger, attack);
+            if (DrivesActions) view = new CharacterView(transform, input, WeaponMount);
+            Combat = new CharacterCombat(this, equipment, input, stateMachine, health, poseState, sync, view);
+            planner = DrivesActions
+                ? new BehaviorPlanner(movement, knockdown, stagger, Combat.Attack, Combat.CreateAim())
+                : new BehaviorPlanner(movement, knockdown, stagger, Combat.Attack);
         }
         if (IsAuthority) health.Changed += InterruptOnInjury;
         sync?.Initialize(characterPhysics, health);
@@ -233,8 +215,7 @@ public class Player : MonoBehaviour
                 gaitRightContactPhase, runStops, runTurns, rigPose);
         else if (modelAnimator)
             Debug.LogError("模型缺少步态标定资源。", this);
-        execution?.Enable(characterAnimation != null);
-        if (equipment) equipment.WeaponChanged += RevokeWeaponAction;
+        Combat?.Enable();
         observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
     }
 
@@ -277,23 +258,8 @@ public class Player : MonoBehaviour
         var selection = controls.AllowsWeapon ? plan.Selection : null;
         controls.Collect(characterPhysics.Forward, token, !CanUseWeapon);
         if (!token.IsRunning) return;
-        if (selection.HasValue && AllowsWeapon && equipment && equipment.isActiveAndEnabled)
-        {
-            if (Inventory != null) Inventory.TrySelectWeapon(selection.Value);
-            else if (equipment.Role && equipment.Role.isActiveAndEnabled)
-                equipment.Role.TrySelectWeapon(selection.Value, out _);
-        }
+        Combat?.ApplySelection(selection, token);
         if (!token.IsRunning) return;
-        // 选槽通过既有帧末规划交付。按下当帧先撤销旧攻击，不能把待发或按住的扳机带给新枪。
-        if (controls.Active && equipment && equipment.Role)
-        {
-            var role = equipment.Role;
-            var requested = controls.Frame.Selection;
-            if (controls.AllowsWeapon && requested.HasValue &&
-                requested.Value != (role.PendingSelection ?? role.SelectedWeaponSlot)) RevokeWeaponAction();
-            if (!equipment.isActiveAndEnabled || equipment.CurrentWeapon == null || role.SelectionPending)
-                controls.WaitForRelease();
-        }
 
         var frame = new BehaviorFrame(controls.Frame, walkSpeed, runSpeed, aimMovementSpeeds);
         var result = !IsAuthority && sync?.FullBody == true ? sync.ReplicatedBody() : stateMachine.Update(frame);
@@ -306,7 +272,7 @@ public class Player : MonoBehaviour
         UsesAimCamera = output.UsesAimCamera;
         Present(controls.TakePoseInterrupt() || stateMachine.InterruptedPose, reaction);
         if (!token.IsRunning) return;
-        if (DrivesActions) view.Refresh(UsesAimCamera, characterAnimation?.Presented == true, token);
+        if (DrivesActions) view.Refresh(UsesAimCamera, Combat.PrepareSight(characterAnimation?.Presented == true), token);
         else if (WeaponMount && WeaponMount.NeedsAimPoint)
             WeaponMount.SetAimPoint(BodyPosition + Vector3.up * 1.5f + (sync?.ObservedAim ?? transform.forward) * 50f);
     }
@@ -338,8 +304,7 @@ public class Player : MonoBehaviour
         if (!token.IsRunning) return;
         output = stateMachine.Update(default);
         poseState.Reset();
-        if (equipment) equipment.WeaponChanged -= RevokeWeaponAction;
-        execution?.Disable();
+        Combat?.Disable();
         // 释放手持显示和订阅，库存数据仍由原角色持有。
         if (equipment) equipment.enabled = false;
         if (!token.IsRunning) return;
@@ -395,7 +360,7 @@ public class Player : MonoBehaviour
             return;
         }
         observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
-        if (DrivesActions && CanUseWeapon) attack.CommitLocal(token);
+        Combat?.CommitLocal(token);
         handoff.MarkSubmitted(token);
     }
 
@@ -456,9 +421,7 @@ public class Player : MonoBehaviour
         blockPending = false;
         receivedHit = null;
         controls?.Stop();
-        if (equipment) equipment.WeaponChanged -= RevokeWeaponAction;
-        execution?.Disable();
-        attack?.Interrupt();
+        Combat?.Disable();
         stateMachine?.Stop();
         UsesAimCamera = false;
         if (!output.IsDeath) output = new BehaviorOutput(output.Animation);

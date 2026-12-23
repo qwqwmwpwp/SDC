@@ -28,13 +28,13 @@ public sealed class WeaponHudView : MonoBehaviour
     [SerializeField] private Color lowAmmoColor = new Color(1f, .28f, .26f);
     [SerializeField] private Color selectedSlotColor = Color.white;
     [SerializeField] private Color inactiveSlotColor = new Color(1f, 1f, 1f, .35f);
-    private int shownRounds = -1, shownSpare = -1;
+    private int shownSpare = -1;
 
     // 仅切换显示层，根节点的本机驱动可以持续同步。
     internal void SetVisible(bool visible) => gameObject.SetActive(visible);
 
-    // 按实际物品选择剪影，并在缺少图片时隐藏空白图形。
-    internal void SetWeapon(ItemDisplayData item)
+    // 按已确认的装备更新剪影和兼容备用匣数量。
+    internal void SetWeapon(ItemDisplayData item, int spare)
     {
         Sprite sprite = item.Icon;
         foreach (var entry in weaponIcons)
@@ -45,22 +45,17 @@ public sealed class WeaponHudView : MonoBehaviour
         }
         weaponIcon.sprite = sprite;
         weaponIcon.enabled = sprite;
-    }
-
-    // 将已提交的匣内弹、膛内弹及备用匣映射到互相独立的控件。
-    internal void SetAmmo(int rounds, bool chamberLoaded, int spare)
-    {
-        if (shownRounds != rounds)
-        {
-            magazineRounds.text = rounds.ToString("D2");
-            magazineRounds.color = rounds <= lowAmmoThreshold ? lowAmmoColor : normalAmmoColor;
-            shownRounds = rounds;
-        }
         if (shownSpare != spare)
         {
             magazineCount.text = spare.ToString();
             shownSpare = spare;
         }
+    }
+
+    internal void SetAmmo(int rounds, bool chamberLoaded)
+    {
+        magazineRounds.text = rounds.ToString("D2");
+        magazineRounds.color = rounds <= lowAmmoThreshold ? lowAmmoColor : normalAmmoColor;
         chamberPlusOne.SetActive(rounds == 0 && chamberLoaded);
         emptyChamberIcon.SetActive(!chamberLoaded);
     }

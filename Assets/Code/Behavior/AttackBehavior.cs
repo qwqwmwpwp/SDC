@@ -8,16 +8,17 @@ internal readonly struct WeaponOrder
 {
     internal readonly FirearmRuntime Weapon;
     internal readonly ReloadAction Continuing;
-    internal readonly bool Reload, RequestShot, Pressed, Held, Withdraw, AimCamera;
+    internal readonly ShotTrigger? Trigger;
+    internal readonly bool Reload, Pressed, Held, Withdraw, AimCamera;
 
     // 固定这一轮获准的扳机边沿、瞄准意愿和动作身份。
-    internal WeaponOrder(FirearmRuntime weapon, in CharacterInputFrame input, bool reload, bool requestShot,
-        ReloadAction continuing)
+    internal WeaponOrder(FirearmRuntime weapon, in CharacterInputFrame input, bool reload,
+        ReloadAction continuing, ShotTrigger? trigger)
     {
         Weapon = weapon;
         Reload = reload;
-        RequestShot = requestShot;
         Continuing = continuing;
+        Trigger = trigger;
         Pressed = input.FirePressed;
         Held = input.FireHeld;
         Withdraw = input.WithdrawFire;
@@ -35,7 +36,8 @@ internal sealed class AttackBehavior : BehaviorBase
     private WeaponOrder active;
     private ReloadAction reload;
     private bool shotDuringHold;
-    private double recoveryEnd, latePressUntil;
+    private double recoveryEnd;
+    private (double until, ShotTrigger trigger) latePress;
 
     internal bool IsAttacking => active.Weapon != null && !active.Reload;
     internal bool Reloading => reload?.Running == true;
@@ -58,24 +60,25 @@ internal sealed class AttackBehavior : BehaviorBase
         ref readonly var buttons = ref input.Controls;
         if (!execution.AllowsAction(gun) || buttons.WeaponInputBlocked) return default;
         bool loading = Reloading || buttons.ReloadPressed && ReloadAction.Available(gun, equipment.FirearmInventory);
-        bool shoot = false;
+        ShotTrigger? trigger = null;
         if (!loading)
         {
             if (!actor.DrivesActions) return default;
-            bool canAim = execution.CanAim && execution.HasActionPose;
+            bool canAim = execution.CanAim && actor.HasActionPose;
             bool held = canAim && buttons.FireHeld && gun.Item.WeaponState.Definition.FireMode == WeaponFireMode.Automatic;
             double now = Time.timeAsDouble;
+            bool currentPress = canAim && buttons.FirePressed || held;
             bool request = !buttons.WithdrawFire && !execution.AwaitingShoulder && now >= gun.NextShotTime &&
-                (canAim && buttons.FirePressed || held || latePressUntil > now);
+                (currentPress || latePress.until > now);
             bool supplied = (request || IsAttacking && held) && equipment.FirearmInventory.CanFire(gun.ItemId);
-            shoot = request && supplied;
+            if (request && supplied) trigger = currentPress ? buttons.Trigger : latePress.trigger;
             bool keep = IsAttacking && (execution.AwaitingShoulder && !buttons.WithdrawFire ||
                 now < recoveryEnd || held && supplied);
-            if (!shoot && !keep) return default;
+            if (!trigger.HasValue && !keep) return default;
         }
 
         bool restart = active.Weapon != gun || active.Reload != loading;
-        var order = new WeaponOrder(gun, buttons, loading, shoot, Reloading ? reload : null);
+        var order = new WeaponOrder(gun, buttons, loading, Reloading ? reload : null, trigger);
         return new BehaviorRequest(this, BehaviorParts.UpperBody, restart, order);
     }
 
@@ -99,17 +102,17 @@ internal sealed class AttackBehavior : BehaviorBase
             if (active.Continuing == null)
                 reload = ReloadAction.Begin(gun, equipment.FirearmInventory, Time.timeAsDouble, execution.Requests);
             reload?.Advance(Time.timeAsDouble);
-            if (withdrawn) latePressUntil = 0;
+            if (withdrawn) latePress = default;
             // 本地动画播完仍在等主机时，短暂保留新按下的点射；确认前不能开火。
             else if (!actor.IsAuthority && controls.Frame.FirePressed && ReloadPhase >= 1f)
-                latePressUntil = Time.timeAsDouble + 0.25;
+                latePress = (Time.timeAsDouble + 0.25, controls.Frame.Trigger);
         }
         else
         {
             if (!active.Held || active.Pressed) shotDuringHold = false;
-            if (active.RequestShot || withdrawn) latePressUntil = 0;
+            if (active.Trigger.HasValue || withdrawn) latePress = default;
             if (withdrawn) execution.ClearPending();
-            else if (active.RequestShot) execution.Queue(gun, active.Held && !active.Pressed && shotDuringHold);
+            else if (active.Trigger is ShotTrigger trigger) execution.Queue(gun, trigger, shotDuringHold);
         }
         return (IsAttacking || active.AimCamera) && execution.CanAim
             ? new BehaviorOutput(UpperAnimation.Aim, MovementRequest.Aim(frame), active.AimCamera) : default;
@@ -125,23 +128,9 @@ internal sealed class AttackBehavior : BehaviorBase
         shotDuringHold = true;
     }
 
-    // 校准后的远端输入没有本地相机。逐发复核当前占用，同帧合批不经过本地帧锁。
-    private bool CanReceive(FirearmRuntime gun)
-    {
-        var upper = actor.CurrentBehaviors.Upper;
-        return actor.IsAuthority && !actor.DrivesActions && !Reloading &&
-            (upper == null || upper == this) && execution.AllowsAction(gun);
-    }
-
-    // 远端报告仅替换弹道依据，不自行消耗弹药。
-    internal bool SubmitRemote<T>(FirearmRuntime gun, in WeaponShotOrigin origin, T path, in ReportedRound report)
-        where T : struct, IShotPath =>
-        CanReceive(gun) && execution.Submit(gun, origin, path, report, false, out _, out _);
-
     // 收到申请时即锁定枪与弹匣，后续由行为规划器续接。其间换枪、受伤或断线同样可撤回。
     internal bool BeginRemoteReload(FirearmRuntime gun, ulong id, Action<ItemId, ulong, bool> reply)
     {
-        if (!CanReceive(gun)) return false;
         reload = ReloadAction.Begin(gun, equipment.FirearmInventory, Time.timeAsDouble, null, id, reply);
         return Reloading;
     }
@@ -149,7 +138,7 @@ internal sealed class AttackBehavior : BehaviorBase
     // 拒绝时一并清除依赖本次换弹的点射。
     internal void ResolveReload(ItemId weapon, ulong request, bool completed)
     {
-        if (reload?.Resolve(weapon, request, completed) == true && !completed) latePressUntil = 0;
+        if (reload?.Resolve(weapon, request, completed) == true && !completed) latePress = default;
     }
 
     // 同步中断也覆盖尚未交给规划器的远端申请。
@@ -157,9 +146,10 @@ internal sealed class AttackBehavior : BehaviorBase
     {
         var ending = reload;
         reload = null;
-        ending?.Cancel();
         execution.ClearPending();
-        latePressUntil = 0;
+        latePress = default;
+        // 回执可能同步触发新的动作，旧操作的清理不能晚于通知。
+        ending?.Cancel();
     }
 
     // 结束本次占用，保留枪械冷却和库存结果。

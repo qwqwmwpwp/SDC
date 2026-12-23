@@ -51,7 +51,7 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
         if (disposed || IsOpen || !player.CanUseWeapon) return false;
         var previous = Role.SelectedWeaponSlot;
         if (!Role.TrySelectWeapon(slot, out _)) return false;
-        if (previous != Role.SelectedWeaponSlot) player.RevokeWeaponAction();
+        if (previous != Role.SelectedWeaponSlot) player.Combat?.RevokeAction();
         return true;
     }
 
