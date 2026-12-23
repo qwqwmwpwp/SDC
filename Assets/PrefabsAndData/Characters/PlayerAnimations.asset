@@ -22,6 +22,53 @@ MonoBehaviour:
     sideSpeed: 3.5
     leftTurnRate: 70.93
     rightTurnRate: 70.93
+  injuryTimings:
+  - duration: 0.8
+    lowPoseTime: 0.47
+  - duration: 0.8
+    lowPoseTime: 0.43
+  - duration: 1.5
+    lowPoseTime: 0.79
+  - duration: 1.5
+    lowPoseTime: 0.72
+  gaitStartPhase: 0.344828
+  gaitRightContactPhase: 0.8388396
+  runStops:
+  - duration: 1.0666667
+    frameRate: 30
+    remainingMeters:
+    - 1.035514
+    - 0.868848
+    - 0.702181
+    - 0.535514
+    - 0.4024
+    - 0.28684
+    - 0.191109
+    - 0.116233
+    - 0.061837
+    - 0.026213
+    - 0.00657
+    - 0
+  - duration: 1.3333334
+    frameRate: 30
+    remainingMeters:
+    - 1.035514
+    - 0.868848
+    - 0.702181
+    - 0.535514
+    - 0.4024
+    - 0.28684
+    - 0.191109
+    - 0.116233
+    - 0.061837
+    - 0.026213
+    - 0.00657
+    - 0
+  runTurns:
+  - angleTimes: {x: 0.6085706, y: 0.7027027, z: 0.7968349}
+  - angleTimes: {x: 0.3006842, y: 0.4399996, z: 0.5793156}
+  - angleTimes: {x: 0.4553372, y: 0.5606061, z: 0.665875}
+  - angleTimes: {x: 0.6040383, y: 0.724138, z: 0.8442376}
   footTracks:
   - points:
     - {x: 1, y: 1, z: 0.3235913, w: -0.33499414}

@@ -13,13 +13,13 @@ internal sealed class CharacterAnimation
     internal bool Presented => submittedFrame == Time.frameCount && playback.CanSubmit;
 
     // 模块按角色实例持有运行历史，共用只读标定与地面相位。
-    internal CharacterAnimation(Animator animator, CharacterAnimationSet settings,
-        float startPhase, float rightContactPhase, RunStopTiming[] stops, RunTurnTiming[] turns, CharacterRigPose pose)
+    internal CharacterAnimation(Animator animator, CharacterAnimationSet settings, CharacterRigPose pose)
     {
         this.pose = pose;
         playback = new AnimationPlayback(animator);
-        var phase = new GaitPhase(startPhase, rightContactPhase, animator.GetComponent<FootSupportChannels>(), settings, playback);
-        locomotion = new LocomotionAnimation(playback, settings, phase, stops, turns);
+        var phase = new GaitPhase(settings.GaitStartPhase, settings.GaitRightContactPhase,
+            animator.GetComponent<FootSupportChannels>(), settings, playback);
+        locomotion = new LocomotionAnimation(playback, settings, phase, settings.RunStops, settings.RunTurns);
     }
 
     // 绑定失败时保留尚未显示的局部受击。全身动作接管后不补播旧受击。

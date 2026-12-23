@@ -8,7 +8,7 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-// 展示台只实例化 FBX 和武器美术，不运行玩家、物理或联网逻辑。两套角色使用相同的通用骨架。
+// 展示台实例化纯外观和武器，保留模型原有的附属运动及其参数。
 internal sealed class LoadoutPortrait : IDisposable
 {
     private const int Layer = 30;
@@ -16,10 +16,10 @@ internal sealed class LoadoutPortrait : IDisposable
     private readonly Camera camera;
     private readonly Transform orbit;
     private readonly Vector3 cameraHome;
-    private readonly float portraitSize;
+    private readonly CharacterAppearance appearance;
     private readonly Transform mount, left, right, chest;
     private readonly Arm leftArm, rightArm;
-    private readonly bool rabbit;
+    private readonly bool canHoldWeapon;
     private Quaternion rest;
     private double nextFrame;
     private bool frameWeapon;
@@ -28,21 +28,24 @@ internal sealed class LoadoutPortrait : IDisposable
     private WeaponHandPose.Binding leftFingers, rightFingers;
     internal RenderTexture Texture { get; }
 
-    internal LoadoutPortrait(Scene scene, GameObject model, AnimationClip idle, MonoBehaviour secondaryMotion, float aspect)
+    internal LoadoutPortrait(Scene scene, CharacterAppearance appearance, AnimationClip idle, float aspect)
     {
-        rabbit = secondaryMotion;
+        this.appearance = appearance;
         stage = new GameObject("背包展示台");
         SceneManager.MoveGameObjectToScene(stage, scene);
         stage.transform.position = Vector3.down * 2048;
-        var actor = Object.Instantiate(model, stage.transform, false);
+        var actor = Object.Instantiate(appearance.gameObject, stage.transform, false);
         actor.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.Euler(-90, 0, 0));
         Prepare(actor);
-        if (secondaryMotion) actor.AddComponent(secondaryMotion.GetType());
+        // 关键骨骼缺失或重名时仍可展示待机，避免把枪误绑到同名的装饰骨上。
         var bones = new Dictionary<string, Transform>();
-        foreach (var t in actor.GetComponentsInChildren<Transform>(true)) bones[t.name] = t;
-        chest = bones["spine_05"];
+        foreach (var t in actor.GetComponentsInChildren<Transform>(true))
+            if (!bones.TryAdd(t.name, t)) bones[t.name] = null;
+        bones.TryGetValue("spine_05", out chest);
         leftArm = new Arm(bones, "_l");
         rightArm = new Arm(bones, "_r");
+        canHoldWeapon = chest && leftArm.IsValid && rightArm.IsValid;
+        if (!canHoldWeapon) Debug.LogError($"{appearance.DisplayName} 的胸部或双臂骨骼缺失或重名，已停用背包持枪展示。", appearance);
         mount = Node("持枪", stage.transform);
         left = Node("左腕", mount);
         right = Node("右腕", mount);
@@ -63,8 +66,7 @@ internal sealed class LoadoutPortrait : IDisposable
         orbit = Node("展示视角", stage.transform);
         camera = Node("肖像相机", orbit).gameObject.AddComponent<Camera>();
         camera.orthographic = true;
-        portraitSize = rabbit ? 1.17f : 1.11f;
-        camera.orthographicSize = portraitSize;
+        camera.orthographicSize = appearance.PortraitSize;
         camera.cullingMask = 1 << Layer;
         camera.nearClipPlane = .1f;
         camera.farClipPlane = 8;
@@ -75,7 +77,7 @@ internal sealed class LoadoutPortrait : IDisposable
         camera.useOcclusionCulling = false;
         camera.targetTexture = Texture;
         camera.aspect = (float)Texture.width / Texture.height;
-        var centre = new Vector3(0, rabbit ? .96f : .91f, 0);
+        var centre = new Vector3(0, appearance.PortraitCenterHeight, 0);
         cameraHome = centre + new Vector3(1.48f, .06f, 3.5f);
         camera.transform.localPosition = cameraHome;
         camera.transform.LookAt(stage.transform.position + centre);
@@ -133,10 +135,10 @@ internal sealed class LoadoutPortrait : IDisposable
         }
         source = prefab;
         equipped = null;
-        camera.orthographicSize = portraitSize;
+        camera.orthographicSize = appearance.PortraitSize;
         camera.transform.localPosition = cameraHome;
         leftFingers = rightFingers = default;
-        if (!prefab || !prefab.HasBothGrips()) return;
+        if (!canHoldWeapon || !prefab || !prefab.HasBothGrips()) return;
         equipped = Object.Instantiate(prefab, mount, false);
         equipped.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
         Prepare(equipped.gameObject);
@@ -169,7 +171,7 @@ internal sealed class LoadoutPortrait : IDisposable
         Vector3 shoulder = (leftArm.Shoulder + rightArm.Shoulder) * .5f;
         mount.rotation = rest;
         var center = Vector3.Lerp(chest.position, shoulder, .7f);
-        var anchor = center + new Vector3(.183f, -.24f, rabbit ? .30f : .28f);
+        var anchor = center + new Vector3(.183f, -.24f, appearance.WeaponForward);
         mount.position += anchor - right.position;
         // 转动或换装后按实际枪口留出余量，保持脚底靠近阴影。待机呼吸不重复调整镜头。
         if (frameWeapon)
@@ -185,11 +187,12 @@ internal sealed class LoadoutPortrait : IDisposable
         rightFingers.Apply(1);
     }
 
-    // 侧身时长辫横向展开，和枪口一起留在预览框内。镜头沿脚底方向补偿缩放。
+    // 按侧身角度增加外观留白，同时保证枪口入画。镜头沿脚底方向补偿缩放。
     private void FramePreview(float muzzleReach)
     {
-        float hairMargin = rabbit ? .24f * Mathf.Abs(orbit.forward.x) : 0;
-        camera.orthographicSize = Mathf.Max(portraitSize + hairMargin, (muzzleReach + .065f) / camera.aspect);
+        float portraitSize = appearance.PortraitSize;
+        float margin = appearance.SideMargin * Mathf.Abs(orbit.forward.x);
+        camera.orthographicSize = Mathf.Max(portraitSize + margin, (muzzleReach + .065f) / camera.aspect);
         camera.transform.localPosition = cameraHome + Vector3.up * ((camera.orthographicSize - portraitSize) * .82f);
     }
 
@@ -198,12 +201,13 @@ internal sealed class LoadoutPortrait : IDisposable
     {
         private readonly Transform upper, lower;
         internal readonly Transform wrist;
+        internal bool IsValid => upper && lower && wrist;
         internal Vector3 Shoulder => upper.position;
         internal Arm(Dictionary<string, Transform> bones, string suffix)
         {
-            upper = bones["upperarm" + suffix];
-            lower = bones["lowerarm" + suffix];
-            wrist = bones["hand" + suffix];
+            bones.TryGetValue("upperarm" + suffix, out upper);
+            bones.TryGetValue("lowerarm" + suffix, out lower);
+            bones.TryGetValue("hand" + suffix, out wrist);
         }
 
         internal void Reach(Transform target, int side)

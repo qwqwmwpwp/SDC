@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-// 移动混合树的速度标尺和共享脚步采样。动作和方向映射由控制器统一持有。
+// 同一控制器下各角色共用的速度标尺、动作时序与脚步采样。
 [CreateAssetMenu(menuName = "SDC/Animation/Character Animation Set")]
 public sealed class CharacterAnimationSet : ScriptableObject
 {
@@ -29,6 +29,19 @@ public sealed class CharacterAnimationSet : ScriptableObject
 
     public DirectionalGaits walk;
     public RunningGaits run;
+
+    // 编辑器从片段生成，运行时仅读取。每个角色独立维护当前动作和播放进度。
+    [SerializeField, HideInInspector] private InjuryMotionTiming[] injuryTimings;
+    [SerializeField, HideInInspector] private float gaitStartPhase;
+    [SerializeField, HideInInspector] private float gaitRightContactPhase;
+    [SerializeField, HideInInspector] private RunStopTiming[] runStops;
+    [SerializeField, HideInInspector] private RunTurnTiming[] runTurns;
+
+    internal InjuryMotionTiming[] InjuryTimings => injuryTimings;
+    internal float GaitStartPhase => gaitStartPhase;
+    internal float GaitRightContactPhase => gaitRightContactPhase;
+    internal RunStopTiming[] RunStops => runStops;
+    internal RunTurnTiming[] RunTurns => runTurns;
 
     // 以动作编号直接索引，未使用的编号留空。每条轨迹包含相位 0 和 1 两个端点。
     [Serializable]

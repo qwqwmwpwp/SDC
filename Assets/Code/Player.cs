@@ -7,13 +7,10 @@ using UnityEngine;
 public class Player : MonoBehaviour
 {
     [SerializeField] private Animator modelAnimator;
+    // 编辑器从嵌套模型取得纯外观资源，背包展示不复制战场中的模型实例。
+    [SerializeField, HideInInspector] private CharacterAppearance appearance;
     [UnityEngine.Serialization.FormerlySerializedAs("animationSet")]
     [SerializeField] private CharacterAnimationSet gaitSettings;
-    [SerializeField, HideInInspector] private float gaitStartPhase; // 参考步态的左脚接地相位。
-    [SerializeField, HideInInspector] private float gaitRightContactPhase;
-    [SerializeField, HideInInspector] private RunStopTiming[] runStops; // 按左右制动脚从控制器派生。
-    [SerializeField, HideInInspector] private RunTurnTiming[] runTurns;
-    [SerializeField, HideInInspector] private InjuryMotionTiming[] injuryTimings;
     [SerializeField] private CharacterRagdoll ragdoll = new CharacterRagdoll();
     [SerializeField] private CharacterRigPose rigPose = new CharacterRigPose();
     [SerializeField] private CharacterInputPipeline[] inputPipelines = System.Array.Empty<CharacterInputPipeline>();
@@ -89,6 +86,7 @@ public class Player : MonoBehaviour
     public bool IsDead => health && health.IsDead;
     internal bool HasActionPose => characterAnimation != null;
     public CharacterWeaponMount WeaponMount => rigPose.WeaponMount;
+    public CharacterAppearance Appearance => appearance;
 
     // 外部调速只修改本实例的原有序列化字段，下轮参数采集时生效。
     public float WalkSpeed { get => walkSpeed; set => walkSpeed = ValidSpeed(value); }
@@ -162,7 +160,7 @@ public class Player : MonoBehaviour
         characterPhysics = new CharacterPhysics(GetComponent<Rigidbody>(), ragdoll);
         posture = new CharacterPosture(GetComponent<CapsuleCollider>());
         stagger = new StaggerBehavior(health.Stats);
-        knockdown = new KnockdownBehavior(health.Stats, injuryTimings, posture.CanStand);
+        knockdown = new KnockdownBehavior(health.Stats, gaitSettings ? gaitSettings.InjuryTimings : null, posture.CanStand);
         var input = Input;
         movement = new MoveBehavior();
         stateMachine = new BehaviorStateMachine(movement);
@@ -211,8 +209,7 @@ public class Player : MonoBehaviour
         }
         if (!health.IsDead && DrivesActions) controls.Enable();
         if (modelAnimator && gaitSettings)
-            characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, gaitStartPhase,
-                gaitRightContactPhase, runStops, runTurns, rigPose);
+            characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, rigPose);
         else if (modelAnimator)
             Debug.LogError("模型缺少步态标定资源。", this);
         Combat?.Enable();

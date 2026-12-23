@@ -27,7 +27,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     internal bool NeedsAimPoint => aimInfluence > 0f && SupportsAim;
 
     // 两侧腕部约束均需配置可独立写入的目标。
-    internal bool HasHandTargets => HasTarget(leftArm) && HasTarget(rightArm) && leftArm.data.target != rightArm.data.target;
+    public bool HasHandTargets => HasTarget(leftArm) && HasTarget(rightArm) && leftArm.data.target != rightArm.data.target;
 
     // 在扣弹前固定当前模型最终求值后的枪口和躯干位置，以便事务换装时仍能完成本发。
     internal bool TryCaptureShot(out WeaponShotOrigin origin)

@@ -12,7 +12,7 @@ using UnityEngine;
 public sealed class CharacterEquipment : MonoBehaviour
 {
     [SerializeField] private RoleLoadoutController role;
-    [SerializeField] private CharacterWeaponMount mount;
+    private CharacterWeaponMount mount;
     private ItemId shown;
     private WeaponView sourceView;
     private bool syncing;
@@ -29,6 +29,8 @@ public sealed class CharacterEquipment : MonoBehaviour
     // 检查本角色的装备接线并绑定枪械库存操作。
     private void Awake()
     {
+        // 装备先于 Player.Awake 初始化，直接取已在预制体绑定的同一挂点。
+        mount = TryGetComponent<Player>(out var player) ? player.WeaponMount : null;
         if (!role || !mount || !mount.HasHandTargets)
         {
             Debug.LogError("角色装备缺少库存或角色挂点。", this);

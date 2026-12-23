@@ -30,30 +30,34 @@ internal sealed class CharacterControllerBindings
         if (error != null) throw new InvalidOperationException(error);
     }
 
-    internal void Apply(SerializedObject player, CharacterAnimationSet settings)
+    internal void Apply(CharacterAnimationSet settings)
     {
-        tracks.Apply(settings);
-        SetFloat(player.FindProperty("gaitStartPhase"), markers.leftContact);
-        SetFloat(player.FindProperty("gaitRightContactPhase"), markers.rightContact);
-        WriteArray(player.FindProperty("runStops"), stops, (slot, timing) =>
+        using var data = new SerializedObject(settings);
+        SetFloat(data.FindProperty("gaitStartPhase"), markers.leftContact);
+        SetFloat(data.FindProperty("gaitRightContactPhase"), markers.rightContact);
+        WriteArray(data.FindProperty("runStops"), stops, (slot, timing) =>
         {
             SetFloat(slot.FindPropertyRelative("duration"), timing?.duration ?? 0f);
             SetFloat(slot.FindPropertyRelative("frameRate"), timing?.frameRate ?? 0f);
             WriteArray(slot.FindPropertyRelative("remainingMeters"), timing?.remainingMeters ?? Array.Empty<float>(), SetFloat);
         });
-        WriteArray(player.FindProperty("runTurns"), turns, (slot, timing) =>
+        WriteArray(data.FindProperty("runTurns"), turns, (slot, timing) =>
         {
             var times = slot.FindPropertyRelative("angleTimes");
             if (!times.vector3Value.Equals(timing.angleTimes)) times.vector3Value = timing.angleTimes;
         });
-        WriteArray(player.FindProperty("injuryTimings"), injuries, (slot, timing) =>
+        WriteArray(data.FindProperty("injuryTimings"), injuries, (slot, timing) =>
         {
             SetFloat(slot.FindPropertyRelative("duration"), timing.duration);
             SetFloat(slot.FindPropertyRelative("lowPoseTime"), timing.lowPoseTime);
         });
+        bool changed = data.ApplyModifiedPropertiesWithoutUndo();
+        if (!tracks.Apply(settings) && !changed) return;
+        EditorUtility.SetDirty(settings);
+        if (EditorUtility.IsPersistent(settings)) AssetDatabase.SaveAssetIfDirty(settings);
     }
 
-    // 只登记实际变化，避免保存预制体反复触发导入。
+    // 只登记实际变化，避免保存标定资源反复触发导入。
     private static void WriteArray<T>(SerializedProperty slots, T[] values, Action<SerializedProperty, T> write)
     {
         if (slots.arraySize != values.Length) slots.arraySize = values.Length;
@@ -276,75 +280,123 @@ internal sealed class CharacterControllerBindings
         curve.keys.All(key => key.value == value && key.inTangent == 0f && key.outTangent == 0f);
 }
 
-// 同一轮刷新内共用解析结果，包括失败结果。模型组件与序列化覆盖仍按角色核对。
+// 先逐个核对实例绑定，再按标定资源烘焙一次。禁止不同控制器先后覆盖同一份轨迹和时序。
 [InitializeOnLoad]
 internal sealed class CharacterGaitBuildCheck : IPreprocessBuildWithReport, IProcessSceneWithReport
 {
-    private static readonly string[] PlayerPrefabs =
-    {
-        "5e247c19a142f674d9455fcb1a949e31", "b7fc254e7ade60b45812275b2ffd5fe2"
-    };
+    private static readonly string[] AssetRoots = { "Assets" };
+    private static readonly Dictionary<CharacterAnimationSet, AnimatorController> BuildSources = new();
 
-    private static bool Refresh(IEnumerable<Player> players)
+    private static IEnumerable<T> AssetsOfType<T>(string filter) where T : UnityEngine.Object =>
+        AssetDatabase.FindAssets(filter, AssetRoots).Select(AssetDatabase.GUIDToAssetPath)
+            .Select(path => AssetDatabase.LoadAssetAtPath<T>(path)).Where(asset => asset);
+
+    private static IEnumerable<Player> Prefabs()
     {
-        var cache = new Dictionary<AnimatorController, Lazy<CharacterControllerBindings>>();
-        bool valid = true;
-        foreach (var player in players)
+        foreach (var root in AssetsOfType<GameObject>("t:Prefab"))
         {
-            if (!player)
-            {
-                valid = false;
-                continue;
-            }
+            if (!root.TryGetComponent<Player>(out var player)) continue;
+            // 只豁免明确标为基底的资产。不能用缺少 Animator 过滤损坏的角色或场景实例。
+            if (PrefabUtility.GetPrefabAssetType(root) == PrefabAssetType.Regular &&
+                AssetDatabase.GetLabels(root).Contains("CharacterBase")) continue;
+            yield return player;
+        }
+    }
+
+    // 先保存来源，再核对继承的外观引用，避免给敌人写入多余覆盖。
+    private static int Depth(Player player)
+    {
+        int depth = 0;
+        while ((player = PrefabUtility.GetCorrespondingObjectFromSource(player))) depth++;
+        return depth;
+    }
+
+    private static bool Refresh(IEnumerable<Player> extra = null, bool building = false)
+    {
+        var sources = building ? BuildSources : new Dictionary<CharacterAnimationSet, AnimatorController>();
+        sources.Clear();
+        bool valid = true;
+        foreach (var player in Prefabs().OrderBy(Depth))
+        {
             try
             {
-                using var serialized = new SerializedObject(player);
-                var animator = serialized.FindProperty("modelAnimator").objectReferenceValue as Animator;
-                var settings = serialized.FindProperty("gaitSettings").objectReferenceValue as CharacterAnimationSet;
-                if (!animator || !(animator.runtimeAnimatorController is AnimatorController controller))
-                    throw new InvalidOperationException("模型缺少可解析的 Animator Controller。");
-                if (!animator.GetComponent<FootSupportChannels>()) throw new InvalidOperationException("模型 Animator 缺少双脚支撑通道。");
-                if (!settings) throw new InvalidOperationException("角色缺少步态速度标定。");
-                settings.ValidateBindings();
-                if (!cache.TryGetValue(controller, out var binding))
+                var (controller, settings) = CharacterPrefabBindings.Check(player);
+                if (sources.TryGetValue(settings, out var other))
                 {
-                    binding = new Lazy<CharacterControllerBindings>(() => new CharacterControllerBindings(controller, settings));
-                    cache.Add(controller, binding);
+                    if (!other || other == controller) continue;
+                    // 本组停止写入，其他使用独立标定资源的角色仍可更新。
+                    sources[settings] = null;
+                    throw new InvalidOperationException($"{other.name} 和 {controller.name} 不能共用 {settings.name}，请分别指定标定资源。");
                 }
-                binding.Value.Apply(serialized, settings);
-                if (!serialized.ApplyModifiedPropertiesWithoutUndo() || !EditorUtility.IsPersistent(player)) continue;
-                PrefabUtility.SavePrefabAsset(player.transform.root.gameObject, out bool saved);
-                if (!saved) throw new InvalidOperationException("无法保存预制体。");
+                sources[settings] = controller;
             }
             catch (Exception error)
             {
-                Debug.LogError($"{player.name} 动画标定失败：{error.Message}", player);
+                Debug.LogError($"{player.name} 角色绑定失败：{error.Message}", player);
+                valid = false;
+            }
+        }
+
+        // 删除玩家或 Player 组件后，仅扫描组件会漏掉已经断开的选角引用。
+        foreach (var lobby in AssetsOfType<LobbyAssets>("t:LobbyAssets"))
+            if (!lobby.HasModels)
+            {
+                Debug.LogError($"{lobby.name} 的角色登记或外观无效。", lobby);
+                valid = false;
+            }
+
+        if (extra != null && !CheckInstances(extra, sources)) valid = false;
+        foreach (var pair in sources)
+        {
+            if (!pair.Value) continue;
+            try
+            {
+                pair.Key.ValidateBindings();
+                new CharacterControllerBindings(pair.Value, pair.Key).Apply(pair.Key);
+            }
+            catch (Exception error)
+            {
+                Debug.LogError($"{pair.Key.name} 动画标定失败：{error.Message}", pair.Key);
                 valid = false;
             }
         }
         return valid;
     }
 
-    private static IEnumerable<Player> Prefabs()
+    // 场景只消费预制体已经登记的组合。编辑器运行和打包遵循相同的覆盖规则。
+    private static bool CheckInstances(IEnumerable<Player> players, Dictionary<CharacterAnimationSet, AnimatorController> sources)
     {
-        foreach (var guid in PlayerPrefabs)
+        bool valid = true;
+        foreach (var player in players)
         {
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(guid));
-            var player = prefab ? prefab.GetComponent<Player>() : null;
-            if (!player) Debug.LogError($"找不到玩家预制体 {guid} 或其 Player 组件。");
-            yield return player;
+            try
+            {
+                var (controller, settings) = CharacterPrefabBindings.Check(player);
+                if (sources.TryGetValue(settings, out var expected) && !expected) continue;
+                if (controller != expected)
+                    throw new InvalidOperationException("场景覆盖与预制体烘焙的控制器或标定资源不一致。");
+            }
+            catch (Exception error)
+            {
+                Debug.LogError($"{player.name} 场景绑定失败：{error.Message}", player);
+                valid = false;
+            }
         }
+        return valid;
     }
 
-    // 包含尚未激活的角色，防止后续启用时使用旧缓存。
     private static IEnumerable<Player> InScene(Scene scene) => scene.isLoaded
         ? scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Player>(true))
         : Enumerable.Empty<Player>();
 
     [MenuItem("CONTEXT/Player/更新动画状态与步态")]
-    private static void RefreshSelected(MenuCommand command) => Refresh(new[] { (Player)command.context });
+    private static void RefreshSelected(MenuCommand command)
+    {
+        var player = (Player)command.context;
+        Refresh(EditorUtility.IsPersistent(player) ? null : new[] { player });
+    }
 
-    // 合并同一批保存和导入，等派生曲线可读后再刷新。
+    // 合并保存和导入事件。模型、外观、公共 Rig 和角色变体都会影响最终绑定。
     internal static void ScheduleRefresh(IEnumerable<string> paths, bool reload = false)
     {
         if (!reload && !paths.Any(IsBindingAsset)) return;
@@ -358,13 +410,16 @@ internal sealed class CharacterGaitBuildCheck : IPreprocessBuildWithReport, IPro
         path.EndsWith(".supportclip", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".riflepose", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".bodymotion", StringComparison.OrdinalIgnoreCase) ||
-        path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) &&
-            PlayerPrefabs.Any(guid => path == AssetDatabase.GUIDToAssetPath(guid));
+        path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase) &&
+            (AssetDatabase.GetMainAssetTypeAtPath(path) == typeof(CharacterAnimationSet) ||
+             AssetDatabase.GetMainAssetTypeAtPath(path) == typeof(LobbyAssets));
 
     private static void RefreshAfterImport()
     {
         if (!EditorApplication.isPlayingOrWillChangePlaymode && !BuildPipeline.isBuildingPlayer)
-            Refresh(Prefabs());
+            Refresh();
     }
 
     static CharacterGaitBuildCheck() => EditorApplication.playModeStateChanged += OnPlayModeChanged;
@@ -373,20 +428,20 @@ internal sealed class CharacterGaitBuildCheck : IPreprocessBuildWithReport, IPro
     {
         if (change != PlayModeStateChange.ExitingEditMode) return;
         var scenes = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt);
-        if (!Refresh(Prefabs().Concat(scenes.SelectMany(InScene)))) EditorApplication.isPlaying = false;
+        if (!Refresh(scenes.SelectMany(InScene))) EditorApplication.isPlaying = false;
     }
 
     public int callbackOrder => 0;
 
     public void OnPreprocessBuild(BuildReport report)
     {
-        if (!Refresh(Prefabs())) throw new BuildFailedException("项目玩家的步态绑定无效，详见控制台。");
+        if (!Refresh(building: true)) throw new BuildFailedException("角色或动画绑定无效，详见控制台。");
     }
 
     public void OnProcessScene(Scene scene, BuildReport report)
     {
-        if (report != null && !Refresh(InScene(scene)))
-            throw new BuildFailedException($"{scene.path} 的角色步态绑定无效，详见控制台。");
+        if (report != null && !CheckInstances(InScene(scene), BuildSources))
+            throw new BuildFailedException($"{scene.path} 的角色绑定无效，详见控制台。");
     }
 }
 

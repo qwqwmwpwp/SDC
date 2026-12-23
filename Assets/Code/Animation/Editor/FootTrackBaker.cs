@@ -27,12 +27,12 @@ internal sealed class FootTrackBaker
         tracks[(int)motion] = points?.Length == Intervals + 1 ? points : Sample(clip, left, right);
     }
 
-    internal void Apply(CharacterAnimationSet settings)
+    // 由控制器绑定工具将轨迹与其他时序一并保存。
+    internal bool Apply(CharacterAnimationSet settings)
     {
-        if (settings.HasFootTracks(revision) && Matches(settings)) return;
+        if (settings.HasFootTracks(revision) && Matches(settings)) return false;
         settings.ReplaceFootTracks(revision, tracks);
-        EditorUtility.SetDirty(settings);
-        if (EditorUtility.IsPersistent(settings)) AssetDatabase.SaveAssetIfDirty(settings);
+        return true;
     }
 
     // 同版本也要识别可选动作失效或恢复，避免误用上一次的轨迹。

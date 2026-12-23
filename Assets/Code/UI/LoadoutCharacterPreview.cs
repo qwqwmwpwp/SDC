@@ -9,12 +9,8 @@ using UnityEngine.UI;
 [DefaultExecutionOrder(110)]
 public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
 {
-    [Header("角色与动作")]
-    [SerializeField] private GameObject model;
-    [SerializeField] private MonoBehaviour secondaryMotion;
-    [SerializeField] private string modelName;
-    [SerializeField] private AnimationClip idle;
     [Header("战斗背包展示")]
+    [SerializeField] private AnimationClip idle;
     [SerializeField] private GameObject viewRoot;
     [SerializeField] private RawImage image;
     [SerializeField] private TMP_Text characterName;
@@ -37,11 +33,19 @@ public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
         role = equipment.Role;
         layout = GetComponentInParent<LoadoutTemplateUI>();
         health = equipment.GetComponent<CharacterHealth>();
-        characterName.text = modelName;
         if (portrait == null)
         {
+            // 重连时沿用已入场角色的外观，当前本机档案可能已切换选角。
+            var appearance = equipment.TryGetComponent<Player>(out var player) ? player.Appearance : null;
+            if (!appearance || appearance.gameObject.scene.IsValid() || !appearance.IsValid || !idle)
+            {
+                Debug.LogError("背包预览缺少有效的角色外观或待机动作。", this);
+                viewRoot.SetActive(false);
+                return;
+            }
+            characterName.text = appearance.DisplayName;
             var size = image.rectTransform.rect.size;
-            portrait = new LoadoutPortrait(gameObject.scene, model, idle, secondaryMotion, size.x / size.y);
+            portrait = new LoadoutPortrait(gameObject.scene, appearance, idle, size.x / size.y);
             image.texture = portrait.Texture;
             image.enabled = true;
         }

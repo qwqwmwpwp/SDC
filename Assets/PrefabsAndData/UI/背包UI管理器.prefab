@@ -691,9 +691,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0cc7d7d319b7479da57f2a2551770b22, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  model: {fileID: 919132149155446097, guid: b77e3d17f175f794bba3dc0a36f28036, type: 3}
-  secondaryMotion: {fileID: 0}
-  modelName: "\u9ED8\u8BA4\u89D2\u8272"
   idle: {fileID: -3779505828834793213, guid: a373bca41612469ea1f955c257481af2, type: 3}
   viewRoot: {fileID: 2054049503608045443}
   image: {fileID: 7111598676532422929}
