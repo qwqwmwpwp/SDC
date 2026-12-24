@@ -38,6 +38,14 @@ internal sealed class CharacterWeaponExecution : IShotPath
     private Ray sight;
     internal bool AwaitingShoulder => pending.gun != null && frame < 0;
 
+    // 相机在帧末读取最终姿态，不提前消耗扳机或枪械操作资格。
+    internal bool IsMuzzleBlocked()
+    {
+        if (!pose.IsShouldered || !AllowsWeapon || !mount || !mount.TryCaptureShot(out var origin)) return false;
+        emitter ??= new WeaponEmitter();
+        return emitter.IsMuzzleBlocked(actor.gameObject.scene.GetPhysicsScene(), origin, actor.transform, actor.Faction);
+    }
+
     // 绑定角色已有的视角、装备、姿态与可选同步端。
     internal CharacterWeaponExecution(Player actor, CharacterInputControl controls,
         CharacterEquipment equipment, CharacterHealth health, CharacterPoseState pose, ICharacterSync sync, CharacterView view)
@@ -87,6 +95,7 @@ internal sealed class CharacterWeaponExecution : IShotPath
         ClearPending();
         if (!view.TryGetShotSight(originalTrigger, out sight) || !token.IsRunning ||
             !AllowsAction(action) || !equipment.TryCaptureShot(action.ItemId, out var origin) ||
+            !ShotAim.MuzzleInFront(origin.Muzzle.position - origin.Shoulder, sight.direction) ||
             !Submit(action, origin, this, null, sustained, out var shot, out recoveryEnd)) return false;
         if (!token.IsRunning) return true;
         // 已经完成扣弹与结算，反馈异常不应影响本次成功回执和后续规划。

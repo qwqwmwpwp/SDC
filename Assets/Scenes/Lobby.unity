@@ -168,6 +168,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   lobby: {fileID: 11400000, guid: f96d5a58d0ec4035ae1298232a5a9d74, type: 2}
   lobbyCamera: {fileID: 2000}
+  enemyPrefab: {fileID: 740000103, guid: a238b7b865b34bbc997c94c7c5d0d58a, type: 3}
   maxPlayers: 8
   motionRate: 25
   defaultMap: SampleScene

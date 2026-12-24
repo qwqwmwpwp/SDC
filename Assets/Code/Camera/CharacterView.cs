@@ -6,16 +6,18 @@ internal readonly struct ViewIntent
     internal readonly bool Local;
     internal readonly ShoulderCameraRig Shoulder;
     internal readonly Vector2 Angles;
+    internal readonly bool SwapShoulder;
     internal readonly Vector3? Point;
     internal readonly Ray? Sight;
     internal bool HasValue => Local || Point.HasValue || Sight.HasValue;
 
     // 玩家提供本轮预读的镜头角度，未绑定肩视角时沿用主摄像机。
-    internal ViewIntent(ShoulderCameraRig shoulder, Vector2 angles) : this()
+    internal ViewIntent(ShoulderCameraRig shoulder, Vector2 angles, bool swapShoulder) : this()
     {
         Local = true;
         Shoulder = shoulder;
         Angles = angles;
+        SwapShoulder = swapShoulder;
     }
 
     // AI 提供观察目标和仍获准的世界观察线。
@@ -68,6 +70,7 @@ internal sealed class CharacterView
     {
         bool needsPoint = mount && mount.NeedsAimPoint;
         Vector3? point = null;
+        Vector3 aimSight = default;
         Vector3 direction = AimDirection;
         foreach (var (pipeline, intent) in input.Views)
         {
@@ -77,22 +80,37 @@ internal sealed class CharacterView
             if (intent.Local)
             {
                 var shoulder = intent.Shoulder;
-                if (shoulder && shoulder.isActiveAndEnabled) shoulder.RefreshView(aimCamera, intent.Angles);
+                if (shoulder && shoulder.isActiveAndEnabled)
+                    shoulder.RefreshView(aimCamera, intent.Angles, intent.SwapShoulder);
                 if (!token.IsRunning || sourceVersion != input.SourceVersion) return;
                 Camera camera = shoulder && shoulder.isActiveAndEnabled ? shoulder.OutputCamera : Camera.main;
-                if (camera) direction = camera.transform.forward;
+                if (!camera)
+                {
+                    point = null;
+                    continue;
+                }
+                direction = camera.transform.forward;
                 if (!needsPoint && !needsSight) continue;
+                // 举枪和开火共享同一条画面中心线。帧末仍按最终枪口和受击区重查阻挡。
+                Ray center = camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
                 if (needsPoint)
-                    point = camera ? (reticle ??= new ReticleTarget()).Resolve(camera, root) : (Vector3?)null;
-                if (needsSight && camera) line = camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+                {
+                    aimSight = center.direction;
+                    point = (reticle ??= new ReticleTarget()).Resolve(center, camera.farClipPlane - camera.nearClipPlane, root);
+                }
+                if (needsSight) line = center;
             }
-            else if (needsPoint) point = intent.Point;
+            else if (needsPoint)
+            {
+                point = intent.Point;
+                aimSight = intent.Sight?.direction ?? default;
+            }
             if (!needsSight || !line.HasValue) continue;
             source = pipeline;
             sight = line.Value;
             feedback = intent.Shoulder;
         }
-        if (needsPoint && mount) mount.SetAimPoint(point);
+        if (needsPoint && mount) mount.SetAimPoint(point, aimSight);
         AimDirection = direction;
         captured = token;
     }

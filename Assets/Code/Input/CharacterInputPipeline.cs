@@ -8,13 +8,16 @@ internal readonly struct CharacterInputSetup
     internal readonly bool Local, AllowsAI;
     internal readonly ShoulderCameraRig Camera;
     internal readonly IReadOnlyList<Player> Actors;
+    internal readonly Transform[] PatrolPoints;
 
-    internal CharacterInputSetup(bool local, bool allowsAI, ShoulderCameraRig camera, IReadOnlyList<Player> actors)
+    internal CharacterInputSetup(bool local, bool allowsAI, ShoulderCameraRig camera, IReadOnlyList<Player> actors,
+        Transform[] patrolPoints)
     {
         Local = local;
         AllowsAI = allowsAI;
         Camera = camera;
         Actors = actors;
+        PatrolPoints = patrolPoints;
     }
 }
 

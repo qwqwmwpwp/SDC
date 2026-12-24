@@ -12,9 +12,6 @@ EditorBuildSettings:
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
   - enabled: 1
-    path: Assets/Scenes/SampleScene_照小兔.unity
-    guid: 4d0a9393a64f4e958b63bd21a583f9fe
-  - enabled: 1
     path: Assets/Scenes/Factory_Buildings.unity
     guid: a86f0a410fd72064885fe056fb65384d
   m_configObjects: {}

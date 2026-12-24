@@ -139,11 +139,16 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     }
 
     // 只有装备提供瞄准轴且输入管线提供有效世界目标时才施加瞄准修正。
-    internal void SetAimPoint(Vector3? point)
+    internal void SetAimPoint(Vector3? point, Vector3 sight = default)
     {
         if (!aim) return;
         aim.data.targetWeight = NeedsAimPoint && point.HasValue ? aimInfluence : 0f;
-        if (point.HasValue) aim.data.worldTarget = point.Value;
+        if (aim.data.targetWeight <= 0f) return;
+        aim.data.worldTarget = point.Value;
+        aim.data.worldSight = sight;
+        // 动画求值前只取武器自身的标定长度。枪口配件可替换，不缓存上一把枪的长度或朝向。
+        Transform muzzle = sight.sqrMagnitude > 0f && equipped.ShotView ? equipped.ShotView.Muzzle : null;
+        aim.data.barrelLength = muzzle ? Vector3.Distance(muzzle.position, equipped.AimAxis.position) : 0f;
     }
 
     // 两个约束目标必须常驻于此挂点下，以同一局部空间跟随本帧的上身姿态。

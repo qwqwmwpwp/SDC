@@ -37,11 +37,12 @@ internal sealed class LocalProfile : IDisposable
     internal float Sensitivity => data.sensitivity;
     internal string Notice { get; private set; }
 
-    internal LocalProfile(LobbyAssets assets, Transform parent, byte sceneModel)
+    internal LocalProfile(LobbyAssets assets, Transform parent)
     {
         Assets = assets;
-        // 大厅只克隆装备数据根，无需加载地图和实例化可操控角色。
-        var template = assets.Model(sceneModel).GetComponent<CharacterEquipment>().Role;
+        // 所有地图共用大厅整备模板。已有档案保留所选角色和库存，新档才使用默认角色。
+        const byte defaultModel = 0;
+        var template = assets.Model(defaultModel).GetComponent<CharacterEquipment>().Role;
         LoadoutKit kit = null;
         foreach (string source in new[] { path, path + ".bak" })
         {
@@ -70,7 +71,7 @@ internal sealed class LocalProfile : IDisposable
             data = new SaveData
             {
                 nickname = "乘员" + Guid.NewGuid().ToString("N").Substring(0, 5),
-                model = sceneModel, quality = QualitySettings.GetQualityLevel()
+                model = defaultModel, quality = QualitySettings.GetQualityLevel()
             };
             if (readOnly) Notice = "存档无法读取，本次使用临时装备，原文件已保留。";
         }

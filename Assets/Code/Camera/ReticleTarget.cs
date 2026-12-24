@@ -6,12 +6,10 @@ internal sealed class ReticleTarget
 {
     private readonly CharacterRaycast raycast = new CharacterRaycast();
 
-    // 过滤当前角色和所装备模型的所有子碰撞体，未命中时沿观察线取远点。
-    internal Vector3 Resolve(Camera view, Transform character)
+    // 这里只提供真实接触点。等动画流拿到本帧胸口和枪托位置，再决定是否汇聚。
+    internal Vector3 Resolve(in Ray ray, float distance, Transform character)
     {
-        Ray ray = view.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-        float distance = view.farClipPlane - view.nearClipPlane;
-        return raycast.TryFindHit(character.gameObject.scene.GetPhysicsScene(), ray, distance, character, out RaycastHit nearest)
-            ? nearest.point : ray.GetPoint(distance);
+        return raycast.TryFindHit(character.gameObject.scene.GetPhysicsScene(), ray, distance, character, out var hit)
+            ? hit.point : ray.GetPoint(distance);
     }
 }

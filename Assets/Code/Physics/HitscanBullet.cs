@@ -28,7 +28,7 @@ internal readonly struct HitscanBullet
             return false;
 
         if (!hit.collider.TryGetComponent(out CharacterHurtbox box) || !box.Owner ||
-            !box.isActiveAndEnabled || box.Owner.Faction == faction)
+            !box.isActiveAndEnabled || box.Owner.Faction == faction || !path.AllowsContact(hit.point, shot.SpreadDegrees))
             return false;
 
         impact = new BulletImpact(box, shooter, shot, pellet, hit.point, incoming);
@@ -68,8 +68,10 @@ internal readonly struct BulletPath
     private readonly CharacterRaycast query;
     private readonly Transform shooter;
     private readonly Vector3 muzzle;
-    private readonly float range;
+    private readonly float range, divergence;
     private readonly RaycastHit? muzzleBlock;
+    private readonly Vector3 blockedDirection;
+    internal RaycastHit? MuzzleBlock => muzzleBlock;
     internal readonly Vector3 Forward;
 
     // 在当帧姿态上一次确定肩部到枪口的遮挡，以及从枪口观察到的准星方向。
@@ -81,13 +83,15 @@ internal readonly struct BulletPath
         this.shooter = shooter;
         this.range = range;
         muzzle = origin.position;
+        divergence = 0f;
+        blockedDirection = default;
         Physics.SyncTransforms();
-        Vector3 barrel = muzzle - shoulder;
-        if (barrel.sqrMagnitude > 0f && query.TryFindHit(scene, new Ray(shoulder, barrel), barrel.magnitude,
-                shooter, out RaycastHit obstruction))
+        if (query.TryFindMuzzleBlock(scene, shoulder, muzzle, shooter, out var obstruction))
         {
+            // 受阻时胸口到枪口的接触优先。侧向贴身阻挡不把整发上报方向也扭向侧面。
             muzzleBlock = obstruction;
-            Forward = barrel.normalized;
+            blockedDirection = (muzzle - shoulder).normalized;
+            Forward = ShotAim.AllowsDirection(sight.direction, blockedDirection) ? blockedDirection : sight.direction;
             return;
         }
 
@@ -97,9 +101,20 @@ internal readonly struct BulletPath
         float distance = range + Vector3.Distance(sight.origin, muzzle);
         Vector3 aim = query.TryFindHit(scene, sight, distance, shooter, out RaycastHit hit)
             ? hit.point : sight.GetPoint(distance);
+        // 帧末按最终枪口重查。目标已落到枪口后方时，从实际枪口沿视线平行出膛。
         Vector3 delta = aim - muzzle;
-        if (Vector3.Dot(delta, Forward) > 0.001f)
-            Forward = delta.normalized;
+        Forward = Vector3.Dot(delta, Forward) > 0.001f
+            ? ShotAim.Resolve(sight.direction, aim - shoulder, delta) : sight.direction;
+        divergence = ShotAim.Divergence(Forward, sight.direction);
+    }
+
+    // 散布弹可能错过准星近点后飞得更远，按最终接触距离复核。贴身阻挡由实际枪管段决定。
+    internal bool AllowsContact(Vector3 point, float spreadDegrees)
+    {
+        Vector3 delta = point - muzzle;
+        float distance = delta.magnitude;
+        return distance <= range + 0.01f && (muzzleBlock.HasValue ||
+            ShotAim.AllowsContact(divergence, distance, Forward, delta.normalized, ShotAim.SpreadDot(spreadDegrees)));
     }
 
     // 枪口受阻时返回真实阻挡方向，否则查询本颗子弹的散布轨迹。
@@ -108,7 +123,7 @@ internal readonly struct BulletPath
         if (muzzleBlock.HasValue)
         {
             hit = muzzleBlock.Value;
-            incoming = Forward;
+            incoming = blockedDirection;
             return true;
         }
         incoming = direction;

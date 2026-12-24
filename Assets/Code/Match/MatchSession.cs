@@ -11,6 +11,7 @@ public sealed class MatchSession : MonoBehaviour
 {
     [SerializeField] private LobbyAssets lobby;
     [SerializeField] private GameObject lobbyCamera;
+    [SerializeField] private EnemyInputPipeline enemyPrefab;
     [SerializeField] private string defaultMap = "SampleScene";
     [SerializeField, Range(2, 32)] private int maxPlayers = 8;
     [SerializeField, Range(10, 50)] private int motionRate = 25;
@@ -73,14 +74,8 @@ public sealed class MatchSession : MonoBehaviour
         }
         active = this;
         var preview = Battlefield.Find(SceneManager.GetActiveScene());
-        if (preview && !lobby.ValidModel(preview.DefaultModel))
-        {
-            Debug.LogError("战场预览指定的角色未在大厅登记。", this);
-            enabled = false;
-            return;
-        }
         if (preview) defaultMap = preview.gameObject.scene.name;
-        Profile = new LocalProfile(lobby, transform, preview ? preview.DefaultModel : (byte)0);
+        Profile = new LocalProfile(lobby, transform);
         panel = new MatchPanel(this, lobby);
         lobbyCamera.SetActive(!preview);
         panel.Home();
@@ -239,13 +234,18 @@ public sealed class MatchSession : MonoBehaviour
         };
     }
 
-    // 只有场景、模板和观察者均可用，才允许主机向本机发送出生和库存快照。
+    // 先切换活动场景，让本局创建的节点随战场卸载。初始化成功后才报告就绪。
     private void MapReady(Scene scene)
     {
         battle = Battlefield.Find(scene);
+        if (!enemyPrefab || !enemyPrefab.TryGetComponent(out Player enemy))
+        {
+            Exit("大厅缺少有效的敌人预制体");
+            return;
+        }
         // 编辑器直接从战场启动时它已经是活动场景，重复设为活动场景会返回 false。
-        if (!battle || !battle.Initialize(lobby.Model, Profile.Sensitivity, online?.IsServer ?? true) ||
-            (SceneManager.GetActiveScene() != scene && !SceneManager.SetActiveScene(scene)))
+        if (!battle || (SceneManager.GetActiveScene() != scene && !SceneManager.SetActiveScene(scene)) ||
+            !battle.Initialize(lobby.Model, enemy, Profile.Sensitivity, online?.IsServer ?? true))
         {
             Exit("地图缺少可用的战场入口");
             return;

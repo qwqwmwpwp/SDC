@@ -15,6 +15,15 @@ internal sealed class CharacterRaycast
         hurtLayer = LayerMask.NameToLayer("CharacterHurtbox");
     }
 
+    // 开火、主机复核和准星提示按同一段胸口到枪口的线查阻挡。同步时机由调用方决定。
+    internal bool TryFindMuzzleBlock(PhysicsScene scene, Vector3 shoulder, Vector3 muzzle, Transform shooter,
+        out RaycastHit hit)
+    {
+        hit = default;
+        Vector3 barrel = muzzle - shoulder;
+        return barrel.sqrMagnitude > 0f && TryFindHit(scene, new Ray(shoulder, barrel), barrel.magnitude, shooter, out hit);
+    }
+
     // 先尝试首个接触，遇到自身或无关触发器时在所有候选中选择最近有效表面。
     internal bool TryFindHit(PhysicsScene scene, Ray ray, float maxDistance, Transform character, out RaycastHit nearest)
     {

@@ -11,6 +11,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
     private InputActionMap map;
     private InputAction move;
     private InputAction look;
+    private InputAction swapShoulder;
     private InputAction aim;
     private InputAction walk;
     private InputAction fire;
@@ -36,6 +37,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         map = actions ? actions.FindActionMap("Player")?.Clone() : null;
         move = map?.FindAction("Move");
         look = map?.FindAction("Look");
+        swapShoulder = map?.FindAction("SwapShoulder");
         aim = map?.FindAction("Aim");
         walk = map?.FindAction("Walk");
         fire = map?.FindAction("Attack");
@@ -94,7 +96,7 @@ public sealed class PlayerInputPipeline : CharacterInputPipeline
         Vector3 forward = camera
             ? camera.ReadLook(browsing ? Vector2.zero : look.ReadValue<Vector2>(), out angles)
             : ReadCameraForward(characterForward);
-        View = new ViewIntent(camera, angles);
+        View = new ViewIntent(camera, angles, !browsing && swapShoulder?.WasPressedThisFrame() == true);
         Vector2 axis = move.ReadValue<Vector2>();
         Vector3 right = Vector3.Cross(Vector3.up, forward);
         frame.MoveDirection = Vector3.ClampMagnitude(right * axis.x + forward * axis.y, 1f);

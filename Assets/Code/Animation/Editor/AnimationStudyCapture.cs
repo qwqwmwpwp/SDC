@@ -147,6 +147,7 @@ internal sealed class AnimationStudyCapture : IDisposable
             var renderer = renderers[i];
             var skin = renderer as SkinnedMeshRenderer;
             var mesh = MeshOf(renderer);
+            // 逐帧比较场上实际绑定，只在写入录像资源编号时还原镜头材质副本。
             var shared = renderer.sharedMaterials;
             var rootBone = skin ? skin.rootBone : null;
             var bones = skin ? skin.bones : Array.Empty<Transform>();
@@ -156,7 +157,7 @@ internal sealed class AnimationStudyCapture : IDisposable
                 node = Node(renderer.transform), skinned = skin != null,
                 rootBone = Node(rootBone), bones = Array.ConvertAll(bones, Node),
                 shapeCount = skin && mesh ? mesh.blendShapeCount : 0,
-                mesh = Asset(mesh), materials = Array.ConvertAll(shared, Asset)
+                mesh = Asset(mesh), materials = Array.ConvertAll(shared, m => Asset(CharacterCameraFade.OriginalMaterial(m)))
             };
         }
         layout.nodes = new string[nodes.Count];

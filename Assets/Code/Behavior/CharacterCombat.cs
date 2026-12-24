@@ -89,6 +89,10 @@ internal sealed class CharacterCombat
 
     internal bool PrepareSight(bool presented) => execution.PrepareSight(presented);
 
+    // 主动瞄准和直接开火都可能抵肩，切枪、换弹、撤销输入时及时收起提示。
+    internal bool IsMuzzleBlocked() => (actor.UsesAimCamera || attack.IsAttacking) && !attack.Reloading &&
+        !input.ActionRevoked && WeaponChangedFrame != Time.frameCount && execution.IsMuzzleBlocked();
+
     internal void CommitLocal(FrameToken token)
     {
         if (actor.DrivesActions && actor.CanUseWeapon) attack.CommitLocal(token);

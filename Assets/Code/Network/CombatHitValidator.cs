@@ -27,8 +27,8 @@ internal sealed class CombatHitValidator
 
         Vector3 barrel = request.Muzzle - pose.Shoulder;
         float muzzleMargin = 1.1f + Mathf.Max(0f, 0.5f - facing) * 0.65f;
-        return Vector3.Dot(barrel, request.Sight) > -0.1f &&
-            Vector3.Dot(request.Sight, request.Forward) >= 0.4f &&
+        return ShotAim.MuzzleInFront(barrel, request.Sight) &&
+            ShotAim.AllowsDirection(request.Sight, request.Forward) &&
             Vector3.Distance(request.Muzzle, pose.Muzzle.position) <= muzzleMargin &&
             barrel.magnitude <= Vector3.Distance(pose.Muzzle.position, pose.Shoulder) + 0.7f;
     }
@@ -46,12 +46,10 @@ internal sealed class CombatHitValidator
         Transform source = shooter.transform;
         PhysicsScene scene = source.gameObject.scene.GetPhysicsScene();
         Vector3 barrel = request.Muzzle - pose.Shoulder;
-        RaycastHit obstruction = default;
-        bool blocked = barrel.sqrMagnitude > 0f && query.TryFindHit(scene, new Ray(pose.Shoulder, barrel),
-            barrel.magnitude, source, out obstruction);
+        bool blocked = query.TryFindMuzzleBlock(scene, pose.Shoulder, request.Muzzle, source, out var obstruction);
         // 只约束弹丸落在真实武器的散布锥内，不重新抽样，也不要求当前骨骼重现历史姿态。
-        float minDot = Mathf.Cos((shot.SpreadDegrees + 0.5f) * Mathf.Deg2Rad);
-        float divergence = Vector3.Cross(request.Forward, request.Sight).magnitude;
+        float minDot = ShotAim.SpreadDot(shot.SpreadDegrees);
+        float divergence = ShotAim.Divergence(request.Forward, request.Sight);
         double maxAge = System.Math.Clamp(age + 0.18, MotionSync.IdleInterval, MotionSync.ShotHistoryWindow);
         CharacterHealth previous = null;
         for (int i = 0; i < request.Pellets.Length; i++)
@@ -77,8 +75,7 @@ internal sealed class CombatHitValidator
             else
             {
                 // 枪口与肩视角有横向偏移，近处可有较大夹角，远处仍应接近同一瞄准线。
-                if (divergence * distance > 1.25f + 0.03f * distance ||
-                    distance < 0.0001f || Vector3.Dot(request.Forward, direction) < minDot) continue;
+                if (!ShotAim.AllowsContact(divergence, distance, request.Forward, direction, minDot)) continue;
                 if (query.TryFindHit(scene, new Ray(request.Muzzle, direction), distance, source, out var hit) &&
                     !BelongsTo(hit, health)) continue;
             }

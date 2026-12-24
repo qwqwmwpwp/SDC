@@ -12,7 +12,8 @@ public struct WeaponAimData : IAnimationJobData
 {
     public Transform chest, mount;
     [SyncSceneToStream] public Transform axis;
-    [SyncSceneToStream, HideInInspector] public Vector3 worldTarget;
+    [SyncSceneToStream, HideInInspector] public Vector3 worldTarget, worldSight;
+    [SyncSceneToStream, HideInInspector] public float barrelLength;
     [SyncSceneToStream, HideInInspector] public float shoulderWeight, targetWeight, recoil;
     [SyncSceneToStream, Range(0f, 1f)] public float pitchShare, yawShare;
     [SyncSceneToStream, Range(0f, 90f)] public float maxChestYaw;
@@ -42,7 +43,8 @@ public struct WeaponAimJob : IWeightedAnimationJob
 {
     public ReadWriteTransformHandle chest, mount;
     public ReadOnlyTransformHandle axis;
-    public Vector3Property target;
+    public Vector3Property target, sight;
+    public FloatProperty barrelLength;
     public FloatProperty pitchShare, yawShare, maxChestYaw, chestYawSpeed, lowPitch, lowDrop;
     public FloatProperty shoulderWeight, targetWeight, recoil;
     private float chestYaw;
@@ -72,22 +74,24 @@ public struct WeaponAimJob : IWeightedAnimationJob
     private void AimAtTarget(AnimationStream stream, float weight)
     {
         Vector3 point = target.Get(stream);
+        Vector3 view = sight.Get(stream);
+        Vector3 fromChest = point - chest.GetPosition(stream);
+        float length = barrelLength.Get(stream);
         axis.GetGlobalTR(stream, out Vector3 pivot, out Quaternion orientation);
-        Vector3 desired = point - pivot;
+        Vector3 desired = ShotAim.Resolve(view, fromChest, point - pivot, length);
         if (desired.sqrMagnitude < 1e-8f)
             return;
         Vector3 forward = orientation * Vector3.forward;
-        Quaternion torsoTurn = ChestTurn(stream, forward, desired.normalized, weight);
+        Quaternion torsoTurn = ChestTurn(stream, forward, desired, weight);
         chest.SetRotation(stream, torsoTurn * chest.GetRotation(stream));
 
         // 胸口已经带动武器，重新读取轴线，再围绕靠近枪托的标定点转动。
         axis.GetGlobalTR(stream, out pivot, out orientation);
-        desired = point - pivot;
-        if (desired.sqrMagnitude < 1e-8f)
+        Vector3 direction = ShotAim.Resolve(view, fromChest, point - pivot, length);
+        if (direction.sqrMagnitude < 1e-8f)
             return;
         // 枪轴当帧吃完胸部未承担的角差。急转穿过正后方时，保持枪身相对于竖直方向的侧倾。
         Vector3 current = orientation * Vector3.forward;
-        Vector3 direction = desired.normalized;
         Quaternion residual = Mathf.Abs(current.y) < 0.9999f && Mathf.Abs(direction.y) < 0.9999f
             ? Quaternion.LookRotation(direction) * Quaternion.Inverse(Quaternion.LookRotation(current))
             : Quaternion.FromToRotation(current, direction);
@@ -144,6 +148,9 @@ public sealed class WeaponAimBinder : AnimationJobBinder<WeaponAimJob, WeaponAim
             axis = ReadOnlyTransformHandle.Bind(animator, data.axis),
             target = Vector3Property.Bind(animator, component,
                 ConstraintsUtils.ConstructConstraintDataPropertyName(nameof(data.worldTarget))),
+            sight = Vector3Property.Bind(animator, component,
+                ConstraintsUtils.ConstructConstraintDataPropertyName(nameof(data.worldSight))),
+            barrelLength = BindFloat(animator, component, nameof(data.barrelLength)),
             shoulderWeight = BindFloat(animator, component, nameof(data.shoulderWeight)),
             targetWeight = BindFloat(animator, component, nameof(data.targetWeight)),
             recoil = BindFloat(animator, component, nameof(data.recoil)),

@@ -8,7 +8,6 @@ internal static class MatchCatalog
     internal static readonly (string Scene, string Name)[] Maps =
     {
         ("SampleScene", "训练场"),
-        ("SampleScene_照小兔", "训练场 · 照小兔"),
         ("Factory_Buildings", "工厂")
     };
 

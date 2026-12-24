@@ -75,7 +75,7 @@ internal sealed class CharacterInputControl
             {
                 // 初始 AI 只给敌人；显式接管允许主机的本机角色使用 AI，不给副本开放输入。
                 var binding = new CharacterInputSetup(owner.IsLocal || owner.ActorId == 0, owner.IsAuthority,
-                    setup.Camera, setup.Actors);
+                    setup.Camera, setup.Actors, setup.PatrolPoints);
                 if (!next.Bind(binding)) return false;
                 next.enabled = true;
                 if (!next.isActiveAndEnabled) return false;

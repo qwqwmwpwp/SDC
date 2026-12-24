@@ -7,6 +7,7 @@
 | 根节点前冲过远 | [运动目标](../Assets/Code/Behavior/MoveBehavior.cs)、[固定步制动](../Assets/Code/Behavior/MoveRules.cs)与[转向测量](Decisions.md#移动与转向) |
 | 根节点已停，脚仍滑动 | [移动动画](../Assets/Code/Animation/Locomotion/LocomotionAnimation.cs)的步幅、相位和跑停占比 |
 | 动作选对了，姿势或权重不对 | [播放提交](../Assets/Code/Animation/Playback/AnimationPlayback.cs)、[骨骼约束](../Assets/Code/Animation/Rig/CharacterRigPose.cs)与[资源绑定](../Assets/PrefabsAndData/README.md#动画标定与绑定) |
+| 近墙枪身反转、换配件后偏离目标 | [武器挂点](../Assets/Code/Animation/Rig/CharacterWeaponMount.cs)提供目标、视线和当前枪长。[武器约束](../Assets/Code/Animation/Rig/WeaponAimConstraint.cs)在躯干转动后重读枪托位置。实际接触查[帧末射击](../Assets/Code/Behavior/README.md#开火与换弹) |
 
 [Player.Present](../Assets/Code/Player.cs) 分开读取目标与实速。运动副本从 [MotionSync.Sample](../Assets/Code/Network/MotionSync.cs) 取插值观测，全身接管时改用行为输出的目标。各端通过 [CharacterAnimation](../Assets/Code/Animation/CharacterAnimation.cs) 本地选片和混合。预计停步距离沿用物理固定步的制动规则。
 
@@ -36,6 +37,7 @@
 
 1. 运行时打开 [Tools/SDC/动画流转研究](../Assets/Code/Animation/Editor/AnimationStudyWindow.cs)，选战场中生成的活动角色根节点和模型 Animator，点「开始录制」。复现问题后点「停止并保存」，在「录像目录」查找 `.poseclip`。默认位置是 `Application.persistentDataPath/AnimationStudies`。
 2. 编辑模式打开录像，用「上一处切换」「下一处切换」逐帧对照根节点、支撑脚和朝向。优先复查跑停再起步、掉头中瞄准和起步时被击倒。
-3. [采集器](../Assets/Code/Animation/Editor/AnimationStudyCapture.cs)记录根节点世界位姿、IK 后的骨骼局部姿势和渲染绑定。[预览器](../Assets/Code/Animation/Editor/AnimationStudyPreview.cs)直接还原姿势，仍依赖原网格和材质。[时间轴](../Assets/Code/Animation/Editor/AnimationStudyTimeline.cs)只推断切换，状态时间可能不同于外部采样时间。输入时刻与同帧命令需另查。
+3. [采集器](../Assets/Code/Animation/Editor/AnimationStudyCapture.cs)记录根节点世界位姿、IK 后的骨骼局部姿势和渲染绑定。逐帧比较场上的材质引用，重建录像布局时通过 `CharacterCameraFade.OriginalMaterial` 把渐隐副本还原为原材质的资源标识。[预览器](../Assets/Code/Animation/Editor/AnimationStudyPreview.cs)依赖原网格和材质，不能用姿势录像验证[战斗镜头的屏幕裁剪](Camera.md#沿画面定位)。
+4. [时间轴](../Assets/Code/Animation/Editor/AnimationStudyTimeline.cs)只推断切换，状态时间可能不同于外部采样时间。输入时刻与同帧命令需另查。
 
 长录像用临时文件缓存骨骼帧。评估开销时分开测多角色动画、录制写盘和停录压缩。

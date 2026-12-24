@@ -8,23 +8,30 @@ using UnityEngine.SceneManagement;
 internal enum MatchMode : byte { Offline, Coop, Versus, Mixed }
 internal enum RoomPhase : byte { Waiting, Loading, Synchronizing, Playing }
 
-// 每张地图独立维护角色、地面库存和观察者。运行时玩家始终从所选角色预制体生成。
+// 地图只保存出生位置和巡逻路线。角色资源由对局提供，实例与地面库存随战场释放。
 [DisallowMultipleComponent, DefaultExecutionOrder(20)]
 public sealed class Battlefield : MonoBehaviour
 {
-    [SerializeField] private Player playerTemplate;
-    [SerializeField] private EnemyInputPipeline[] enemyTemplates;
+    [Serializable]
+    private struct EnemySpawn
+    {
+        public Transform origin;
+        public Transform[] patrolPoints;
+    }
+
+    [SerializeField] private Transform playerSpawn;
+    [SerializeField] private EnemySpawn[] enemySpawns = Array.Empty<EnemySpawn>();
     [SerializeField] private ShoulderCameraRig cameraRig;
     [SerializeField] private LocalHealthHud healthHud;
     [SerializeField] private LocalWeaponHud weaponHud;
-    [SerializeField] private byte sceneModel;
 
     private readonly List<Player> actors = new();
     private Func<byte, Player> resolveModel;
+    private Player enemyPrefab;
+    private Transform staging;
     private bool authority;
     private InventoryGround ground;
     internal Player Local { get; private set; }
-    internal byte DefaultModel => sceneModel;
 
     // 仅查找指定场景的独立根节点，避免取到正在退出的上一张地图。
     internal static Battlefield Find(Scene scene)
@@ -35,24 +42,21 @@ public sealed class Battlefield : MonoBehaviour
         return null;
     }
 
-    // 角色在同一地图的玩家和敌人模板均停用时才允许生成。
-    internal bool Initialize(Func<byte, Player> model, float sensitivity, bool authority)
+    internal bool Initialize(Func<byte, Player> model, Player enemy, float sensitivity, bool authority)
     {
-        if (!isActiveAndEnabled || !playerTemplate || !cameraRig || !healthHud || !weaponHud ||
-            playerTemplate.gameObject.activeSelf || enemyTemplates == null ||
-            Array.Exists(enemyTemplates, t => !t || t.gameObject.activeSelf)) return false;
+        if (!isActiveAndEnabled || !cameraRig || !healthHud || !weaponHud) return false;
+        // 客机只按主机下发的位姿生成副本，不依赖本地布点与排列顺序。
+        if (authority && (!playerSpawn || Array.Exists(enemySpawns, s => !s.origin))) return false;
         resolveModel = model;
+        enemyPrefab = enemy;
         this.authority = authority;
         if (authority) ground = new InventoryGround();
         cameraRig.SensitivityScale = sensitivity;
+        // 预制体自身可以是激活的。实例化时就要阻止 Awake，等绑定身份与同步端后再放行。
+        staging = new GameObject("待入场角色").transform;
+        staging.gameObject.SetActive(false);
+        staging.SetParent(transform, true);
         return true;
-    }
-
-    // 房主使用原出生点，其他玩家在其附近寻找可用位置。
-    private Vector3 StartPosition(bool local)
-    {
-        var origin = playerTemplate.transform;
-        return local ? origin.position : FindSpawn(origin);
     }
 
     // 从出生点附近向外寻找有地面、站得下且没有其他角色占用的位置。
@@ -88,18 +92,18 @@ public sealed class Battlefield : MonoBehaviour
     {
         int faction = mode is MatchMode.Versus or MatchMode.Mixed ? (int)id + 2 : 1;
         // 迟入者等待确认时不预占场上位置，正式放行时再查一次可用空间。
-        Vector3 position = Local && Local.isActiveAndEnabled ? playerTemplate.transform.position : StartPosition(local);
-        Spawn(id, -1, local, faction, model, position, playerTemplate.transform.rotation, kit, bind);
+        Vector3 position = local || (Local && Local.isActiveAndEnabled) ? playerSpawn.position : FindSpawn(playerSpawn);
+        Spawn(id, -1, local, faction, model, position, playerSpawn.rotation, kit, bind);
     }
 
-    // 敌人沿用场景巡逻点。统一在首批玩家就位后创建。
+    // 仅主机和单机分配巡逻路线。Bot 保留原出生序号，实体身份由 ActorId 区分。
     internal void SpawnEnemies(MatchMode mode, Func<uint> nextId, Action<Player> bind = null)
     {
         if (mode == MatchMode.Versus) return;
-        for (int i = 0; i < enemyTemplates.Length; ++i)
+        for (int i = 0; i < enemySpawns.Length; ++i)
         {
-            var origin = enemyTemplates[i].transform;
-            Spawn(nextId(), i, false, 2, 0, origin.position, origin.rotation, null, bind);
+            var spawn = enemySpawns[i];
+            Spawn(nextId(), i, false, 2, 0, spawn.origin.position, spawn.origin.rotation, null, bind, spawn.patrolPoints);
         }
     }
 
@@ -110,17 +114,17 @@ public sealed class Battlefield : MonoBehaviour
 
     // 在停用的场景节点下实例化，先绑定身份、库存与可选的同步端，再允许 Awake 和 OnEnable。
     private void Spawn(uint id, int bot, bool local, int faction, byte model, Vector3 position,
-        Quaternion rotation, LoadoutKit kit, Action<Player> bind)
+        Quaternion rotation, LoadoutKit kit, Action<Player> bind, Transform[] patrolPoints = null)
     {
-        Player source = bot >= 0 ? enemyTemplates[bot].GetComponent<Player>() : resolveModel(model);
-        var actor = Instantiate(source, position, rotation, playerTemplate.transform);
+        Player source = bot >= 0 ? enemyPrefab : resolveModel(model);
+        var actor = Instantiate(source, position, rotation, staging);
         actor.gameObject.SetActive(false);
         actor.transform.SetParent(null, true);
         actor.name = source.name + " #" + id;
         actor.Configure(id, bot, local, faction, authority, model);
         actors.Add(actor);
         if (local) Local = actor;
-        actor.Input.Bind(new CharacterInputSetup(local, authority && actor.IsBot, cameraRig, actors));
+        actor.Input.Bind(new CharacterInputSetup(local, authority && actor.IsBot, cameraRig, actors, patrolPoints));
         if (actor.TryGetComponent(out LocalRoleBackpack backpack)) backpack.enabled = local;
         if (!local)
         {
@@ -148,7 +152,7 @@ public sealed class Battlefield : MonoBehaviour
     // 中途加入确认可能晚于场上其他角色的移动，在真正出现前重新选择空位。
     internal void ActivateLate(Player actor)
     {
-        actor.transform.position = StartPosition(false);
+        actor.transform.position = FindSpawn(playerSpawn);
         Activate(actor);
     }
 
@@ -200,4 +204,38 @@ public sealed class Battlefield : MonoBehaviour
         if (healthHud) healthHud.Bind(player);
         if (weaponHud) weaponHud.Bind(player);
     }
+
+#if UNITY_EDITOR
+    // 选中出生点或巡逻点进行编辑时，仍能看到出生朝向和整条路线。
+    private void OnDrawGizmos()
+    {
+        if (Application.isPlaying) return;
+        Gizmos.color = Color.cyan;
+        if (playerSpawn) DrawSpawn(playerSpawn);
+        foreach (var spawn in enemySpawns)
+        {
+            if (!spawn.origin) continue;
+            Gizmos.color = new Color(1f, .45f, .15f);
+            DrawSpawn(spawn.origin);
+            if (spawn.patrolPoints == null) continue;
+            Transform previous = spawn.origin, first = null;
+            foreach (var point in spawn.patrolPoints)
+            {
+                if (!point) continue;
+                Gizmos.DrawLine(previous.position, point.position);
+                Gizmos.color = Color.yellow;
+                Gizmos.DrawWireSphere(point.position, .15f);
+                if (!first) first = point;
+                previous = point;
+            }
+            if (first && previous != first) Gizmos.DrawLine(previous.position, first.position);
+        }
+    }
+
+    private static void DrawSpawn(Transform origin)
+    {
+        Gizmos.DrawWireSphere(origin.position, .35f);
+        Gizmos.DrawRay(origin.position, origin.forward);
+    }
+#endif
 }

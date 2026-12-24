@@ -6,6 +6,7 @@
 | --- | --- |
 | 大厅、房间、切图与同步 | [UI/Lobby](UI/Lobby/) 组织页面，[Match](Match/) 负责对局与战场装配，[Network](Network/) 管理连接、房间和同步 |
 | 角色与输入 | [Player](Player.cs) 装配并调度角色，接入新功能先看[角色模块协作](#角色模块协作)和[输入源接入与替换](Behavior/README.md#输入源接入与替换) |
+| 战斗镜头与准星 | [镜头调参与排查](../../Docs/Camera.md)涵盖换肩、避障和渐隐。视线、枪管阻挡和命中复核见[开火与换弹](Behavior/README.md#开火与换弹) |
 | 行为与物理 | [Behavior](Behavior/README.md) 决定身体占用和运动目标，[Physics](Physics/) 处理刚体、支撑、弹道及布娃娃 |
 | 动画与模型 | [Animation](Animation/) 选片、播放与约束，[Models](Models/) 处理模型专属运动 |
 | 库存与显示 | [Inventory](Inventory/) 管理装备和事务，[背包交互](#背包交互)处理输入与反馈，[UI](UI/) 显示角色预览和 HUD |
@@ -15,7 +16,7 @@
 
 - **安排执行时机。** 需要同帧交接的逻辑由 `Player` 按[角色时序](Behavior/README.md#从申请到执行)调用。子模块由所属模块组织。独立回调要说明所读结果何时可用，例如武器 HUD 在角色扣弹后刷新。
 - **确定数据归属。** 每份状态由一处维护。AI 的目标记忆和点射计数留在输入源内，换枪后仍有效的射速冷却由[装备模块](Inventory/CharacterEquipment.cs)按物品身份保留。固定依赖在装配时传入，需要替换的来源由所属模块提供查找和切换。
-- **分开读取与执行。** AI 和 HUD 通过 `Player.Combat.Status` 获取[当次读数](Behavior/CharacterCombatStatus.cs)，用完即弃。执行开火、换弹和撤销时走[战斗入口](Behavior/CharacterCombat.cs)复核，不缓存攻击行为或用上次读数代替授权。普通单发只更新弹药显示，预测被拒时即使没有库存提交通知，也要能恢复余弹。
+- **分开读取与执行。** AI 和武器 HUD 通过 `Player.Combat.Status` 获取[当次读数](Behavior/CharacterCombatStatus.cs)，用完即弃。执行开火、换弹和撤销时走[战斗入口](Behavior/CharacterCombat.cs)复核，不缓存攻击行为或用上次读数代替授权。预测被拒时即使没有库存提交通知，HUD 也要能恢复余弹。
 
 ## 跨系统事件
 

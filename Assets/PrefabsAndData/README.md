@@ -7,7 +7,7 @@
 [车站大厅.asset](UI/车站大厅.asset) 绑定两款角色、[输入系统](UI/InventoryEventSystem.prefab)、[背包界面](#背包界面)和[大厅素材](../Art/UI/Lobby/)。
 
 - **按钮错位**　`normal` 和 `active` 都按 [TitleMenu](../Code/UI/Lobby/TitleMenu.cs) 的顺序配置。依次为 `play`、`lobby`、`settings`、`quit`、`create`、`join`。
-- **初始物品不符**　[本地档案](../Code/UI/Lobby/LocalProfile.cs)优先读 `Loadout.json`，再读备份。`startingStock` 只填充新档仓库的第一页。新档随身装备看玩家预制体对[角色装备控制器](Inventory/角色装备控制器.prefab)的覆盖。
+- **初始物品不符**　[本地档案](../Code/UI/Lobby/LocalProfile.cs)优先读 `Loadout.json`，再读备份。`startingStock` 只填充新档仓库的第一页。新档随身装备取大厅角色列表第 0 项，先查[角色基底](Characters/角色基底.prefab)对[角色装备控制器](Inventory/角色装备控制器.prefab)的覆盖，再查默认玩家的覆盖。
 
 ## 背包界面
 
@@ -15,7 +15,7 @@
 
 | 要改什么 | 修改位置与生效条件 |
 | --- | --- |
-| 角色和装备 | [角色展示](UI/角色展示.prefab) 调画面区域、阴影和生命条。管理器的 `LoadoutCharacterPreview` 绑定待机片段，照小兔覆盖模型、名称和附属运动。六个装备槽共用[通用物品槽UI](UI/通用物品槽UI.prefab) |
+| 角色和装备 | [角色展示](UI/角色展示.prefab) 调画面区域、阴影和生命条。[角色预览](../Code/UI/LoadoutCharacterPreview.cs)从 `Player.Appearance` 取得纯外观预制体，名称、预览取景与持枪偏移在 [CharacterAppearance](../Code/Models/CharacterAppearance.cs) 上调。六个装备槽共用[通用物品槽UI](UI/通用物品槽UI.prefab) |
 | 标题和格距 | [背包](UI/背包.prefab) 的 `ContainerUI` 管理标题、容量和本体槽。按画布单位计，随身格 `cellSize` 为 68 × 68，地面和仓库格边长 `externalCellSize` 为 96，格间距 `spacing` 为 1 |
 | 边框和反馈 | `ContainerUI → Grid View` 调整外线、内线宽度，默认 2 和 1.5。格线颜色在 `ItemLayer → LoadoutFrame`，底色与放置反馈在[单元格](UI/单元格.prefab)。[物品UI](UI/物品UI.prefab) 单独控制物品整框、名称和数量 |
 | 提示和页签 | [物品信息](UI/物品信息.prefab) 显示悬浮详情和操作结果。[LoadoutLeftTabsUI](../Code/Inventory/LoadoutTemplate/Presentation/LoadoutLeftTabsUI.cs) 控制页签。改键时核对[战斗提示](UI/战斗标识与操作提示.prefab)和 `Workshop` 的整备提示 |
@@ -26,16 +26,29 @@
 
 **整备**　[Workshop](../Code/UI/Lobby/Workshop.cs) 在激活前调用 `ConfigureLobby`。大厅隐藏战斗装饰、角色预览和页签，右栏显示当前仓库页。存取规则见[背包交互](../Code/README.md#背包交互)。
 
+## 战场装配
+
+[大厅](../Scenes/Lobby.unity)的 [MatchSession](../Code/Match/MatchSession.cs) 通过 `lobby` 取玩家列表，通过 `enemyPrefab` 引用[敌人](Characters/Enemy.prefab)的输入组件。编辑器直接从战场启动也沿用档案选择，新档默认使用第 0 个角色。
+
+在地图根节点的 [Battlefield](../Code/Match/Battlefield.cs) 上检查以下引用。
+
+| 字段 | 装配方式 |
+| --- | --- |
+| `playerSpawn` | 用 Transform 标记单机玩家或房主的出生位姿。主机为其他玩家在附近选位 |
+| `enemySpawns` | 每项的 `origin` 指定出生位姿，`patrolPoints` 按巡逻顺序排列。单机或主机在绑定输入时传入路线，客机按主机下发的位姿生成副本 |
+| `cameraRig` | 指向本图[战斗镜头](战斗镜头.prefab)实例中 `Camera Target` 上的 `ShoulderCameraRig`。主相机、虚拟相机、准星和渐隐 Shader 随预制体配置，见[镜头调参](../../Docs/Camera.md#调整镜头) |
+| `healthHud`、`weaponHud` | 分别绑定本图的生命和武器 HUD。准星与枪口受阻标志由战斗镜头管理 |
+
+战场在停用的「待入场角色」节点下实例化角色，绑定身份、输入和同步端后才激活。本机角色激活时绑定镜头与 HUD，退场时先解绑再销毁角色。
+
 ## 角色配置
 
-[默认玩家](Characters/player.prefab)和[照小兔](Characters/player_照小兔.prefab)各自独立。[敌人](Characters/Enemy.prefab)继承默认玩家，移除玩家输入组件并覆盖 `inputPipelines[0]`。入场阵营由 `Player.Configure` 指定。
-
-[战场](../Code/Match/Battlefield.cs)从大厅登记的模型预制体生成玩家，地图上的 `playerTemplate` 提供出生位置。直接从战场启动时，`sceneModel` 参与档案初始化，已有存档可指定其他模型。敌人从场景中的 `enemyTemplates` 生成，保留巡逻点等实例覆盖。
+[默认玩家](Characters/player.prefab)和[照小兔](Characters/player_照小兔.prefab)共用[角色基底](Characters/角色基底.prefab)和[战斗 Rig](Characters/战斗Rig.prefab)，各自绑定[外观](Characters/外观/)与骨骼。[敌人](Characters/Enemy.prefab)继承默认玩家，移除玩家输入组件并覆盖 `inputPipelines[0]`。入场阵营由 `Player.Configure` 指定。
 
 | 要改什么 | 配置入口 |
 | --- | --- |
-| 输入来源 | 在角色根节点挂载输入组件，按采集顺序填入 `Player.inputPipelines`。改动数组后核对敌人变体的槽位和引用，见[替换规则](../Code/Behavior/README.md#输入源接入与替换) |
-| 刚体速度、加速、制动和转向 | 修改实际生成来源上的 [Player](../Code/Player.cs) 参数。两款玩家分别检查，敌人另查变体和场景覆盖 |
+| 输入来源 | 在角色根节点挂载输入组件，按采集顺序填入 `Player.inputPipelines`。基底上的玩家输入绑定 [PlayerActions](../Code/Input/PlayerActions.inputactions)。改动数组后核对敌人变体的槽位和引用，见[替换规则](../Code/Behavior/README.md#输入源接入与替换) |
+| 刚体速度、加速、制动和转向 | 共同参数在角色基底的 [Player](../Code/Player.cs) 上修改，再检查两款玩家与敌人变体的覆盖 |
 | 走跑混合参考速度、弧线跑转速 | 两款角色共用 [PlayerAnimations.asset](Characters/PlayerAnimations.asset) |
 | 状态、片段、混合树 | 共用 [player.controller](Characters/player.controller) |
 | 生命、部位容量、伤害倍率和受击门槛 | 共用 [CharacterCombatStats.asset](Characters/CharacterCombatStats.asset) |

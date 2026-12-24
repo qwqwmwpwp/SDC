@@ -1,6 +1,6 @@
 # SDC 项目概览
 
-使用 [Unity 2022.3.62f3](../ProjectSettings/ProjectVersion.txt)。在编辑器打开 [Lobby.unity](../Assets/Scenes/Lobby.unity) 体验完整流程。单独打开战斗地图按 Play 时，编辑器会补载大厅并直接开始单机。
+使用 [Unity 2022.3.62f3](../ProjectSettings/ProjectVersion.txt)。打开 [Lobby.unity](../Assets/Scenes/Lobby.unity) 体验完整流程。单独打开已登记的战斗地图按 Play 时，编辑器会补载大厅，沿用本机档案进入单机。
 
 ## 从大厅到战场
 
@@ -11,7 +11,7 @@
 | 开局 | 大厅常驻，各端叠加载入战场并设为活动场景。主机等首批在线成员载图完成，生成停用的角色并发送出生和库存快照。首批客机全部确认本人库存后，主机才激活角色并放行。 |
 | 退场 | 停止会话、释放角色并卸载地图。载入中取消会等该次加载完成再卸载。单机回首页，联机回房间列表。 |
 
-[构建列表](../ProjectSettings/EditorBuildSettings.asset)的首项是大厅。单机默认进入[训练场](../Assets/Scenes/SampleScene.unity)，房主还可选[训练场 · 照小兔](../Assets/Scenes/SampleScene_照小兔.unity)和[工厂](../Assets/Scenes/Factory_Buildings.unity)。新增地图需同步更新构建列表和 [MatchCatalog.Maps](../Assets/Code/Match/MatchCatalog.cs)，核对地图根节点 [Battlefield](../Assets/Code/Match/Battlefield.cs) 的出生点、敌人模板、镜头和 HUD。玩家与敌人的生成来源见[角色配置](../Assets/PrefabsAndData/README.md#角色配置)。
+[构建列表](../ProjectSettings/EditorBuildSettings.asset)首项是大厅。单机默认进入[训练场](../Assets/Scenes/SampleScene.unity)，房主还可选[工厂](../Assets/Scenes/Factory_Buildings.unity)。要用照小兔，在大厅「角色整备」中切换角色。新增地图时同步更新构建列表和 [MatchCatalog.Maps](../Assets/Code/Match/MatchCatalog.cs)，按[战场装配](../Assets/PrefabsAndData/README.md#战场装配)核对出生点、巡逻路线、镜头和 HUD。
 
 ## 按现象定位
 
@@ -27,6 +27,7 @@
 | 玩家、敌人或远端角色动作不同 | 先查[角色驱动端](../Assets/Code/Behavior/README.md#谁驱动角色)，再比较输入、行为占用和[网络控制状态](../Assets/Code/Network/PlayerSync.cs)。 |
 | 换源后误射、换弹被打断 | 查[输入源接入与替换](../Assets/Code/Behavior/README.md#输入源接入与替换)，核对切换发生在按键采集前、计划交接后还是帧末提交前。 |
 | 转向前冲、滑步或动作跳变 | 对照[刚体运动](../Assets/Code/Physics/CharacterPhysics.cs)、[位置纠偏](../Assets/Code/Network/MotionSync.cs)和[动画交接](Animation.md#动作怎样交接)。 |
+| 换肩突跳、开镜偏移、准星变红或角色遮挡 | 先查[战斗镜头与准星](Camera.md)，区分镜头可用空间、角色局部渐隐和真实枪管阻挡。 |
 | 扣弹与伤害不一致 | 查[开火时序](../Assets/Code/Behavior/README.md#开火与换弹)、[主机开火许可](../Assets/Code/Network/CombatAuthority.cs)和[逐弹丸复核](../Assets/Code/Network/CombatHitValidator.cs)，再看[伤害汇总](../Assets/Code/Physics/BulletImpacts.cs)。 |
 
 ## 验证范围
@@ -34,12 +35,13 @@
 - **大厅迁移**　在本机副本验证过单机往返、取消载入、双端换图、慢端等待、中途加入和断线重连。跨机器网络表现和多人负载仍待实测。
 - **背包界面**　副本 Play Mode 覆盖两款角色、1920 × 1080 和 1366 × 768，检查了健康页、跨栏拖放、旋转与取消、拖动中关窗再开、快捷拾取和仓库存取。地面物资为临时样本。多人同步和 Player 构建尚未验证。
 - **移动与动画**　连续动作手感仍待实测。转向距离的测量方法见[设计决策](Decisions.md#移动与转向)，画面判读见[录像检查](Animation.md#用录像检查切换)。
+- **战斗镜头与近距射击**　镜头改造时已核对资源引用，通过 Editor 配置下的 C# 离线编译和渐隐 Shader 的部分 Direct3D 变体离线编译。URP 附加光阴影代码有一条 X4000 警告。墙角换肩、退镜回伸、两款角色渐隐与回放、双端近距命中仍待[实机复验](Camera.md#复验场景)。
 
 **跨栏复查**　从地面抓住 1 × 2 弹匣中部拖到空背包第一行。原位留虚线，仅背包内两格高亮。松开后占用增加 2 格，物品内部无分隔线。按 Esc 取消时，位置和占用不变。
 
 ### 角色改动的验证边界
 
-角色调度与战斗改造精简后，临时副本的 28 项 Play Mode 检查通过。覆盖抵肩前点射与撤销、玩家和 AI 切换、同帧开关背包、受击交接、换枪、HUD 预测回退及部分回调异常。远端请求和预测使用内存模拟，本次未验证双端联网、Player 构建或操作手感。
+镜头重构前，角色调度与战斗逻辑在临时副本通过了 28 项 Play Mode 检查，覆盖抵肩前点射与撤销、玩家和 AI 切换、同帧开关背包、受击交接、换枪、HUD 预测回退及部分回调异常。远端请求和预测使用内存模拟。这批结果未覆盖当前镜头与近距射击改动、双端联网、Player 构建或操作手感。
 
 以下是静态审查发现的待复验情形。现有玩家与敌人预制体均为单输入槽。
 

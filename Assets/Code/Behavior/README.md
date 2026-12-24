@@ -19,8 +19,10 @@
 | 时机 | 调用与结果 |
 | --- | --- |
 | `Player.Update`（−5） | [交接器](CharacterPlanHandoff.cs)交出上轮计划。先查死亡和强制控制，再由[状态机](BehaviorStateMachine.cs)退出、续接、进入。首次启用或恢复时，缺少下身计划才用默认输入补判。 |
-| `UpdateActive` | 先排除已撤销的选槽，再采集输入、执行仍有效的选槽、推进上下身。移动用本轮预读的水平视向。应用姿态和动画后，[CharacterView](../Camera/CharacterView.cs) 刷新镜头，从实际画面中心取射线。AI 使用世界空间观察线。 |
-| `Player.LateUpdate`（−5） | 模型求值后采样姿势，复核待发射击。帧令牌仍有效就标记本轮已提交，即使没有开枪。 |
+| `UpdateActive` | 先排除已撤销的选槽，再采集输入、执行有效选槽、推进上下身。移动用预读的水平视向。行为决定 `UsesAimCamera`，`Present` 提交姿态需求后，[CharacterView](../Camera/CharacterView.cs) 刷新本机镜头，按需取画面中心射线。AI 提供世界目标和观察线。 |
+| Animator 求值 | [武器约束](../Animation/Rig/WeaponAimConstraint.cs) 用本帧胸口与枪托位置求瞄准方向，再由手臂 IK 跟随握点。 |
+| `Player.LateUpdate`（−5） | 采样最终姿势，复核待发射击并取真实枪口。帧令牌仍有效就标记本轮已提交，即使没有开枪。 |
+| [ShoulderCameraRig.LateUpdate](../Camera/ShoulderCameraRig.cs)（−4） | 正常帧只刷新准星和受阻提示。晚入场、菜单接管或死亡等未求值的帧在此补刷镜头。同一帧不能重复推进换肩、开镜或后坐恢复。 |
 | [CharacterPlanPhase](CharacterPlanPhase.cs)（+1） | 所有角色完成上述提交后，`FinishFrame` 用合并输入和待处理冲击规划下一轮。死亡、强制控制或未完成提交时跳过普通规划。 |
 | 背包（+5）与武器 HUD（+10） | 读取提交后的库存与[战斗状态](CharacterCombatStatus.cs)。 |
 
@@ -28,7 +30,7 @@
 
 ## 输入源接入与替换
 
-1. 继承 [CharacterInputPipeline](../Input/CharacterInputPipeline.cs)，按[预制体配置](../../PrefabsAndData/README.md#角色配置)登记。战场在激活角色前调用 `Bind`，此时不能依赖 `Awake` 已执行。检查身份及所需场景引用，不适用时返回 `false`。
+1. 继承 [CharacterInputPipeline](../Input/CharacterInputPipeline.cs)，按[预制体配置](../../PrefabsAndData/README.md#角色配置)登记。战场在激活角色前调用 `Bind`，此时不能依赖 `Awake` 已执行。检查身份及所需场景引用，不适用时返回 `false`。本机玩家从 `CharacterInputSetup.Camera` 取得镜头，敌人从 `PatrolPoints` 取得本局路线。
 2. [CharacterInputControl](../Input/CharacterInputControl.cs) 按槽位顺序合并输入。`Collect` 只改自己负责的字段，保留前序管线的阻断。每轮重新提供观察意图。扳机和视线可来自不同管线，`AllowsShotCommit` 应只读。已挂载的来源停用时要主动撤销武器输入。
 3. 用 `Player.Input.SourceAt` 查询槽位。角色存活且由本机驱动时，可用 `TryReplace` 接入同一角色根节点上的来源，传 `null` 卸下。返回成功且来源改变后，旧输入和视线立即失效，下次采集使用新来源。当前任一槽位变化都会撤销**整组武器操作**，包括其他来源发起的换弹。联机控制权保持不变。
 
@@ -43,8 +45,10 @@
 ## 开火与换弹
 
 - **申请与撤销。** [AttackBehavior](AttackBehavior.cs) 用 `WeaponOrder` 绑定原枪，获准开火时同时保留原扳机来源。进入或续接查 `IsValid`，执行查 `CanContinue`。改选当帧由 [CharacterCombat](CharacterCombat.cs) 撤旧枪动作，保留改选意图。开包即撤武器输入，同帧关包也不能恢复旧请求。
-- **本机提交。** 点射可跨帧等到抵肩。姿态有效后，[武器执行](CharacterWeaponExecution.cs) 请求本帧视线，帧末复核扳机源、视线源、帧令牌和枪械身份，再由[装备模块](../Inventory/CharacterEquipment.cs)取实际枪口。提交成功才向原视角反馈后坐。
-- **远端提交。** [CombatAuthority](../Network/CombatAuthority.cs) 校准操作者请求和历史枪口后走 `CharacterCombat.SubmitRemote`，允许同帧复核多发。主机核准整发并扣弹，再逐弹丸复核，按目标结算伤害。合法落空仍消耗弹药。
+- **本机提交。** 点射可跨帧等到抵肩。[武器执行](CharacterWeaponExecution.cs) 在姿态有效后请求本帧视线，帧末复核扳机源、视线源、帧令牌、枪械身份及枪口相对胸口的朝向。提交成功才反馈本发后坐。
+- **近距射击。** 举枪和本发射击共用同一条视线。[准星查询](../Camera/ReticleTarget.cs)提供动画目标。[弹道](../Physics/HitscanBullet.cs)在帧末同步碰撞体，先查胸口到枪口的首个阻挡，畅通时再沿视线重查目标。通常从枪口向目标汇聚，目标过近、落到枪口后方或偏角过大时沿视线平行发射。阈值集中在 [ShotAim](../Physics/ShotAim.cs)。
+- **受阻提示。** [WeaponEmitter](../Inventory/WeaponEmitter.cs) 在同帧同枪开火后复用本发阻挡结果，其余符合条件的帧只预查枪管段。换枪、撤销输入或换弹时隐藏[红叉](../../../Docs/Camera.md#沿画面定位)。
+- **远端提交。** [CombatAuthority](../Network/CombatAuthority.cs) 校准请求和历史枪口后走 `CharacterCombat.SubmitRemote`。主机核准整发并扣弹，再[逐颗复核](../Network/CombatHitValidator.cs)。本机与主机共用枪管阻挡查询、方向、横向偏差及散布判据，主机还要复核历史位置、部位与遮挡。合法落空仍消耗弹药。
 - **换弹。** 主机收到远端请求后用 `BeginRemoteReload` 启动。与本机一样，由 `AttackBehavior.Update` 推进 [ReloadAction](ReloadAction.cs)。换匣、上膛和动作结束是不同时间点，中断保留已提交的弹药变化。客机按原枪和请求号匹配回执。
 
 ## 接入普通行为

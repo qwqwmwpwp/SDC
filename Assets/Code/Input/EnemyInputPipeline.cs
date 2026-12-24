@@ -10,17 +10,18 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     private enum State { Patrol, Alert, Engage, Investigate }
 
     private System.Collections.Generic.IReadOnlyList<Player> candidates;
+    private Transform[] patrolPoints;
     private Player observedPlayer;
 
-    // 只观察所属战场中仍存在的角色。
+    // 观察对象和巡逻路线由当前战场提供。
     internal override bool Bind(in CharacterInputSetup setup)
     {
         if (!setup.AllowsAI) return false;
         candidates = setup.Actors;
+        patrolPoints = setup.PatrolPoints;
         return true;
     }
 
-    [SerializeField] private Transform[] patrolPoints = System.Array.Empty<Transform>();
     [SerializeField, Min(0.1f)] private float sightRange = 18f;
     [SerializeField, Range(1f, 180f)] private float fieldOfView = 110f;
     [SerializeField, Min(0.01f)] private float confirmSeconds = 0.75f;
@@ -217,7 +218,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     {
         if (state == State.Patrol)
         {
-            if (patrolPoints.Length == 0) return Vector3.zero;
+            if (patrolPoints is not { Length: > 0 }) return Vector3.zero;
             Transform next = patrolPoints[waypoint];
             Vector3 direction = Vector3.zero;
             bool stopped = true;
