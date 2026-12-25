@@ -9,7 +9,7 @@ using UnityEngine;
 // 一次主机或客机连接独享的状态。房间在载图期间保留，断线只解除席位与同步对象的关联。
 internal sealed class OnlineSession : IDisposable
 {
-    internal const int Protocol = 6;
+    internal const int Protocol = 7;
     private const double SyncTimeout = 30d;
     internal const double JoinTimeout = 12d;
     private readonly Dictionary<uint, PlayerSync> actors = new();

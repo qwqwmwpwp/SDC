@@ -66,6 +66,9 @@ internal sealed class CombatNetwork : IFirearmRequests
     internal static void BroadcastShot(PlayerSync shooter, ItemId weapon) =>
         OnlineSession.SendExcept(new CombatShotPlayed { Actor = shooter.Actor.ActorId, Weapon = weapon.Value }, shooter.Owner);
 
+    internal static void ReplyHit(NetworkConnectionToClient sender, in CombatOrder order, ShotOutcome outcome) =>
+        sender.Send(new CombatHitConfirmed { Actor = order.Actor, Request = order.Request, Outcome = outcome });
+
     // 分开处理旁观表现和本人的预测修正。
     internal static void RegisterClient(OnlineSession session)
     {
@@ -86,6 +89,15 @@ internal sealed class CombatNetwork : IFirearmRequests
         {
             var equipment = LocalEquipment(message.Actor);
             if (equipment) equipment.FirearmInventory?.RejectShot(new ItemId(message.Weapon), message.Request);
+        });
+        // 本连接内可靠有序。死亡同步可能先于击杀回执，松开瞄准、换枪也不撤销已结算的命中。
+        ulong lastConfirmedShot = 0;
+        NetworkClient.RegisterHandler<CombatHitConfirmed>(message =>
+        {
+            var actor = session.Local?.Actor;
+            if (!actor || actor.ActorId != message.Actor || message.Request <= lastConfirmedShot) return;
+            lastConfirmedShot = message.Request;
+            ShotFeedback.Publish(actor, message.Outcome);
         });
         NetworkClient.RegisterHandler<CombatReloadResult>(message =>
         {

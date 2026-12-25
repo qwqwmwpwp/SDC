@@ -73,16 +73,20 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 按下与点击之间若发生拖动、换页或来源更新，不对替换进来的物品发出操作。
-        internal void Press() => pressed = Keyboard.current?.ctrlKey.isPressed == true ? readSnapshot() : null;
+        internal void Press(PointerEventData e) => pressed = e.button == PointerEventData.InputButton.Right ||
+            Keyboard.current?.ctrlKey.isPressed == true ? readSnapshot() : null;
 
         internal void Click(PointerEventData pointer)
         {
-            if (pointer.button != PointerEventData.InputButton.Left) return;
             var from = pressed;
             pressed = null;
             if (from == null || moving || pointer.dragging || !host.isActiveAndEnabled ||
-                Keyboard.current?.ctrlKey.isPressed != true || !ReferenceEquals(from, readSnapshot())) return;
-            host.GetComponentInParent<LoadoutDragController>()?.QuickTransfer(this, session, from, readItem(), pointer.position);
+                session?.IsActive != true || !ReferenceEquals(from, readSnapshot())) return;
+            var selected = readItem();
+            if (pointer.button == PointerEventData.InputButton.Right && selected?.IsGun == true)
+                host.GetComponentInParent<LoadoutWindowUI>()?.InspectWeapon(selected.Id);
+            else if (pointer.button == PointerEventData.InputButton.Left && Keyboard.current?.ctrlKey.isPressed == true)
+                host.GetComponentInParent<LoadoutDragController>()?.QuickTransfer(this, session, from, selected, pointer.position);
         }
 
         // 取得拖动权后创建槽位图标或移出格内物品，抓取偏移按各自的移动轴心计算。

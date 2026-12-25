@@ -5,17 +5,16 @@ namespace RPG4.Backpack.Items
 {
     public static class ItemAssemblySizeCalculator
     {
-        public static GridCoord GetDimensions(RuntimeItem root, ItemId parentItemId = default, string slotId = null, RuntimeItem replacement = null)
+        public static GridCoord GetDimensions(RuntimeItem root)
         {
             if (root == null) throw new ArgumentNullException(nameof(root));
             GridFragment grid = root.GetFragment<GridFragment>();
-            if (slotId == null && root.Assembly.InstalledChildren.Count == 0)
+            if (root.Assembly.InstalledChildren.Count == 0)
                 return new GridCoord(grid?.Width ?? 1, grid?.Height ?? 1);
             int left = 0, right = 0, top = 0, bottom = 0;
             long addLeft = 0, addRight = 0, addTop = 0, addBottom = 0;
-            foreach (RuntimeItem item in ItemAssemblyTraversal.EnumerateReplacement(root, parentItemId, slotId, replacement))
+            foreach (RuntimeItem item in ItemAssemblyTraversal.Enumerate(root, false))
             {
-                if (ReferenceEquals(item, root)) continue;
                 AssemblySizeDefinitionFragment size = item.GetFragment<AssemblySizeDefinitionFragment>();
                 if (size == null) continue;
                 if (size.ForceAdditive)

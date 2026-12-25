@@ -9,6 +9,8 @@ using Object = UnityEngine.Object;
 // 整备和战斗各自持有独立库存。只有本机整备的提交才会修改存档。
 internal sealed class LocalProfile : IDisposable
 {
+    private const int MaxArchiveBytes = 1024 * 1024;
+
     [Serializable]
     private sealed class SaveData
     {
@@ -18,6 +20,15 @@ internal sealed class LocalProfile : IDisposable
         public float volume = 1f, sensitivity = 1f;
         public int quality;
         public string inventory;
+        public List<WeaponPreset> presets;
+    }
+
+    // 预设只在大厅档案中保存配置。余弹、耐久和物品实例号始终来自当前库存。
+    [Serializable]
+    internal sealed class WeaponPreset
+    {
+        public string weapon, name;
+        public GunsmithPart[] parts;
     }
 
     private readonly string path = Path.Combine(Application.persistentDataPath, "Loadout.json");
@@ -36,6 +47,7 @@ internal sealed class LocalProfile : IDisposable
     internal float Volume => data.volume;
     internal float Sensitivity => data.sensitivity;
     internal string Notice { get; private set; }
+    internal IReadOnlyList<WeaponPreset> Presets => data.presets ??= new List<WeaponPreset>();
 
     internal LocalProfile(LobbyAssets assets, Transform parent)
     {
@@ -49,7 +61,7 @@ internal sealed class LocalProfile : IDisposable
             if (!File.Exists(source)) continue;
             try
             {
-                if (new FileInfo(source).Length > 1048576) throw new InvalidDataException("个人档案过大。");
+                if (new FileInfo(source).Length > MaxArchiveBytes) throw new InvalidDataException("个人档案过大。");
                 var saved = JsonUtility.FromJson<SaveData>(File.ReadAllText(source));
                 if (saved == null || saved.version != 1 || !ValidName(saved.nickname) || !assets.ValidModel(saved.model) ||
                     !(saved.volume >= 0f && saved.volume <= 1f && saved.sensitivity >= 0.2f && saved.sensitivity <= 3f))
@@ -115,6 +127,27 @@ internal sealed class LocalProfile : IDisposable
         dirty = true;
     }
 
+    internal string SavePreset(WeaponPreset preset)
+    {
+        if (readOnly) return "档案只读，无法保存预设。";
+        if (!ValidName(preset.name)) return "请输入 1 至 16 字的有效预设名称。";
+        data.presets ??= new List<WeaponPreset>();
+        int index = data.presets.FindIndex(p => p?.weapon == preset.weapon && p.name == preset.name);
+        var previous = index < 0 ? null : data.presets[index];
+        if (index < 0) data.presets.Add(preset);
+        else data.presets[index] = preset;
+        bool pending = dirty;
+        dirty = true;
+        Flush();
+        if (!dirty) return "已保存预设「" + preset.name + "」";
+
+        // 写盘失败时保住原预设和未保存的库存，避免过大的预设一直阻塞档案保存。
+        if (index < 0) data.presets.RemoveAt(data.presets.Count - 1);
+        else data.presets[index] = previous;
+        dirty = pending;
+        return "预设未保存，请检查档案大小或存储空间。";
+    }
+
     // 开局使用本机装备的独立副本，战局消耗不回写。
     internal bool PrepareLocalKit(out LoadoutKit kit, out string error)
     {
@@ -173,7 +206,10 @@ internal sealed class LocalProfile : IDisposable
         {
             data.inventory ??= Convert.ToBase64String(LoadoutKit.Capture(Role, Pages));
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            File.WriteAllText(path + ".tmp", JsonUtility.ToJson(data));
+            string json = JsonUtility.ToJson(data);
+            if (System.Text.Encoding.UTF8.GetByteCount(json) > MaxArchiveBytes)
+                throw new InvalidDataException("整备档案过大。");
+            File.WriteAllText(path + ".tmp", json);
             if (File.Exists(path)) File.Replace(path + ".tmp", path, recovered ? path + ".damaged" : path + ".bak");
             else File.Move(path + ".tmp", path);
             dirty = recovered = false;

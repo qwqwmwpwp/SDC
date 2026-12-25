@@ -18,6 +18,7 @@ internal sealed class CharacterInputControl
     internal bool ActionRevoked { get; private set; }
     internal bool AllowsWeapon => Active && !input.WeaponInputBlocked;
     internal bool Browsing => backpack && backpack.IsOpen;
+    internal bool HasOpenWindow => menuBlocked || Browsing;
     internal uint SourceVersion { get; private set; }
     internal ReadOnlySpan<(CharacterInputPipeline source, ViewIntent intent)> Views => views.AsSpan(0, viewCount);
 

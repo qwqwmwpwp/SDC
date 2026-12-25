@@ -4,14 +4,14 @@
 
 ## 大厅与整备
 
-[车站大厅.asset](UI/车站大厅.asset) 绑定两款角色、[输入系统](UI/InventoryEventSystem.prefab)、[背包界面](#背包界面)和[大厅素材](../Art/UI/Lobby/)。
+[大厅场景](../Scenes/Lobby.unity)独立放置[输入系统](UI/InventoryEventSystem.prefab)，由 [LobbyCanvas](../Code/UI/Lobby/LobbyCanvas.cs) 引用[各页面](UI/大厅/)。[车站大厅.asset](UI/车站大厅.asset)配置角色顺序和初始仓库。存档和房间使用角色下标，新增角色放在列表末尾。
 
-- **按钮错位**　`normal` 和 `active` 都按 [TitleMenu](../Code/UI/Lobby/TitleMenu.cs) 的顺序配置。依次为 `play`、`lobby`、`settings`、`quit`、`create`、`join`。
+- **按钮错位**　[主菜单](UI/大厅/主菜单.prefab)的 `TitleMenu.entries` 依次为开始、联机、设置、退出、创建、加入。逐项核对点击区域 `area`、标签 `label` 和高亮图 `highlighted`。
 - **初始物品不符**　[本地档案](../Code/UI/Lobby/LocalProfile.cs)优先读 `Loadout.json`，再读备份。`startingStock` 只填充新档仓库的第一页。新档随身装备取大厅角色列表第 0 项，先查[角色基底](Characters/角色基底.prefab)对[角色装备控制器](Inventory/角色装备控制器.prefab)的覆盖，再查默认玩家的覆盖。
 
 ## 背包界面
 
-打开[背包UI管理器](UI/背包UI管理器.prefab)调整三栏，参考分辨率为 1920 × 1080。管理器开启 Canvas 供预览，两款[玩家预制体](#角色配置)保持开局隐藏。
+打开[背包UI管理器](UI/背包UI管理器.prefab)调整共用三栏，参考分辨率为 1920 × 1080。大厅和战场的差异分别在[角色整备](UI/大厅/角色整备.prefab)和[战斗界面](UI/战斗界面.prefab)的嵌套实例上调整。
 
 | 要改什么 | 修改位置与生效条件 |
 | --- | --- |
@@ -24,7 +24,14 @@
 
 **改层级**　`ItemLayer` 直接挂在 `gridRoot` 下，共用左上原点。格子根节点关闭自动布局，格线、拖动残影和浮窗关闭射线检测。[右栏列表](../Code/Inventory/LoadoutTemplate/Presentation/LootContainerListUI.cs)复用 `firstView`，追加分区从 `containerPrefab` 实例化。
 
-**整备**　[Workshop](../Code/UI/Lobby/Workshop.cs) 在激活前调用 `ConfigureLobby`。大厅隐藏战斗装饰、角色预览和页签，右栏显示当前仓库页。存取规则见[背包交互](../Code/README.md#背包交互)。
+**整备**　角色整备的预制体覆盖控制战斗装饰、角色预览和页签的显隐。[Workshop](../Code/UI/Lobby/Workshop.cs) 在 `Awake` 中用 `ConfigureLobby` 绑定窗口地址和仓库标题，进入页面时启用窗口，右栏显示当前仓库页。存取规则见[背包交互](../Code/README.md#背包交互)。
+
+## 武器构建
+
+[角色整备](UI/大厅/角色整备.prefab)的 `Workshop.buildButton` 绑定入口按钮，`gunsmithPrefab` 指向[武器构建](UI/大厅/武器构建.prefab)。在构建预制体上调整模型视口、卡片模板、引线和属性面板。试装与应用规则见[武器构建流程](../Code/README.md#武器构建)。
+
+- **新增槽位**　先在父物品的[清单](Inventory/Manifests/)配置 `slotId` 和允许类型，再在父模型的 [ItemAssemblyModelView](../Code/Inventory/Combat/ItemAssemblyModelView.cs) 上以同名 `slotId` 绑定 `slotMounts` 挂点。枪身提供 `magazine`、`muzzle`、`rail`，[基础镜座](Weapons/Basic_Optic_Mount.prefab)提供 `optic`。装上镜座才会出现瞄具槽。
+- **卡片与引线**　`GunsmithView.slots.styles` 按槽名配置图标、锚点、引线颜色和卡片偏移。样式缺失时使用默认值。模型或挂点缺失先查[手持模型](#物品与手持模型)，再核对父件上的挂点和配件模型。
 
 ## 战场装配
 
@@ -37,7 +44,7 @@
 | `playerSpawn` | 用 Transform 标记单机玩家或房主的出生位姿。主机为其他玩家在附近选位 |
 | `enemySpawns` | 每项的 `origin` 指定出生位姿，`patrolPoints` 按巡逻顺序排列。单机或主机在绑定输入时传入路线，客机按主机下发的位姿生成副本 |
 | `cameraRig` | 指向本图[战斗镜头](战斗镜头.prefab)实例中 `Camera Target` 上的 `ShoulderCameraRig`。主相机、虚拟相机、准星和渐隐 Shader 随预制体配置，见[镜头调参](../../Docs/Camera.md#调整镜头) |
-| `healthHud`、`weaponHud` | 分别绑定本图的生命和武器 HUD。准星与枪口受阻标志由战斗镜头管理 |
+| `battleUI` | 指向本图[战斗界面](UI/战斗界面.prefab)的 [BattleUI](../Code/UI/BattleUI.cs)，由它绑定生命与武器 HUD、背包、角色预览和健康面板。准星与枪口受阻标志由战斗镜头管理 |
 
 战场在停用的「待入场角色」节点下实例化角色，绑定身份、输入和同步端后才激活。本机角色激活时绑定镜头与 HUD，退场时先解绑再销毁角色。
 
@@ -64,4 +71,5 @@
 
 - **显示与占格**　[Definitions](Inventory/Definitions/) 配置名称、[图标](../Art/README.md#背包素材)和装备类型，[SlotRules](Inventory/SlotRules/) 控制可放位置。[创建物品](../Code/Inventory/LoadoutTemplate/LoadoutItemDefinition.cs)时，有运行时实例就按[装配结果](../Code/Inventory/Items/ItemAssemblySizeCalculator.cs)取尺寸，否则用定义的 `size`。
 - **恢复与登记**　[恢复物品](../Code/Inventory/LoadoutTemplate/LoadoutReplicaItems.cs)时，`definitionId` 须能从初始槽位、容器本体与内容或 `runtimeItemDefinitions` 查到。[清单](Inventory/Manifests/)定义运行时片段，按类型恢复时还须用完整类型标签在[物品清单目录](Inventory/物品清单目录.asset)登记。
-- **手持外观**　优先用定义的 `heldPrefab`，再取清单。[MetalRifle](Inventory/Definitions/MetalRifle.asset) 与 [AK47](Inventory/Definitions/AK47.asset) 共用[金属步枪清单](Inventory/Manifests/金属步枪_写实.asset)。前者沿用[清单模型](Weapons/Weapon_Rifle_Real_Metal_Held.prefab)，后者指定 [AK47 模型](Weapons/AK47.prefab)。
+- **手持与改装预览**　[ResolveGrips](../Code/Inventory/CharacterEquipment.cs) 依次查物品定义的 `heldPrefab`、清单的 `HeldPrefab` 和装备片段的 `EquipPrefab`。[MetalRifle](Inventory/Definitions/MetalRifle.asset) 与 [AK47](Inventory/Definitions/AK47.asset) 共用[金属步枪清单](Inventory/Manifests/金属步枪_写实.asset)。前者沿用[清单模型](Weapons/Weapon_Rifle_Real_Metal_Held.prefab)，后者指定 [AK47 模型](Weapons/AK47.prefab)。
+- **预览缺失**　[展示台](../Code/UI/Lobby/GunsmithStage.cs)读取枪械根节点的 `WeaponGrips`，检查 `AimAxis`、`ShotView` 和 `ShotView` 同节点的 `ItemAssemblyModelView`。配件优先取自身模型，缺省时取父槽的 `fallbackModel`。AK47 和金属步枪的弹匣分别绑定[AK47 弹匣](Weapons/AK47_Magazine.prefab)和[步枪弹匣](Weapons/Rifle_30_Magazine.prefab)。

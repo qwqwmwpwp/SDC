@@ -9,6 +9,7 @@ namespace RPG4.LoadoutTemplate
         public const string WindowRequested = "Loadout.Window.Requested";           // bool
         public const string WindowStateRequested = "Loadout.Window.StateRequested"; // 无参
         public const string WindowChanged = "Loadout.Window.Changed";               // LoadoutWindowState
+        public const string InspectWeapon = "Loadout.InspectWeapon";               // 整备窗口地址，载荷为条目 ID
         public const string OperationRequested = "Loadout.Operation.Requested";     // LoadoutDropIntent
         public const string OperationCompleted = "Loadout.Operation.Completed";     // LoadoutOperationResult
     }

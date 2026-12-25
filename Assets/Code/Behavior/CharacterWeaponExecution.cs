@@ -13,10 +13,11 @@ internal interface IFirearmRequests
         Ray sight, Vector3 forward, IReadOnlyList<BulletImpact> hits);
 }
 
-// 本地弹道和远端命中复核只提供接触结果。伤害必须等待整发提交成功。
+// 本地或远端路径提供接触结果，并在主机实际结算后通知本发操作者。
 internal interface IShotPath
 {
     BulletImpacts Resolve(CharacterHealth health, in WeaponShotOrigin origin, in WeaponShot shot);
+    void ConfirmHit(ShotOutcome outcome);
 }
 
 // 行为授权后排队等待抵肩，最终模型姿态和射线都必须来自当前帧。
@@ -118,12 +119,13 @@ internal sealed class CharacterWeaponExecution : IShotPath
             !gun.TryCommit(equipment.FirearmInventory, Time.timeAsDouble, continued, report, out shot, out recoveryEnd))
             return false;
         var impacts = path.Resolve(health, origin, shot);
+        var outcome = ShotOutcome.None;
         if (actor.IsAuthority)
         {
             // 先通知旁观端播放这发，避免致死消息先卸下武器。表现发送失败也要结算已扣弹的命中。
             try { sync?.ShotCommitted(shot.WeaponId); }
             catch (System.Exception error) { Debug.LogException(error, actor); }
-            impacts.ApplyDamage();
+            outcome = impacts.ApplyDamage();
         }
         if (mount && mount.isActiveAndEnabled)
         {
@@ -134,8 +136,15 @@ internal sealed class CharacterWeaponExecution : IShotPath
             }
             catch (System.Exception error) { Debug.LogException(error, mount); }
         }
+        if (outcome != ShotOutcome.None)
+        {
+            try { path.ConfirmHit(outcome); }
+            catch (System.Exception error) { Debug.LogException(error, actor); }
+        }
         return true;
     }
+
+    void IShotPath.ConfirmHit(ShotOutcome outcome) => ShotFeedback.Publish(actor, outcome);
 
     // 只有预测射击需要收集逐颗命中，单机和主机直接汇总。
     BulletImpacts IShotPath.Resolve(CharacterHealth shooter, in WeaponShotOrigin origin, in WeaponShot shot)

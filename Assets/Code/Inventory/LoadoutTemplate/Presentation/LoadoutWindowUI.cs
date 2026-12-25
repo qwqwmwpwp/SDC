@@ -29,6 +29,14 @@ namespace RPG4.LoadoutTemplate
             }
         }
         internal bool IsLobby { get; private set; }
+        internal void InspectWeapon(string id)
+        {
+            if (IsLobby && isOpen && !ConsumesEscape)
+            {
+                GetComponent<LoadoutDragController>()?.HidePointer();
+                EventBus.Global.Publish(LoadoutChannels.InspectWeapon, route, id);
+            }
+        }
         internal bool IsExternal(Component view) => lootRoot && view && view.transform.IsChildOf(lootRoot.transform);
         private bool IsLootOpen => isOpen && lootRoot && lootRoot.activeSelf;
 

@@ -69,6 +69,14 @@ internal struct CombatShotRejected : NetworkMessage
     public ulong Weapon, Request;
 }
 
+// 仅向射手确认实际扣血的整发结果，不携带目标身份和伤害数值。
+internal struct CombatHitConfirmed : NetworkMessage
+{
+    public uint Actor;
+    public ulong Request;
+    public ShotOutcome Outcome;
+}
+
 // 只通知旁观者播放一次。其他角色无需收到命中明细和武器剩余弹量。
 internal struct CombatShotPlayed : NetworkMessage
 {

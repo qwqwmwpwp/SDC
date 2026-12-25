@@ -22,13 +22,17 @@ internal struct BulletImpacts
         others[impact.Target] = damage;
     }
 
-    // 全发查询完成后，逐个目标立即结算这一发的全部接触。
-    internal void ApplyDamage()
+    // 逐个目标结算，只合并反馈。即使已有击杀，后续目标仍需扣血。
+    internal ShotOutcome ApplyDamage()
     {
-        first.ApplyDamage();
-        if (others == null) return;
+        var result = first.ApplyDamage();
+        if (others == null) return result;
         foreach (TargetDamage damage in others.Values)
-            damage.ApplyDamage();
+        {
+            var outcome = damage.ApplyDamage();
+            if (outcome > result) result = outcome;
+        }
+        return result;
     }
 
     // 保留这个目标的每一颗命中，常见的单弹命中直接存在结构体内。
@@ -46,11 +50,15 @@ internal struct BulletImpacts
         }
 
         // 将同一发的接触一次交给角色结算，隔离不同目标的回调。
-        internal void ApplyDamage()
+        internal ShotOutcome ApplyDamage()
         {
-            if (!Target) return;
-            try { Target.ApplyDamage(firstHit, additionalHits); }
-            catch (Exception error) { Debug.LogException(error, Target); }
+            if (!Target) return ShotOutcome.None;
+            try { return Target.ApplyDamage(firstHit, additionalHits); }
+            catch (Exception error)
+            {
+                Debug.LogException(error, Target);
+                return ShotOutcome.None;
+            }
         }
     }
 }

@@ -103,30 +103,5 @@ namespace RPG4.Backpack.Items
             foreach (RuntimeItem candidate in Enumerate(root)) if (candidate.ItemId == itemId) { item = candidate; return true; }
             return false;
         }
-        // 预览只覆盖一次指定父物品的本地槽，避免修改活物品和旧子树重复计入。
-        internal static IEnumerable<RuntimeItem> EnumerateReplacement(RuntimeItem root, ItemId parentItemId, string slotId, RuntimeItem replacement)
-        {
-            var seen = new HashSet<RuntimeItem>();
-            var ids = new HashSet<ulong>();
-            bool replaced = false;
-            foreach (RuntimeItem item in WalkReplacement(root, 0, parentItemId, slotId, replacement, seen, ids, ref replaced)) yield return item;
-            if (slotId != null && !replaced) throw new InvalidOperationException("预览父物品或槽不存在。");
-        }
-        private static List<RuntimeItem> WalkReplacement(RuntimeItem item, int depth, ItemId parentItemId, string slotId, RuntimeItem replacement,
-            HashSet<RuntimeItem> seen, HashSet<ulong> ids, ref bool replaced)
-        {
-            if (item == null || depth > RuntimeItemSnapshot.MaxDepth || !seen.Add(item) || seen.Count > RuntimeItemSnapshot.MaxTreeItems
-                || item.ItemId.IsValid && !ids.Add(item.ItemId.Value)) throw new InvalidOperationException("预览物品树含环、重复标识或超限。");
-            var result = new List<RuntimeItem> { item };
-            bool target = slotId != null && !replaced && item.ItemId == parentItemId;
-            if (target && item.Assembly.GetSlot(slotId) == null) throw new InvalidOperationException("预览槽不存在。");
-            if (target) replaced = true;
-            var children = new SortedDictionary<string, RuntimeItem>(StringComparer.Ordinal);
-            foreach (var pair in item.Assembly.InstalledChildren) children.Add(pair.Key, pair.Value);
-            if (target) { children.Remove(slotId); if (replacement != null) children.Add(slotId, replacement); }
-            foreach (RuntimeItem child in children.Values)
-                result.AddRange(WalkReplacement(child, depth + 1, parentItemId, slotId, replacement, seen, ids, ref replaced));
-            return result;
-        }
     }
 }

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using RPG4.Backpack.Items;
 using RPG4.LoadoutTemplate;
 using SDC.Events;
 using static WorkshopEvents;
@@ -23,13 +22,17 @@ internal sealed class Workshop : MonoBehaviour
     [Tooltip("依次为主武器 1、主武器 2、副武器。")]
     [SerializeField] private LobbyButton[] selectors;
     [SerializeField] private TMP_Text weaponName, durability, magazine, chamber;
-    [SerializeField] private LobbyButton chamberButton, actionTemplate;
+    [SerializeField] private LobbyButton chamberButton, fillButton;
+    [SerializeField] private LobbyButton buildButton;
+    [SerializeField] private GunsmithView gunsmithPrefab;
 
     private WorkshopEquipment equipment;
-    private EventSubscription weaponState, modelState, errors;
+    private EventSubscription weaponState, modelState, errors, inspect;
+    private GunsmithView gunsmith;
+    private string heldGun;
+    private int closedFrame = -1;
     private LoadoutDragController drag;
     private readonly List<(RectTransform content, Vector2 origin)> scrollStarts = new();
-    private readonly List<LobbyButton> actions = new();
     private int page;
     private GameObject Address => view.gameObject;
 
@@ -45,6 +48,7 @@ internal sealed class Workshop : MonoBehaviour
         nextModel.Click = () => ChangeModel(1);
         previousPage.Click = () => ChangePage(-1);
         nextPage.Click = () => ChangePage(1);
+        fillButton.Click = () => EventBus.Global.Publish(FillMagazine, Address);
         chamberButton.Click = () => EventBus.Global.Publish(ChamberRound, Address);
         for (int i = 0; i < WeaponSlots.Length; i++)
         {
@@ -73,6 +77,8 @@ internal sealed class Workshop : MonoBehaviour
             weaponState = bus.Subscribe<Weapon>(WeaponChanged, Address, view, RefreshWeapon);
             modelState = bus.Subscribe<byte>(ModelChanged, Address, view, value => model.text = profile.Assets.ModelName(value));
             errors = bus.Subscribe<string>(Failed, Address, view, ui.Notify);
+            inspect = bus.Subscribe<string>(LoadoutChannels.InspectWeapon, Address, view, OpenGunsmith);
+            buildButton.Click = () => OpenGunsmith(heldGun);
             equipment = new WorkshopEquipment(profile, Address);
             view.enabled = true;
             ChangePage(0);
@@ -84,6 +90,23 @@ internal sealed class Workshop : MonoBehaviour
             Debug.LogException(error, this);
             back();
             ui.Notify("整备界面载入失败，请检查背包配置。");
+        }
+
+        void OpenGunsmith(string id)
+        {
+            if (gunsmith || view.ConsumesEscape || !view.IsOpen) return;
+            try
+            {
+                // 不切换 MatchPanel 页面。背包继续接收提交，关闭时保留当前仓库页和滚动位置。
+                gunsmith = Instantiate(gunsmithPrefab, transform, false);
+                gunsmith.Open(profile, id, CloseGunsmith, ui.Notify);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error, this);
+                CloseGunsmith();
+                ui.Notify("无法打开武器构建，请检查装备和预览配置。");
+            }
         }
     }
 
@@ -108,55 +131,37 @@ internal sealed class Workshop : MonoBehaviour
         magazine.text = !weapon.IsGun ? "" : weapon.Capacity == 0 ? "未装弹匣" : $"弹匣   {weapon.Rounds}   /   {weapon.Capacity}";
         chamber.text = !weapon.IsGun ? "" : weapon.Chambered ? "已上膛" : "空膛";
         chamberButton.gameObject.SetActive(!weapon.Chambered && weapon.Rounds > 0);
-        RefreshActions(weapon.Parts);
+        fillButton.gameObject.SetActive(weapon.IsGun);
+        heldGun = weapon.GunId;
     }
 
-    // 镜座等配件会增减子槽，复用已有按钮并同步换绑标题和目标。
-    private void RefreshActions(IReadOnlyList<Part> parts)
+    private void CloseGunsmith()
     {
-        int row = 0;
-        if (parts != null)
-        {
-            foreach (var part in parts)
-            {
-                string title = part.Slot switch
-                {
-                    ItemAssemblySlots.Magazine => "弹匣",
-                    ItemAssemblySlots.Muzzle => "枪口",
-                    ItemAssemblySlots.Rail => "镜座",
-                    ItemAssemblySlots.Optic => "瞄具",
-                    _ => part.Name
-                };
-                Bind((part.Installed.IsValid ? "卸下" : "安装") + title,
-                    () => EventBus.Global.Publish(ExchangePart, Address, part));
-            }
-            Bind("补满随身弹匣", () => EventBus.Global.Publish(FillMagazine, Address));
-        }
-        for (; row < actions.Count; row++)
-        {
-            actions[row].Click = null;
-            actions[row].gameObject.SetActive(false);
-        }
-
-        void Bind(string text, Action click)
-        {
-            if (row == actions.Count)
-                actions.Add(Instantiate(actionTemplate, actionTemplate.transform.parent, false));
-            var button = actions[row++];
-            button.SetText(text);
-            button.Click = click;
-            button.gameObject.SetActive(true);
-        }
+        if (!gunsmith) return;
+        closedFrame = Time.frameCount;
+        gunsmith.gameObject.SetActive(false);
+        Destroy(gunsmith.gameObject);
+        gunsmith = null;
     }
 
     internal bool Tick()
     {
         equipment.Refresh();
+        if (gunsmith)
+        {
+            gunsmith.Tick();
+            return true;
+        }
+        // UGUI 的鼠标回调可能早于本帧的大厅快捷键。
+        if (closedFrame == Time.frameCount) return true;
         return drag.IsDragging || drag.IsWaiting || drag.CancelledThisFrame;
     }
 
     internal void Close()
     {
+        CloseGunsmith();
+        inspect.Dispose();
+        buildButton.Click = null;
         weaponState.Dispose();
         modelState.Dispose();
         errors.Dispose();
@@ -165,6 +170,5 @@ internal sealed class Workshop : MonoBehaviour
         equipment = null;
         if (view) view.enabled = false;
         proceed.Click = confirmButton.Click = backButton.Click = null;
-        RefreshActions(null);
     }
 }

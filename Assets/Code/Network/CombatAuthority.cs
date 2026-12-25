@@ -66,6 +66,14 @@ internal sealed class CombatAuthority
 
         public BulletImpacts Resolve(CharacterHealth health, in WeaponShotOrigin origin, in WeaponShot shot) =>
             authority.validator.Validate(authority.sync.Session, health, pose, request, shot, age);
+
+        public void ConfirmHit(ShotOutcome outcome)
+        {
+            // 伤害回调期间可能断线，不能把旧连接的回执发给重连者。
+            var sync = authority.sync;
+            if (sync.RemoteCombat == authority && sync.Owner != null)
+                CombatNetwork.ReplyHit(sync.Owner, request.Order, outcome);
+        }
     }
 
     // 连续旧弹序只触发一次完整校正，每发仍有独立的拒绝回执。

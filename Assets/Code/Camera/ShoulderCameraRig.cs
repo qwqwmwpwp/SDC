@@ -9,9 +9,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     private Player player;
     [SerializeField] private CinemachineVirtualCamera virtualCamera;
     [SerializeField] private CinemachineBrain brain;
-    [SerializeField] private Canvas aimReticle;
-    [SerializeField] private GameObject aimDot;
-    [SerializeField] private GameObject blockedMark;
+    [SerializeField] private ReticleUI reticle;
     [SerializeField] private Shader characterFadeShader;
     [SerializeField, Min(0f)] private float followHeight = 1.45f;
     [SerializeField, Min(0f)] private float shoulderWidth = 0.45f;
@@ -98,6 +96,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         ObservationView.Register(this, () => OutputCamera);
         LocalCursor.SetViewActive(true);
         fade.Bind(player, OutputCamera, characterFadeShader);
+        if (reticle) reticle.Bind(player);
     }
 
     // 采集阶段只预测角度和水平前向，不改变读者正在使用的镜头。
@@ -129,12 +128,10 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         }
 
         RefreshView(player.UsesAimCamera);
-        // Player.LateUpdate 已完成姿态采样和本发结算，直接开火时也可单独显示受阻标志。
-        bool blocked = player.Combat?.IsMuzzleBlocked() == true;
-        if (aimReticle) aimReticle.enabled = blocked || player.UsesAimCamera && player.CanUseWeapon &&
-            player.Input.AllowsWeapon;
-        if (blockedMark && blockedMark.activeSelf != blocked) blockedMark.SetActive(blocked);
-        if (aimDot && aimDot.activeSelf == blocked) aimDot.SetActive(!blocked);
+        // 本帧姿态与开火均已提交，枪管受阻沿用本发检查结果。
+        if (reticle)
+            reticle.Refresh(player.UsesAimCamera && player.CanUseWeapon && player.Input.AllowsWeapon,
+                player.Combat?.IsMuzzleBlocked() == true);
     }
 
     // 更新镜头跟随和剩余后坐，供输入管线从本帧实际画面读取准星。
@@ -307,10 +304,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
             recoilOutput.transform.rotation = baseOutputRotation;
         recoilOutput = null;
         recoil = Vector2.zero;
-        if (aimReticle)
-            aimReticle.enabled = false;
-        if (blockedMark) blockedMark.SetActive(false);
-        if (aimDot) aimDot.SetActive(true);
+        if (reticle) reticle.Bind(null);
         if (ownsView)
         {
             fade.Release();

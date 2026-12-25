@@ -33,6 +33,8 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 1011}
+  - {fileID: 1071}
+  - {fileID: 1081}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!114 &1002
@@ -96,7 +98,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1010}
-  m_Mesh: {fileID: -1464698385377129957, guid: 46d2e0c00c79f7442aaab40fe9f32015, type: 3}
+  m_Mesh: {fileID: 4300000, guid: d1c45e3b83ef48c98469d7244dadd7eb, type: 2}
 --- !u!23 &1013
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -247,7 +249,7 @@ MonoBehaviour:
   muzzle: {fileID: 1051}
   supportHandGrip: {fileID: 1021}
   shellEjectionPoint: {fileID: 0}
-  magazineSocket: {fileID: 0}
+  magazineSocket: {fileID: 1071}
   muzzleFlash: {fileID: 1063}
   shellEjectionEffect: {fileID: 0}
   shotAudioSource: {fileID: 1052}
@@ -266,6 +268,12 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   slotMounts:
+  - slotId: magazine
+    mount: {fileID: 1071}
+    fallbackModel: {fileID: 7898225008901231189, guid: d507dcaf151b49fa9385a93c565ee526, type: 3}
+  - slotId: rail
+    mount: {fileID: 1081}
+    fallbackModel: {fileID: 0}
   - slotId: muzzle
     mount: {fileID: 1051}
     fallbackModel: {fileID: 0}
@@ -421,3 +429,65 @@ ParticleSystem:
   m_CorrespondingSourceObject: {fileID: 5496666735084944233, guid: c14af62d6d592da42840ff67bcbe9f5e, type: 3}
   m_PrefabInstance: {fileID: 1061}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1070
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1071}
+  m_Layer: 0
+  m_Name: MagazineSocket
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1071
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1070}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -0.013, y: 0.061, z: 0.168}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1001}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1080
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1081}
+  m_Layer: 0
+  m_Name: RailMount
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1081
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1080}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -0.013, y: 0.1415, z: 0.135}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1001}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}

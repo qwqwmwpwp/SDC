@@ -14,18 +14,11 @@ namespace RPG4.Backpack.Items
         public float Interval { get; }
     }
 
-    /// <summary>战斗与装配预览共用的乘算规则；预览可显式替换枪口，不修改物品。</summary>
+    /// <summary>战斗快照与整枪试装草稿共用同一套参数计算。</summary>
     public static class WeaponParameterCalculator
     {
-        public static bool TryCalculate(RuntimeItem item, ItemManifestCatalog catalog, BackpackTag ammoItemType,
-            out WeaponCombatParameters parameters, RuntimeItem muzzleOverride = null, bool overrideMuzzle = false)
-        {
-            return TryCalculateAssembly(item, catalog, ammoItemType, out parameters,
-                item?.ItemId ?? ItemId.None, overrideMuzzle ? ItemAssemblySlots.Muzzle : null, muzzleOverride);
-        }
-
-        public static bool TryCalculateAssembly(RuntimeItem root, ItemManifestCatalog catalog, BackpackTag ammoItemType,
-            out WeaponCombatParameters parameters, ItemId parentItemId = default, string slotId = null, RuntimeItem replacement = null)
+        public static bool TryCalculate(RuntimeItem root, ItemManifestCatalog catalog, BackpackTag ammoItemType,
+            out WeaponCombatParameters parameters)
         {
             parameters = default;
             WeaponDefinitionFragment definition = root?.WeaponState?.Definition;
@@ -35,7 +28,7 @@ namespace RPG4.Backpack.Items
             float damage = definition.BaseDamage, spread = definition.SpreadAngle, recoil = 1f, interval = definition.ShotInterval;
             try
             {
-                foreach (RuntimeItem item in ItemAssemblyTraversal.EnumerateReplacement(root, parentItemId, slotId, replacement))
+                foreach (RuntimeItem item in ItemAssemblyTraversal.Enumerate(root))
                     Apply(item, ref damage, ref spread, ref recoil, ref interval);
             }
             catch (InvalidOperationException) { return false; }

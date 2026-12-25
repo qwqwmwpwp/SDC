@@ -168,9 +168,8 @@ namespace RPG4.LoadoutTemplate
 
         public void OnPointerDown(PointerEventData e)
         {
-            if (e.button != PointerEventData.InputButton.Left) return;
-            SetSelected(true);
-            interaction?.Press();
+            if (e.button == PointerEventData.InputButton.Left) SetSelected(true);
+            interaction?.Press(e);
         }
         public void OnPointerClick(PointerEventData e) => interaction?.Click(e);
         public void OnPointerUp(PointerEventData e) { if (!dragging) SetSelected(false); }

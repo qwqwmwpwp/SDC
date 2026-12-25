@@ -67,18 +67,20 @@ public sealed class CharacterHealth : MonoBehaviour
     }
 
     // 同一发对本角色只结算和通知一次，伤害最大的一处接触代表本次反应。
-    internal void ApplyDamage(in BulletImpact first, List<BulletImpact> additional)
+    internal ShotOutcome ApplyDamage(in BulletImpact first, List<BulletImpact> additional)
     {
-        if (!IsAuthority || !isActiveAndEnabled || CurrentHealth <= 0f) return;
+        if (!IsAuthority || !isActiveAndEnabled || CurrentHealth <= 0f) return ShotOutcome.None;
         var representative = first;
         float peak = DamageRegion(first);
         float total = peak;
+        bool headshot = first.Region == HitRegion.Head && peak > 0f;
         if (additional != null)
         {
             foreach (var hit in additional)
             {
                 float damage = DamageRegion(hit);
                 total += damage;
+                if (hit.Region == HitRegion.Head && damage > 0f) headshot = true;
                 if (damage <= peak) continue;
                 peak = damage;
                 representative = hit;
@@ -88,9 +90,10 @@ public sealed class CharacterHealth : MonoBehaviour
         if (total >= CurrentHealth)
         {
             Die(transform.InverseTransformDirection(representative.Direction));
-            return;
+            return ShotOutcome.Kill;
         }
 
+        float previous = CurrentHealth;
         CurrentHealth -= total;
         // 较弱事件只影响数值，省去其局部坐标换算。
         if (total > 0f && total >= strongest.Damage)
@@ -98,7 +101,11 @@ public sealed class CharacterHealth : MonoBehaviour
             var impact = new InjuryImpact(transform, representative, total);
             if (impact.TakesPriorityOver(strongest)) strongest = impact;
         }
+        // 监听者可能同步造成下一次伤害，先锁定这一发自己的扣血结果。
+        bool damaged = CurrentHealth < previous;
         NotifyChanged();
+        if (!damaged) return ShotOutcome.None;
+        return headshot ? ShotOutcome.Headshot : ShotOutcome.Hit;
     }
 
     // 部位扣原始伤害，总生命扣应用部位倍率后的伤害。

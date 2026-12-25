@@ -70,6 +70,20 @@ namespace RPG4.Combat
 
         public GameObject GetModel(ItemId itemId) => FindModel(itemId);
 
+        // 挂点属于父件。查当前实例索引而不直接遍历挂点子物体，后者可能还有本帧待销毁的旧模型。
+        public Transform GetSlotMount(ItemId parent, string slotId, out GameObject installed)
+        {
+            installed = null;
+            if (!parent.IsValid || string.IsNullOrEmpty(slotId)) return null;
+            var model = FindModel(parent);
+            var view = model ? model.GetComponentInChildren<ItemAssemblyModelView>(true) : null;
+            if (!view || view.boundItem?.ItemId != parent || !view.mounts.TryGetValue(slotId, out var entry))
+                return null;
+            var child = view.boundItem.Assembly.GetChild(slotId);
+            if (child != null) view.modelsByItem.TryGetValue(child.ItemId, out installed);
+            return entry.mount;
+        }
+
         private void OnItemChanged(RuntimeItem item)
         {
             if (ReferenceEquals(item, boundItem) && structureRevision != item.StructureRevision)

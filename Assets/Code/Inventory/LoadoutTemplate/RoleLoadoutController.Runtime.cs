@@ -148,11 +148,6 @@ namespace RPG4.LoadoutTemplate
 
         public bool TryExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) => ExchangeChild(weaponId, ItemAssemblySlots.Magazine, magazineId, false, out error);
         public bool CanExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) => ExchangeChild(weaponId, ItemAssemblySlots.Magazine, magazineId, true, out error);
-        public bool TryExchangeWeaponAttachment(ItemId weaponId, WeaponAttachmentSlot slot, ItemId attachmentId, out string error)
-            => slot == WeaponAttachmentSlot.Muzzle ? ExchangeChild(weaponId, ItemAssemblySlots.Muzzle, attachmentId, false, out error) : Fail("未知武器附件槽。", out error);
-        public bool CanExchangeWeaponAttachment(ItemId weaponId, WeaponAttachmentSlot slot, ItemId attachmentId, out string error)
-            => slot == WeaponAttachmentSlot.Muzzle ? ExchangeChild(weaponId, ItemAssemblySlots.Muzzle, attachmentId, true, out error) : Fail("未知武器附件槽。", out error);
-        public bool TryExchangeAssembly(ItemId parentId, string slotId, ItemId incomingId, out string error) => ExchangeChild(parentId, slotId, incomingId, false, out error);
         private bool ExchangeChild(ItemId parentId, string slotId, ItemId incomingId, bool preview,
             out string error) => ExecuteRuntime(work =>
         {
@@ -169,7 +164,7 @@ namespace RPG4.LoadoutTemplate
             parent.Assembly.SetChild(slotId, null);
             if (incoming != null) parent.Assembly.SetChild(slotId, incoming);
             if (!ItemAssemblyRules.TryValidateConflicts(new List<RuntimeItem>(ItemAssemblyTraversal.Enumerate(FindRoot(parent))), out _, out _, out string failure)) return failure;
-            if (previous != null && !work.TryPlace(previous, preferred, origin, out failure)) return failure;
+            if (previous != null && !work.TryPlace(previous, preferred, origin, out _, out failure)) return failure;
             return null;
         }, out error, preview);
         private static RuntimeItem FindRoot(RuntimeItem item) { while (item.ParentItem != null) item = item.ParentItem; return item; }
@@ -177,7 +172,7 @@ namespace RPG4.LoadoutTemplate
         // 将请求范围内的物品副本统一校验、提交并发布变更。
         private bool ExecuteRuntime(Func<RuntimeWorkspace, string> mutate,
             out string error, bool preview = false, IReservedConsumeEffect effect = null, ItemId consumed = default,
-            ItemId? equippedWeapon = null)
+            ItemId? equippedWeapon = null, LootSource[] warehouse = null)
         {
             LoadoutCommitRecord commit = null;
             if (!CanStartRuntime(out error)) return false;
@@ -193,6 +188,7 @@ namespace RPG4.LoadoutTemplate
                 using (LoadoutProfiler.Prepare.Auto())
                 {
                     if (!RuntimeWorkspace.TryCreate(this, equippedWeapon, out RuntimeWorkspace work, out error)) return false;
+                    if (warehouse != null) work.AddWarehouse(warehouse);
                     error = mutate(work);
                     if (error != null) return false;
                     if (!work.TryPrepare(out Dictionary<ILoadoutEndpoint, List<ItemDisplayData>> changes,
@@ -219,6 +215,10 @@ namespace RPG4.LoadoutTemplate
                 PublishRuntimeTransaction(commit, () =>
                 {
                     prepared.PublishChanges();
+                    // 每页仓库只有一个网格，版本由网格推进，页面通知须等整笔提交完成。
+                    if (warehouse != null)
+                        foreach (var page in warehouse)
+                            if (prepared.Candidates.ContainsKey(page.Sections[0].Grid)) page.Publish();
                     if (effect != null) SafeNotify(effect.Publish);
                 });
                 error = null;
@@ -245,7 +245,7 @@ namespace RPG4.LoadoutTemplate
             if (RuntimeChanged != null) foreach (Action listener in RuntimeChanged.GetInvocationList()) SafeNotify(listener);
         }
         private void SafeNotify(Action notify) { try { notify(); } catch (Exception exception) { Debug.LogException(exception, this); } }
-        private bool TryDefinition(RuntimeItem runtime, out LoadoutItemDefinition definition)
+        internal bool TryDefinition(RuntimeItem runtime, out LoadoutItemDefinition definition)
         {
             foreach (LoadoutItemDefinition candidate in runtimeItemDefinitions ?? Array.Empty<LoadoutItemDefinition>())
                 if (candidate != null && candidate.Manifest != null && candidate.Manifest.ItemType.MatchesTagExact(runtime.ItemType)) { definition = candidate; return true; }
@@ -253,7 +253,7 @@ namespace RPG4.LoadoutTemplate
             definition = null; return false;
         }
 
-        private sealed class RuntimeWorkspace
+        private sealed partial class RuntimeWorkspace
         {
             private readonly RoleLoadoutController role;
             private readonly Dictionary<ILoadoutEndpoint, ContainerSnapshot> original = new Dictionary<ILoadoutEndpoint, ContainerSnapshot>();
@@ -344,19 +344,28 @@ namespace RPG4.LoadoutTemplate
                 ItemDisplayData display = RootDisplay(id);
                 items[endpoint].Remove(display);
             }
-            internal bool TryPlace(RuntimeItem runtime, ILoadoutEndpoint preferred, Vector2Int origin, out string error)
+            internal bool TryPlace(RuntimeItem runtime, ILoadoutEndpoint preferred, Vector2Int origin,
+                out ILoadoutEndpoint destination, out string error, IEnumerable<ILoadoutEndpoint> order = null)
             {
+                destination = null;
                 error = null;
                 if (!role.TryDefinition(runtime, out LoadoutItemDefinition definition)) { error = "卸下物品缺少显示定义。"; return false; }
                 ItemDisplayData display = definition.Create("runtime/" + runtime.ItemId.Value, origin, runtime.StackCount, runtimeItem: runtime);
-                if (preferred != null && TryPlaceAt(preferred, display, origin)) return true;
-                foreach (var pair in items)
+                if (preferred != null && TryPlaceAt(preferred, display, origin))
                 {
-                    if (original[pair.Key].IsSlot) continue;
-                    foreach (Vector2Int cell in original[pair.Key].ValidCells)
+                    destination = preferred;
+                    return true;
+                }
+                var rotated = display.WithRotation(!display.Rotated);
+                foreach (var endpoint in order ?? items.Keys)
+                {
+                    if (original[endpoint].IsSlot) continue;
+                    foreach (Vector2Int cell in original[endpoint].ValidCells)
                     {
-                        if (TryPlaceAt(pair.Key, display, cell)) return true;
-                        if (TryPlaceAt(pair.Key, display.WithRotation(!display.Rotated), cell)) return true;
+                        if (!TryPlaceAt(endpoint, display, cell) &&
+                            (display.Size == rotated.Size || !TryPlaceAt(endpoint, rotated, cell))) continue;
+                        destination = endpoint;
+                        return true;
                     }
                 }
                 error = "角色容器没有可容纳卸下物品的空位。"; return false;
@@ -364,6 +373,11 @@ namespace RPG4.LoadoutTemplate
             private bool TryPlaceAt(ILoadoutEndpoint endpoint, ItemDisplayData display, Vector2Int origin)
             {
                 if (!items.ContainsKey(endpoint) || original[endpoint].IsSlot) return false;
+                // 仓库逐格选位时，先跳过与未改动物品重叠的格子。改过的装配树会重新测量，最终仍走共享判定。
+                var footprint = new RectInt(origin, display.Size);
+                foreach (var item in items[endpoint])
+                    if (!clonedRoots.Contains(item.RuntimeItem) && footprint.Overlaps(new RectInt(item.Origin, item.Size)))
+                        return false;
                 var candidate = new List<ItemDisplayData>();
                 foreach (ItemDisplayData current in items[endpoint])
                     candidate.Add(current.RuntimeItem == null ? current : current.WithRuntime(current.RuntimeItem));

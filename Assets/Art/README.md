@@ -4,7 +4,8 @@
 
 | 素材 | 修改时检查 |
 | --- | --- |
-| [大厅图层](UI/Lobby/) | `station` 和 `focus` 是背景，`row` 和 `selectedRow` 是列表行。替换按钮时核对[两组状态图的顺序](../PrefabsAndData/README.md#大厅与整备) |
+| [大厅图层](UI/Lobby/) | `station` 和 `focus` 是背景，`row` 和 `selectedRow` 是列表行。替换按钮时核对[主菜单各项的标签与高亮图](../PrefabsAndData/README.md#大厅与整备) |
+| [武器构建](UI/Gunsmith/) | [Depot.png](UI/Gunsmith/Depot.png) 是背景，[GunsmithUI.png](UI/Gunsmith/GunsmithUI.png) 提供卡片、挂点和控件切片。槽位样式见[构建预制体](../PrefabsAndData/README.md#武器构建)，配件图取[物品图标](#背包素材) |
 | [界面](UI/) | [背包](#背包素材)、[健康面板](UI/HealthPanel/)和[武器 HUD](UI/WeaponHUD/) 分目录存放。另见[字体](Fonts/)和[音频](Audio/) |
 | [照小兔](ZhaoXiaoTu/) | 换骨架时核对[附属运动](../Code/Models/ZhaoXiaoTu/ZhaoSecondaryMotion.cs)所需的发辫、裙摆和身体骨骼 |
 | [武器](Weapons/) | 手持外观由[物品定义与清单](../PrefabsAndData/README.md#物品与手持模型)选择 |
