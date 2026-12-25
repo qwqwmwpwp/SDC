@@ -49,7 +49,6 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   role: {fileID: 500003}
-  roleAddress: {fileID: 0}
   ownerKey: local-player
   interactionDistance: 3
 --- !u!114 &500003

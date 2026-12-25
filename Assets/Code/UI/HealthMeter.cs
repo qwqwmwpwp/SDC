@@ -8,10 +8,9 @@ public sealed class HealthMeter : MonoBehaviour
 {
     [SerializeField] private TMP_Text amount;
     [SerializeField] private Image fill;
+    [Tooltip("勾选时保留文字和进度条各自的颜色。否则按剩余生命在零、半血和满血三色间插值。")]
     [SerializeField] private bool usePrefabColors;
-    private static readonly Color Healthy = new Color32(131, 217, 168, 255);
-    private static readonly Color Injured = new Color32(245, 196, 113, 255);
-    private static readonly Color Depleted = new Color32(242, 111, 92, 255);
+    [SerializeField] private Color depleted, injured, healthy;
 
     // 根据剩余比例更新条长，向上取整显示读数。
     internal void Display(float current, float maximum)
@@ -22,8 +21,8 @@ public sealed class HealthMeter : MonoBehaviour
         if (usePrefabColors) return;
 
         Color tint = fraction < 0.5f
-            ? Color.Lerp(Depleted, Injured, fraction * 2f)
-            : Color.Lerp(Injured, Healthy, fraction * 2f - 1f);
+            ? Color.Lerp(depleted, injured, fraction * 2f)
+            : Color.Lerp(injured, healthy, fraction * 2f - 1f);
         amount.color = tint;
         fill.color = tint;
     }

@@ -22,18 +22,18 @@ namespace RPG4.LoadoutTemplate
                 if (id == intent.SourceContainerId) from = endpoint;
                 if (id == intent.TargetContainerId) to = endpoint;
             }
-            bool usesLoot = from is LootEndpoint || to is LootEndpoint;
+            bool usesLoot = from is LootEndpoint || to is LootEndpoint ||
+                (from == null || to == null) && receipts.WasLoot(intent.RequestId);
             var external = usesLoot ? source : null;
             var channel = usesLoot ? LoadoutOperationChannel.Loot : LoadoutOperationChannel.Inventory;
             var key = role.CreateOperationKey(channel, intent.RequestId, session);
             var before = role.CaptureStateVersion(external);
-            var request = new LoadoutOperationRequest(from?.EventSource, to?.EventSource, intent);
-            if (receipts.TryReplay(request, key, before, out var replay, external?.Id)) return replay;
+            if (receipts.TryReplay(intent, key, before, out var replay)) return replay;
 
             var failure = role.CommitTransfer(from, to, intent, key, before, external, out var commit);
             var outcome = new LoadoutOperationOutcome(key, commit == null ? failure.Code : LoadoutResultCode.Success,
                 failure.Reason, commit, role.CaptureStateVersion(external));
-            receipts.Store(request, outcome, external?.Id);
+            receipts.Store(intent, outcome);
             if (commit != null) role.CommitCoordinator.Flush();
             return outcome;
         }

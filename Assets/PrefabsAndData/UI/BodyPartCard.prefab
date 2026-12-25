@@ -1156,3 +1156,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   amount: {fileID: 10012}
   fill: {fileID: 10020}
+  usePrefabColors: 0
+  depleted: {r: 0.94901961, g: 0.43529412, b: 0.36078432, a: 1}
+  injured: {r: 0.96078432, g: 0.76862746, b: 0.44313726, a: 1}
+  healthy: {r: 0.51372552, g: 0.8509804, b: 0.65882355, a: 1}

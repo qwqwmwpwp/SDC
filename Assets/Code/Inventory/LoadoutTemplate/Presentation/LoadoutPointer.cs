@@ -35,6 +35,11 @@ namespace RPG4.LoadoutTemplate
         {
             if (pinned || item == null) return;
             hovered = source;
+            if (source is LoadoutSlotUI slot && slot.Snapshot?.Rules.IsGroundBody == true)
+            {
+                Show(item.Name, string.Empty, LoadoutArt.Amber);
+                return;
+            }
             string info = $"占格  {item.Size.x} × {item.Size.y}";
             if (item.Capacity > 0) info += $"     弹量  {item.Rounds}/{item.Capacity}";
             else if (item.Count > 1) info += $"     数量  {item.Count}";

@@ -47,17 +47,6 @@ namespace RPG4.LoadoutTemplate
         // 查询库存槽是否拥有独立储物端点。
         public static bool HasStorage(this LoadoutSlotId id) => id.Layout().Container != ContainerKind.None;
 
-        // 检查分区能否携带本体，物品与实际储物类别由数据端核对。
-        internal static bool CanDropBody(LootSectionKind section)
-        {
-            foreach (var id in All)
-            {
-                var layout = id.Layout();
-                if (layout.Loot == section && layout.DropBody) return true;
-            }
-            return false;
-        }
-
         internal static readonly IReadOnlyList<LoadoutSlotId> All = Array.AsReadOnly((LoadoutSlotId[])Enum.GetValues(typeof(LoadoutSlotId)));
     }
 }

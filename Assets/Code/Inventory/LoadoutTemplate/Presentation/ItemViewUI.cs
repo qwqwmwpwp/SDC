@@ -18,9 +18,11 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private TMP_Text nameLabel;
         [SerializeField] private CanvasGroup group;
         [SerializeField] private LoadoutFrame frame;
-        [SerializeField] private Color selectedColor = new Color(0.3f, 0.55f, 0.8f, 1f);
+        [SerializeField] private Color selectedColor, selectedFrameColor;
+        [SerializeField] private Color railLabelColor, opticLabelColor;
         private RectTransform rect;
         private Color normalColor;
+        private Color? normalNameColor;
         private bool cachedColor, cachedIconMetrics;
         private Vector2 iconPadding;
         private bool dragging;
@@ -38,7 +40,6 @@ namespace RPG4.LoadoutTemplate
         {
             drag = GetComponentInParent<LoadoutDragController>();
             ConfigureRaycasts();
-            ConfigureLabels();
             RefreshSelection();
         }
 
@@ -79,13 +80,14 @@ namespace RPG4.LoadoutTemplate
             }
             RectTransform.sizeDelta = pixelSize;
             if (countLabel != null) countLabel.text = LoadoutArt.Amount(value);
-            // 配件只给标签着色，旋转后缩成单列也能读到类别。
+            // 首次绑定可能早于 Awake，先保留预制体的文字本色。旋转到单列时只写配件类别。
             if (nameLabel != null)
             {
+                normalNameColor ??= nameLabel.color;
                 var tag = value?.ItemType ?? BackpackTag.Empty;
-                var (category, tint) = tag.MatchesTag(Rail) ? ("镜座", LoadoutArt.Mint)
-                    : tag.MatchesTag(Optic) ? ("瞄具", LoadoutArt.Amber)
-                    : tag.MatchesTag(Muzzle) ? ("枪口", Color.white) : ("", Color.white);
+                var (category, tint) = tag.MatchesTag(Rail) ? ("镜座", railLabelColor)
+                    : tag.MatchesTag(Optic) ? ("瞄具", opticLabelColor)
+                    : (tag.MatchesTag(Muzzle) ? "枪口" : "", normalNameColor.Value);
                 nameLabel.text = value != null && value.Size.x >= 2 ? value.Name : category;
                 nameLabel.color = tint;
             }
@@ -93,7 +95,6 @@ namespace RPG4.LoadoutTemplate
             if (icon != null)
             {
                 icon.sprite = value?.Icon;
-                icon.preserveAspect = true;
                 icon.enabled = value?.Icon != null;
                 if (icon.rectTransform != RectTransform)
                 {
@@ -149,25 +150,10 @@ namespace RPG4.LoadoutTemplate
             if (background != null) background.raycastTarget = receiveInput;
         }
 
-        private void ConfigureLabels()
-        {
-            if (icon != null) icon.raycastTarget = false;
-            if (countLabel != null) countLabel.raycastTarget = false;
-            if (nameLabel != null)
-            {
-                nameLabel.raycastTarget = false;
-                nameLabel.enableWordWrapping = false;
-                nameLabel.fontSizeMax = nameLabel.fontSize;
-                nameLabel.fontSizeMin = 10;
-                nameLabel.enableAutoSizing = true;
-                nameLabel.overflowMode = TextOverflowModes.Ellipsis;
-            }
-        }
-
         private void RefreshSelection()
         {
             if (background != null) background.color = selected ? selectedColor : normalColor;
-            if (frame) frame.Highlight(selected ? LoadoutArt.Amber : null);
+            if (frame) frame.Highlight(selected ? selectedFrameColor : null);
         }
 
         private void BindInteraction()

@@ -10,6 +10,7 @@ using UnityEngine.SceneManagement;
 public sealed class MatchSession : MonoBehaviour
 {
     [SerializeField] private LobbyAssets lobby;
+    [SerializeField] private LobbyCanvas lobbyCanvas;
     [SerializeField] private GameObject lobbyCamera;
     [SerializeField] private EnemyInputPipeline enemyPrefab;
     [SerializeField] private string defaultMap = "SampleScene";
@@ -34,6 +35,7 @@ public sealed class MatchSession : MonoBehaviour
     internal RoomState Room => online?.Room ?? default;
     internal bool IsOnline => online != null;
     internal Player Local => battle ? battle.Local : null;
+    internal BattleUI BattleUI => battle ? battle.battleUI : null;
     internal int MaxPlayers => Mathf.Clamp(maxPlayers, 2, 32);
     internal ushort Port => online?.Port ?? MatchCatalog.DefaultPort;
     internal string MapScene => Room.Scene ?? defaultMap;
@@ -66,9 +68,9 @@ public sealed class MatchSession : MonoBehaviour
     // 大厅在对局期间保留连接、档案和输入系统，地图不再重复创建它们。
     private void Start()
     {
-        if (active || !lobby || !lobby.HasModels || !lobbyCamera)
+        if (active || !lobby || !lobby.HasModels || !lobbyCanvas || !lobbyCamera)
         {
-            Debug.LogError("大厅需要唯一的对局入口、角色预制体和大厅相机。", this);
+            Debug.LogError("大厅需要唯一的对局入口、角色预制体、大厅画布和相机。", this);
             enabled = false;
             return;
         }
@@ -76,7 +78,7 @@ public sealed class MatchSession : MonoBehaviour
         var preview = Battlefield.Find(SceneManager.GetActiveScene());
         if (preview) defaultMap = preview.gameObject.scene.name;
         Profile = new LocalProfile(lobby, transform);
-        panel = new MatchPanel(this, lobby);
+        panel = new MatchPanel(this, lobbyCanvas);
         lobbyCamera.SetActive(!preview);
         panel.Home();
         if (preview) Solo();

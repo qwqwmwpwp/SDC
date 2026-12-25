@@ -7,7 +7,6 @@ using UnityEngine;
 public sealed class LocalRoleBackpack : MonoBehaviour
 {
     [SerializeField] private RoleLoadoutController role;
-    [SerializeField] private GameObject roleAddress;
     [SerializeField] private string ownerKey = "local-player"; // 独立背包示例使用与面板相同的本机地址。
     [SerializeField, Min(.1f)] private float interactionDistance = 3f;
     private ILoadoutConnection connection;
@@ -27,18 +26,20 @@ public sealed class LocalRoleBackpack : MonoBehaviour
     // 将本地窗口绑定到该操作者的库存和对应面板路由。
     private void OnEnable()
     {
-        if (!role || (!roleAddress && string.IsNullOrWhiteSpace(ownerKey)))
+        if (!role)
         {
-            Debug.LogError("本地背包缺少角色库存或面板路由。", this);
+            Debug.LogError("本地背包缺少角色库存。", this);
             return;
         }
+        // 战场使用角色根对象。只有独立示例按名称配对并自行初始化库存。
+        object route = gameObject;
         if (connection == null)
         {
-            // 独立背包示例没有玩家和角色地址，只有此入口直接创建本地库存。
-            if (roleAddress || GetComponentInParent<Player>()) return;
+            if (GetComponentInParent<Player>()) return;
+            if (string.IsNullOrWhiteSpace(ownerKey)) { Debug.LogError("独立背包缺少窗口标识。", this); return; }
             if (!role.InitializeAuthority(0, out string error)) { Debug.LogError(error, this); return; }
+            route = string.Intern(ownerKey);
         }
-        object route = roleAddress ? (object)roleAddress : string.Intern(ownerKey);
         window = new LocalLoadoutWindow(role, route, connection);
         window.WindowOpened += OnWindowOpened;
         window.Connect();

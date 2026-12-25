@@ -10,6 +10,7 @@ using UnityEngine.UI;
 public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
 {
     [Header("战斗背包展示")]
+    [SerializeField] private LoadoutPortraitStage stagePrefab;
     [SerializeField] private AnimationClip idle;
     [SerializeField] private GameObject viewRoot;
     [SerializeField] private RawImage image;
@@ -17,6 +18,7 @@ public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
     [SerializeField] private TMP_Text life;
     [SerializeField] private RectTransform bar;
     [SerializeField, Range(45f, 360f)] private float degreesPerWidth = 210f;
+    private Player owner;
     private LoadoutTemplateUI layout;
     private CharacterHealth health;
     private RoleLoadoutController role;
@@ -24,28 +26,47 @@ public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
     private EventSubscription commits;
     private bool refresh;
 
-    private void OnEnable()
+    // 关窗只暂停展示。换绑时连同旧角色的握点、动画图和纹理一起释放。
+    internal void Bind(Player owner)
     {
-        var equipment = GetComponentInParent<CharacterEquipment>();
+        if (ReferenceEquals(this.owner, owner)) return;
+        if (isActiveAndEnabled) Hide();
+        if (portrait != null)
+        {
+            image.enabled = false;
+            image.texture = null;
+            portrait.Dispose();
+            portrait = null;
+        }
+        this.owner = owner;
+        if (isActiveAndEnabled) Show();
+    }
+
+    private void OnEnable() => Show();
+
+    private void Show()
+    {
+        var equipment = owner ? owner.GetComponent<CharacterEquipment>() : null;
         // 大厅只复用装备槽，关闭整个展示子树，避免透明预览块抢走大厅按钮的射线。
         viewRoot.SetActive(equipment && equipment.Role);
         if (!viewRoot.activeSelf) return;
         role = equipment.Role;
         layout = GetComponentInParent<LoadoutTemplateUI>();
-        health = equipment.GetComponent<CharacterHealth>();
+        health = owner.GetComponent<CharacterHealth>();
         if (portrait == null)
         {
             // 重连时沿用已入场角色的外观，当前本机档案可能已切换选角。
-            var appearance = equipment.TryGetComponent<Player>(out var player) ? player.Appearance : null;
-            if (!appearance || appearance.gameObject.scene.IsValid() || !appearance.IsValid || !idle)
+            var appearance = owner.Appearance;
+            var size = image.rectTransform.rect.size;
+            if (!stagePrefab || !stagePrefab.IsValid || !appearance || appearance.gameObject.scene.IsValid() ||
+                !appearance.IsValid || !idle || size.x <= 0 || size.y <= 0)
             {
-                Debug.LogError("背包预览缺少有效的角色外观或待机动作。", this);
+                Debug.LogError("背包预览需要有效的展示台、角色外观、待机动作和画面尺寸。", this);
                 viewRoot.SetActive(false);
                 return;
             }
             characterName.text = appearance.DisplayName;
-            var size = image.rectTransform.rect.size;
-            portrait = new LoadoutPortrait(gameObject.scene, appearance, idle, size.x / size.y);
+            portrait = new LoadoutPortrait(gameObject.scene, stagePrefab, appearance, idle, size.x / size.y);
             image.texture = portrait.Texture;
             image.enabled = true;
         }
@@ -95,10 +116,14 @@ public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
         portrait.Pose();
     }
 
-    private void OnDisable()
+    private void OnDisable() => Hide();
+
+    private void Hide()
     {
         commits.Dispose();
         if (health) health.Changed -= ReadHealth;
+        health = null;
+        role = null;
         portrait?.Show(false);
     }
 

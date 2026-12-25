@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 namespace RPG4.LoadoutTemplate
@@ -6,38 +5,25 @@ namespace RPG4.LoadoutTemplate
     /// <summary>每次打开窗口创建独立的回执表，阻止同一操作重复提交。</summary>
     internal sealed class LocalLoadoutReceipts
     {
-        private readonly struct Receipt
-        {
-            internal Receipt(LoadoutOperationRequest request, LoadoutOperationOutcome outcome, string contextId)
-            {
-                Source = request.Source; Target = request.Target;
-                Intent = request.Intent; Outcome = outcome; ContextId = contextId;
-            }
-            private object Source { get; }
-            private object Target { get; }
-            private LoadoutDropIntent Intent { get; }
-            private string ContextId { get; }
-            internal LoadoutOperationOutcome Outcome { get; }
-            internal bool Matches(LoadoutOperationRequest request, LoadoutOperationKey key, string contextId) =>
-                ReferenceEquals(Source, request.Source) && ReferenceEquals(Target, request.Target)
-                && Intent.Equals(request.Intent)
-                && Outcome.Key.Equals(key) && string.Equals(ContextId, contextId, StringComparison.Ordinal);
-        }
-
         private const int Capacity = 128;
-        private readonly Dictionary<int, Receipt> receipts = new Dictionary<int, Receipt>();
+        private readonly Dictionary<int, (LoadoutDropIntent Intent, LoadoutOperationOutcome Outcome)> receipts = new();
         private readonly Queue<int> order = new Queue<int>();
         private int highestRequest;
 
+        // 整包拾取或交换成功后原本体槽已经注销，重发仍须用原操作的来源校验回执。
+        internal bool WasLoot(int requestId) => receipts.TryGetValue(requestId, out var receipt)
+            && receipt.Outcome.Key.Channel == LoadoutOperationChannel.Loot;
+
         // 返回 true 表示已有回执或应拒绝。只有新编号会推进最高编号并进入执行。
-        internal bool TryReplay(LoadoutOperationRequest request, LoadoutOperationKey key, LoadoutStateVersion current,
-            out LoadoutOperationOutcome outcome, string contextId = null)
+        internal bool TryReplay(LoadoutDropIntent request, LoadoutOperationKey key, LoadoutStateVersion current,
+            out LoadoutOperationOutcome outcome)
         {
             outcome = null;
-            if (receipts.TryGetValue(request.RequestId, out Receipt receipt))
+            if (receipts.TryGetValue(request.RequestId, out var receipt))
             {
-                outcome = receipt.Matches(request, key, contextId)
-                    ? new LoadoutOperationOutcome(key, receipt.Outcome.Code, receipt.Outcome.Message, receipt.Outcome.Commit, current)
+                var original = receipt.Outcome;
+                outcome = original.Key.Equals(key) && original.Current.SourceId == current.SourceId && receipt.Intent.Equals(request)
+                    ? new LoadoutOperationOutcome(key, original.Code, original.Message, original.Commit, current)
                     : new LoadoutOperationOutcome(key, LoadoutResultCode.DuplicateRequestConflict,
                         "重复请求编号对应不同操作。", null, current);
                 return true;
@@ -57,10 +43,10 @@ namespace RPG4.LoadoutTemplate
             return false;
         }
 
-        internal void Store(LoadoutOperationRequest request, LoadoutOperationOutcome outcome, string contextId = null)
+        internal void Store(LoadoutDropIntent request, LoadoutOperationOutcome outcome)
         {
             if (receipts.Count == Capacity) receipts.Remove(order.Dequeue());
-            receipts.Add(request.RequestId, new Receipt(request, outcome, contextId));
+            receipts.Add(request.RequestId, (request, outcome));
             order.Enqueue(request.RequestId);
         }
     }

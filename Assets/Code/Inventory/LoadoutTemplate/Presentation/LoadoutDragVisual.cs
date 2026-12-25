@@ -225,6 +225,32 @@ namespace RPG4.LoadoutTemplate
             }
         }
 
+        // 拖动期间按视口内的距离加速。即使指针静止，格子滚过它时也要重新判定落点。
+        internal void ScrollAtEdge(LoadoutWindowUI screen)
+        {
+            var scroll = targetScroll;
+            if (!moving || !Application.isFocused || !scroll || !scroll.gameObject.activeInHierarchy ||
+                !screen || !screen.IsExternal(scroll) || !scroll.vertical || !scroll.viewport || !scroll.content) return;
+            if (!(scroll == sourceScroll ? sourceScrollEnabled : targetScrollEnabled)) return;
+
+            Rect bounds = scroll.viewport.rect;
+            float overflow = scroll.content.rect.height - bounds.height;
+            if (overflow <= 0f || !RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                scroll.viewport, lastPosition, movementCamera, out var point) || !bounds.Contains(point)) return;
+            float band = Mathf.Min(64f, bounds.height * .15f);
+            float direction = Mathf.Clamp01(1f - (bounds.yMax - point.y) / band)
+                - Mathf.Clamp01(1f - (point.y - bounds.yMin) / band);
+            if (direction == 0f) return;
+
+            // ScrollRect 暂停时直接移动内容，避免设置归一化位置逐帧强制重建整个画布。
+            float current = scroll.verticalNormalizedPosition;
+            float next = Mathf.Clamp01(current + direction * 720f * Mathf.Min(Time.unscaledDeltaTime, .05f) / overflow);
+            if (Mathf.Approximately(current, next)) return;
+            scroll.content.anchoredPosition += Vector2.up * ((current - next) * overflow);
+            if (scroll.verticalScrollbar) scroll.verticalScrollbar.SetValueWithoutNotify(next);
+            MoveAndReport(lastPosition);
+        }
+
         /// <summary>移动拖动视图，按实际落点上报命中的槽位或网格坐标。</summary>
         private void MoveAndReport(Vector2 position)
         {
@@ -266,7 +292,8 @@ namespace RPG4.LoadoutTemplate
                     scroll = hit.GetComponentInParent<ScrollRect>();
                 }
             }
-            SetTargetScroll(targetSlot != null || targetGrid != null ? scroll : null);
+            // 同栏拖动和分区标题、间隙也要保留当前滚动区，避免滚到网格边界就停止。
+            SetTargetScroll(scroll && scroll.transform.IsChildOf(controller.transform) ? scroll : null);
             if (targetGrid && host is ItemViewUI view)
             {
                 var targetSize = targetGrid.GetItemPixelSize(controller.DraggedItem.Size);
@@ -281,11 +308,10 @@ namespace RPG4.LoadoutTemplate
 
         private void SetTargetScroll(ScrollRect value)
         {
-            if (value == sourceScroll) value = null;
             if (targetScroll == value) return;
-            if (targetScroll != null) targetScroll.enabled = targetScrollEnabled;
+            if (targetScroll != null && targetScroll != sourceScroll) targetScroll.enabled = targetScrollEnabled;
             targetScroll = value;
-            if (targetScroll == null) return;
+            if (targetScroll == null || targetScroll == sourceScroll) return;
             targetScrollEnabled = targetScroll.enabled;
             targetScroll.StopMovement();
             targetScroll.enabled = false;

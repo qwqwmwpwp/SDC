@@ -11,14 +11,24 @@ namespace RPG4.LoadoutTemplate
             LoadoutDropIntent intent, out LoadoutFailure failure) =>
             TryBuildDetailed(source, target, intent, out _, out _, out failure);
 
+        // 仅限制新入库的背包，允许旧档中的非空背包继续整理和取出。
+        public static bool CanEnterWarehouse(LoadoutRuleSnapshot source, string itemId, out LoadoutFailure failure)
+        {
+            failure = default;
+            if (source.IsWarehouse) return true;
+            var item = Find(source.Items, itemId);
+            if (item == null) return Fail(LoadoutResultCode.ItemUnavailable, "来源物品已改变。", out failure);
+            if (item.ContainerType == ContainerKind.Backpack && item.StorageItems.Count != 0)
+                return Fail(LoadoutResultCode.AccessDenied, "请先清空背包", out failure);
+            return true;
+        }
+
         internal static bool TryBuildDetailed(LoadoutRuleSnapshot source, LoadoutRuleSnapshot target, LoadoutDropIntent intent,
             out List<LoadoutRuleItem> sourceItems, out List<LoadoutRuleItem> targetItems, out LoadoutFailure failure)
         {
             sourceItems = null; targetItems = null; failure = default;
             if (source == null || target == null || !source.IsReady || !target.IsReady)
                 return Fail(LoadoutResultCode.NotReady, "来源或目标当前不可用。", out failure);
-            if (intent.Kind != LoadoutDragKind.Item && intent.Kind != LoadoutDragKind.Container)
-                return Fail(LoadoutResultCode.InvalidRequest, "未知的物品交互类型。", out failure);
             bool same = source.EndpointToken == target.EndpointToken;
             if (same && !string.Equals(source.DependencySignature, target.DependencySignature, StringComparison.Ordinal))
                 return Fail(LoadoutResultCode.RevisionConflict, "同一端点的来源与目标快照不一致。", out failure);
@@ -39,6 +49,22 @@ namespace RPG4.LoadoutTemplate
                 return Fail(LoadoutResultCode.ItemUnavailable, "交换目标已改变。", out failure);
             if (target.WithdrawalOnly && !same) return Fail(LoadoutResultCode.AccessDenied, "暂不允许向战利品源放入或交换物品。", out failure);
             if (!same && source.WithdrawalOnly && intent.IsSwap) return Fail(LoadoutResultCode.AccessDenied, "拾取战利品需要空目标，不能交换。", out failure);
+            if (target.IsWarehouse && !CanEnterWarehouse(source, moving.Id, out failure)) return false;
+            if (source.IsWarehouse && previous != null && !CanEnterWarehouse(target, previous.Id, out failure)) return false;
+            // 地面本体只能和角色装备槽交接，不能把它再次丢到同一堆，或拿散物换整包。
+            if (source.IsGroundBody && (!target.IsSlot || target.IsGround) ||
+                target.IsGroundBody && (!source.IsSlot || source.IsGround))
+                return Fail(LoadoutResultCode.RuleRejected, "请将容器拖到对应的装备槽。", out failure);
+            if (target.IsGroundGrid && moving.IsContainer)
+            {
+                // 地面只提供落点。目标候选是新分区的本体，不覆盖原有散物，也不检查背包占地。
+                if (!source.IsSlot || source.Items.Count != 1 || intent.IsSwap ||
+                    !ValidContainer(moving) || !ValidCell(target, intent.Origin))
+                    return Fail(LoadoutResultCode.RuleRejected, "无法在此放下容器。", out failure);
+                sourceItems = new List<LoadoutRuleItem>();
+                targetItems = new List<LoadoutRuleItem> { moving.At(Vector2Int.zero, false) };
+                return true;
+            }
             Vector2Int destination = target.IsSlot ? Vector2Int.zero : intent.Origin;
             LoadoutRuleItem placed = moving.At(destination, intent.Rotated);
             if (same && destination == moving.Origin && placed.Rotated == moving.Rotated) return Fail(LoadoutResultCode.InvalidRequest, "物品仍在原位置。", out failure);
@@ -59,8 +85,11 @@ namespace RPG4.LoadoutTemplate
             {
                 if (items.Count > 1) return Fail(LoadoutResultCode.CapacityExceeded, "物品槽只能保存一个实例。", out failure);
                 if (items.Count == 0) return true;
-                if (endpoint.Rule == null) return Fail(LoadoutResultCode.ConfigurationMismatch, "物品槽未配置标签规则。", out failure);
                 LoadoutRuleItem item = items[0];
+                if (endpoint.IsGroundBody)
+                    return ValidContainer(item) && item.ContainerType == endpoint.Kind ||
+                        Fail(LoadoutResultCode.RuleRejected, "只能交换同类容器。", out failure);
+                if (endpoint.Rule == null) return Fail(LoadoutResultCode.ConfigurationMismatch, "物品槽未配置标签规则。", out failure);
                 if (!ValidItem(item)) return Fail(LoadoutResultCode.SnapshotInvalid, "物品实例数据无效。", out failure);
                 if (item.IsContainer && (!item.HasStorage || item.Count != 1))
                     return Fail(LoadoutResultCode.SnapshotInvalid, "容器物品必须关联一个独立储物实例且不可堆叠。", out failure);
@@ -100,6 +129,15 @@ namespace RPG4.LoadoutTemplate
             failure = default;
             return true;
         }
+
+        private static bool ValidCell(LoadoutRuleSnapshot target, Vector2Int origin)
+        {
+            foreach (var cell in target.ValidCells) if (cell == origin) return true;
+            return false;
+        }
+
+        private static bool ValidContainer(LoadoutRuleItem item) => ValidItem(item) && item.HasStorage
+            && item.Count == 1 && item.ContainerType != ContainerKind.None;
 
         private static bool ValidItem(LoadoutRuleItem item) => item != null && !string.IsNullOrWhiteSpace(item.Id)
             && item.RuntimeValid && item.StorageValid

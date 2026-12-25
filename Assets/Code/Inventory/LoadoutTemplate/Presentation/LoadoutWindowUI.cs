@@ -2,7 +2,6 @@ using SDC.Events;
 using SDC.Presentation;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.UI;
 
 namespace RPG4.LoadoutTemplate
 {
@@ -15,10 +14,8 @@ namespace RPG4.LoadoutTemplate
         [Tooltip("地面、战利品和仓库共用的右栏根节点。")]
         [SerializeField] private GameObject lootRoot;
         [SerializeField] private LootContainerListUI lootBindings;
-        [SerializeField] private UnityEngine.EventSystems.EventSystem pointerInput;
-        [SerializeField] private GameObject battleTrim;
-        [SerializeField] private Image backdrop;
-        [SerializeField] private Color lobbyShade = new Color32(4, 9, 14, 184);
+        [Tooltip("仅独立背包示例使用。战场和整备在启用前绑定各自的对象。")]
+        [SerializeField] private string ownerKey = "local-player";
         private EventSubscription states;
         private object route;
         private bool isOpen, cursorCaptured;
@@ -41,9 +38,14 @@ namespace RPG4.LoadoutTemplate
             if (!bindings || !windowRoot || transform.IsChildOf(windowRoot.transform))
             { Debug.LogWarning("背包窗口缺少有效的面板绑定或独立显隐根。", this); return; }
             if (!bindings.ValidateConfiguration(out string error)) { Debug.LogWarning(error, this); return; }
+            // 整备和战场在停用后保留对象绑定，独立示例重新读取配对标识。
+            if (route is not GameObject)
+            {
+                if (string.IsNullOrWhiteSpace(ownerKey)) { Debug.LogError("独立背包缺少窗口标识。", this); return; }
+                route = string.Intern(ownerKey);
+            }
             Display(false, false);
             var bus = EventBus.Global;
-            route = bindings.Route; // 停用期间角色可能已销毁，关窗仍沿用本次绑定的地址。
             states = bus.Subscribe<LoadoutWindowState>(LoadoutChannels.WindowChanged, route, this, OnState);
             bus.Publish(LoadoutChannels.WindowStateRequested, route);
         }
@@ -61,23 +63,15 @@ namespace RPG4.LoadoutTemplate
         // 请求角色结束当前背包或拾取会话。
         public void Close() => RequestOpen(false);
 
-        // 整备页由大厅统一处理返回、确认和光标。背包仍使用原有的一套装备、容器和拖拽绑定。
-        public void ConfigureLobby()
+        // 战场窗口与角色分开挂载，首次启用前由本地玩家绑定地址。
+        public void ConfigureBattle(GameObject owner) => route = owner;
+
+        // 整备页的视觉差异由嵌套预制体覆盖，窗口只配置本地路由和仓库语义。
+        public void ConfigureLobby(string storageTitle)
         {
             IsLobby = true;
-            battleTrim.SetActive(false);
-            backdrop.sprite = null;
-            backdrop.color = lobbyShade;
-            bindings.UseLocalRoute(gameObject);
-            var canvas = windowRoot.GetComponent<Canvas>();
-            canvas.GetComponent<CanvasScaler>().enabled = false;
-            var root = (RectTransform)canvas.transform;
-            root.anchorMin = root.anchorMax = root.pivot = Vector2.one * 0.5f;
-            root.anchoredPosition3D = Vector3.zero;
-            root.sizeDelta = new Vector2(1920f, 1080f);
-            root.localScale = Vector3.one;
-            windowRoot.GetComponentInChildren<LoadoutLeftTabsUI>(true).EquipmentOnly();
-            lootBindings.SetStorageTitle("本地仓库");
+            route = gameObject;
+            lootBindings.SetStorageTitle(storageTitle);
         }
 
         // 通过角色地址传递开关意图。
@@ -109,11 +103,6 @@ namespace RPG4.LoadoutTemplate
         // 窗口承担指针输入、面板显隐及光标恢复。
         private void Display(bool open, bool loot)
         {
-            if (open && !isOpen && pointerInput && !UnityEngine.EventSystems.EventSystem.current)
-            {
-                var events = Instantiate(pointerInput);
-                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(events.gameObject, gameObject.scene);
-            }
             // Canvas 失活过程中不能重新挂接拖动物品，先在层级仍可用时还原。
             if (!open || IsLootOpen && !loot)
             {
@@ -132,7 +121,6 @@ namespace RPG4.LoadoutTemplate
         {
             if (isOpen) Close();
             states.Dispose();
-            route = null;
             if (!isOpen) return; // 正常关闭会同步收到空会话，只有路由已撤销时需要本地清理。
             bindings?.Disconnect();
             lootBindings?.Clear();

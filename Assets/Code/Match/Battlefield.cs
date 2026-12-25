@@ -22,8 +22,7 @@ public sealed class Battlefield : MonoBehaviour
     [SerializeField] private Transform playerSpawn;
     [SerializeField] private EnemySpawn[] enemySpawns = Array.Empty<EnemySpawn>();
     [SerializeField] private ShoulderCameraRig cameraRig;
-    [SerializeField] private LocalHealthHud healthHud;
-    [SerializeField] private LocalWeaponHud weaponHud;
+    [SerializeField] internal BattleUI battleUI;
 
     private readonly List<Player> actors = new();
     private Func<byte, Player> resolveModel;
@@ -44,7 +43,7 @@ public sealed class Battlefield : MonoBehaviour
 
     internal bool Initialize(Func<byte, Player> model, Player enemy, float sensitivity, bool authority)
     {
-        if (!isActiveAndEnabled || !cameraRig || !healthHud || !weaponHud) return false;
+        if (!isActiveAndEnabled || !cameraRig || !battleUI || !battleUI.IsConfigured) return false;
         // 客机只按主机下发的位姿生成副本，不依赖本地布点与排列顺序。
         if (authority && (!playerSpawn || Array.Exists(enemySpawns, s => !s.origin))) return false;
         resolveModel = model;
@@ -126,11 +125,6 @@ public sealed class Battlefield : MonoBehaviour
         if (local) Local = actor;
         actor.Input.Bind(new CharacterInputSetup(local, authority && actor.IsBot, cameraRig, actors, patrolPoints));
         if (actor.TryGetComponent(out LocalRoleBackpack backpack)) backpack.enabled = local;
-        if (!local)
-        {
-            var ui = actor.GetComponentInChildren<LoadoutTemplateUI>(true);
-            if (ui) ui.gameObject.SetActive(false);
-        }
         if (authority) actor.Inventory = new BattleInventory(actor, kit, ground);
         bind?.Invoke(actor);
     }
@@ -201,8 +195,7 @@ public sealed class Battlefield : MonoBehaviour
     private void BindView(Player player)
     {
         if (cameraRig) cameraRig.Bind(player);
-        if (healthHud) healthHud.Bind(player);
-        if (weaponHud) weaponHud.Bind(player);
+        if (battleUI) battleUI.Bind(player);
     }
 
 #if UNITY_EDITOR

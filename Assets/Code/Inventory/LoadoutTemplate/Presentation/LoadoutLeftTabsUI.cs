@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -12,15 +13,11 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private Button equipmentTab;
         [SerializeField] private Button healthTab;
         [SerializeField] private Image equipmentMark, healthMark;
-        [SerializeField] private Color activeTab = new Color32(38, 72, 68, 224);
-        [SerializeField] private Color idleTab = new Color32(13, 22, 26, 184);
+        [SerializeField] private TMP_Text equipmentLabel, healthLabel;
+        [SerializeField] private Color activeTab, idleTab;
+        [SerializeField] private Color activeMark, idleMark;
+        [SerializeField] private Color activeLabel, idleLabel;
         [SerializeField] private LoadoutDragController dragController;
-
-        internal void EquipmentOnly()
-        {
-            equipmentTab.transform.parent.gameObject.SetActive(false);
-            Display(false);
-        }
 
         // 每次开窗从装备页开始，接收本窗口的页签点击。
         private void OnEnable()
@@ -56,15 +53,15 @@ namespace RPG4.LoadoutTemplate
         {
             equipmentPage.SetActive(!showHealth);
             healthPage.SetActive(showHealth);
-            Style(equipmentTab, !showHealth, equipmentMark);
-            Style(healthTab, showHealth, healthMark);
+            Style(equipmentTab, equipmentMark, equipmentLabel, !showHealth);
+            Style(healthTab, healthMark, healthLabel, showHealth);
         }
 
-        private void Style(Button tab, bool selected, Image mark)
+        private void Style(Button tab, Image mark, TMP_Text label, bool selected)
         {
-            mark.color = selected ? LoadoutArt.Mint : LoadoutArt.Line;
+            mark.color = selected ? activeMark : idleMark;
             tab.image.color = selected ? activeTab : idleTab;
-            tab.GetComponentInChildren<TMPro.TMP_Text>(true).color = selected ? Color.white : LoadoutArt.Muted;
+            label.color = selected ? activeLabel : idleLabel;
         }
     }
 }

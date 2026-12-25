@@ -1,25 +1,12 @@
 using RPG4.LoadoutTemplate;
-using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 
-// 两张设计稿统一在 1920×1080 坐标上排版。静态图使用原稿图层，房间和装备数据由界面填入。
+// 本地档案与整备页共用角色顺序和初始仓库。
 public sealed class LobbyAssets : ScriptableObject
 {
-    public TMP_FontAsset font;
-    public EventSystem input;
-    public LoadoutWindowUI inventory;
     // 数组下标沿用存档和房间中的角色编号。新增角色只在末尾追加。
     [SerializeField] private Player[] characters;
     public ContainerInitialContent[] startingStock;
-
-    [Header("末班车站")]
-    public Sprite station, repairShadow, patrolShadow, repair, patrol, conductor, logo, submenu;
-    public Sprite confirm, back;
-    public Sprite[] normal, active;
-
-    [Header("局域网联机")]
-    public Sprite focus, emptyList, row, selectedRow, top, bottom, footer, mark, enter, esc;
 
     public bool HasModels => characters is { Length: > 0 and <= 256 } &&
         System.Array.TrueForAll(characters, p => p && p.Appearance && p.Appearance.IsValid);

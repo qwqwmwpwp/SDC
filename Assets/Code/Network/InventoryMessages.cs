@@ -86,6 +86,6 @@ internal struct InventoryTransferRequest : NetworkMessage
         Rotated = intent.Rotated ?? false;
     }
 
-    public LoadoutDropIntent Intent => new LoadoutDropIntent(Request, LoadoutDragKind.Item, Source, Target, Item,
+    public LoadoutDropIntent Intent => new LoadoutDropIntent(Request, Source, Target, Item,
         TargetItem, From, To, Previous, SourceVersion, TargetVersion, Rotated);
 }

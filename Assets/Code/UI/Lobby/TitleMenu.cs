@@ -2,64 +2,64 @@ using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
-using static LobbyCanvas;
 
-internal sealed class TitleMenu
+internal sealed class TitleMenu : MonoBehaviour
 {
-    private readonly LobbyCanvas ui;
-    private readonly Action<int> command;
-    private readonly Image[] labels = new Image[6];
-    private readonly Vector2[] offsets = new Vector2[6];
-    private RectTransform actors, foreground, submenu;
-    private int selected;
-    private bool expanded;
-    private Vector2 parallax;
-
-    internal TitleMenu(LobbyCanvas ui, Action<int> command)
+    [Serializable]
+    private struct Entry
     {
-        this.ui = ui;
-        this.command = command;
-        var root = ui.Page;
-        var art = ui.Art;
-        actors = Rect(root, "远景", 0, 0, 1920, 1080);
-        Layer(actors, art.repairShadow, 1190, 2017);
-        Layer(actors, art.patrolShadow, 3084, 1914);
-        Layer(actors, art.repair, 1181, 793);
-        Layer(actors, art.patrol, 2964, 601);
-        foreground = Layer(root, art.conductor, 1913, 41).rectTransform;
-        PositionArt();
-        Layer(root, art.logo, 371, 487);
-        submenu = Rect(root, "联机选项", 0, 0, 1920, 1080);
-        Layer(submenu, art.submenu, 730, 1195);
-        int[] x = { 386, 383, 389, 380, 768, 757 };
-        int[] y = { 1084, 1212, 1343, 1464, 1212, 1333 };
-        for (int n = 0; n < 6; ++n)
-        {
-            int i = n;
-            var parent = i < 4 ? root : submenu;
-            var hit = Fill(parent, art.normal[i].name, i < 4 ? 180 : 369, y[i] * .5f - 9,
-                i < 4 ? 184 : 203, 61, Color.clear);
-            Hit(hit, () => Select(i), () => Focus(i));
-            labels[i] = Layer(parent, art.normal[i], x[i], y[i]);
-            offsets[i] = labels[i].rectTransform.anchoredPosition;
-        }
-        var enter = Layer(root, art.confirm, 381, 1935);
-        var esc = Layer(root, art.back, 696, 1935);
-        Hit(enter, () => Select(selected));
-        Hit(esc, Back);
-        Focus(0);
+        public LobbyButton area;
+        public Image label;
+        public Sprite highlighted;
     }
 
-    private static Image Layer(Transform parent, Sprite sprite, float x, float y) =>
-        Picture(parent, sprite.name, sprite, x / 2f, y / 2f, sprite.rect.width / 2f, sprite.rect.height / 2f);
+    [SerializeField] private RectTransform actors, foreground;
+    [SerializeField] private GameObject submenu;
+    [SerializeField] private LobbyButton enter, escape;
+    [Tooltip("依次为开始、联机、设置、退出、创建和加入。")]
+    [SerializeField] private Entry[] entries;
+    private RectTransform canvas;
+    private Vector2[] offsets;
+    private Vector2 actorsOrigin, foregroundOrigin, parallax;
+    private int selected;
+    private bool expanded;
+    private Action<int> command;
+
+    internal void Init(RectTransform canvas, Action<int> command)
+    {
+        this.canvas = canvas;
+        this.command = command;
+        // 只在初始化时记录设计位置，防止重新打开时把动画偏移叠加到基准上。
+        actorsOrigin = actors.anchoredPosition;
+        foregroundOrigin = foreground.anchoredPosition;
+        offsets = new Vector2[entries.Length];
+        for (int n = 0; n < entries.Length; n++)
+        {
+            int i = n;
+            entries[i].area.Click = () => Select(i);
+            entries[i].area.Hover = () => Focus(i);
+            offsets[i] = entries[i].label.rectTransform.anchoredPosition;
+        }
+        enter.Click = () => Select(selected);
+        escape.Click = Back;
+    }
+
+    internal void Show()
+    {
+        parallax = Vector2.zero;
+        for (int i = 0; i < entries.Length; i++)
+            entries[i].label.rectTransform.anchoredPosition = offsets[i];
+        Focus(0);
+        PositionArt();
+    }
 
     private void Focus(int index)
     {
         if (index < 4 && index != 1) expanded = false;
         selected = index;
-        submenu.gameObject.SetActive(expanded);
-        for (int i = 0; i < labels.Length; ++i)
-            labels[i].sprite = Selected(i) ? ui.Art.active[i] : ui.Art.normal[i];
+        submenu.SetActive(expanded);
+        for (int i = 0; i < entries.Length; ++i)
+            entries[i].label.overrideSprite = Selected(i) ? entries[i].highlighted : null;
     }
 
     private bool Selected(int id) => selected == id || expanded && id == 1;
@@ -81,9 +81,9 @@ internal sealed class TitleMenu
     internal void Tick()
     {
         float blend = 1f - Mathf.Exp(-Time.unscaledDeltaTime * 18f);
-        for (int i = 0; i < labels.Length; ++i)
+        for (int i = 0; i < entries.Length; ++i)
         {
-            var rect = labels[i].rectTransform;
+            var rect = entries[i].label.rectTransform;
             rect.anchoredPosition = Vector2.Lerp(rect.anchoredPosition, offsets[i] +
                 (Selected(i) ? Vector2.right * 5f : Vector2.zero), blend);
         }
@@ -110,8 +110,8 @@ internal sealed class TitleMenu
     private void PositionArt()
     {
         // 窄屏时站台向上下扩展，人物也随站台落地，避免露出立绘下沿。
-        float extension = Mathf.Max(0f, (((RectTransform)ui.Root.parent).rect.height - 1080f) * .5f);
-        actors.anchoredPosition = new Vector2(0, -extension) + Vector2.Scale(parallax, new Vector2(-5, -3));
-        foreground.anchoredPosition = new Vector2(956.5f, -20.5f - extension) + Vector2.Scale(parallax, new Vector2(15, -6));
+        float extension = Mathf.Max(0f, (canvas.rect.height - ((RectTransform)transform).rect.height) * .5f);
+        actors.anchoredPosition = actorsOrigin + Vector2.down * extension + Vector2.Scale(parallax, new Vector2(-5, -3));
+        foreground.anchoredPosition = foregroundOrigin + Vector2.down * extension + Vector2.Scale(parallax, new Vector2(15, -6));
     }
 }

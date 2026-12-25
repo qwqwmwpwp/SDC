@@ -84,9 +84,12 @@ namespace RPG4.LoadoutTemplate
 
         public static GroundLootValue Capture(LootSource source)
         {
+            // 主格只含散物，每个独立本体连同自己的储物内容编码一次。
             var items = source.GroundItems;
-            var entries = new LoadoutEntryValue[items.Count];
+            var entries = new LoadoutEntryValue[items.Count + source.Sections.Count - 1];
             for (int i = 0; i < items.Count; i++) entries[i] = LoadoutEntryValue.Capture(items[i]);
+            for (int i = 1; i < source.Sections.Count; i++)
+                entries[items.Count + i - 1] = LoadoutEntryValue.Capture(source.Sections[i].BodyEndpoint.Body);
             return new GroundLootValue { Id = source.Id, Revision = source.Revision, Entries = entries };
         }
     }

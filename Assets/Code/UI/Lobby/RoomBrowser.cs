@@ -3,47 +3,58 @@ using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using static LobbyCanvas;
+using UnityEngine.UI;
 
-internal sealed class RoomBrowser
+[DisallowMultipleComponent]
+internal sealed class RoomBrowser : MonoBehaviour
 {
-    private const int PageSize = 10;
-    private readonly LobbyCanvas ui;
-    private readonly MatchSession session;
+    [Serializable]
+    private struct Row
+    {
+        public Image bar;
+        public LobbyButton hit;
+        public TMP_Text host, map, players, mode, status;
+    }
+
+    [SerializeField] private Row[] rows;
+    [SerializeField] private Sprite selectedRow;
+    [SerializeField] private TMP_Text empty, pages;
+    [SerializeField] private GameObject pagination;
+    [SerializeField] private TMP_InputField ip, port;
+    [SerializeField] private LobbyButton previous, next, direct, createRoom, join, cancel, refresh;
+    private LobbyCanvas ui;
+    private MatchSession session;
     private List<MatchDiscovery.Entry> Entries => session.Discovery.Entries;
-    private Row[] rows;
-    private TMP_Text empty, pages;
-    private RectTransform pagination;
-    private TMP_InputField ip, port;
+    private int PageSize => rows.Length;
     private Guid selected, clicked;
     private int revision, index, first;
     private double searched, lastClick;
     private string address = "127.0.0.1", udp = MatchCatalog.DefaultPort.ToString();
 
-    internal RoomBrowser(LobbyCanvas ui, MatchSession session)
+    internal void Init(MatchSession session, LobbyCanvas ui)
     {
         this.ui = ui;
         this.session = session;
+        previous.Click = () => Turn(-1);
+        next.Click = () => Turn(1);
+        direct.Click = Direct;
+        join.Click = JoinSelected;
+        refresh.Click = Refresh;
+        // 行只绑定一次，翻页和搜索结果变化后从当前页起点计算目标。
+        for (int i = 0; i < rows.Length; i++)
+        {
+            int line = i;
+            rows[i].hit.Click = () => Click(first + line);
+            rows[i].hit.Hover = () => Select(first + line);
+        }
     }
 
     internal void Show(Action back, Action create)
     {
-        Picture(ui.Page, "局域网联机", ui.Art.emptyList, 0, 0, 1920, 1080);
-        rows = new Row[PageSize];
-        empty = ui.Label(ui.Page, "", 225, 199, 1472, 75, 28, Muted, TextAlignmentOptions.Center);
-        pagination = Rect(ui.Page, "分页", 225, 747, 1472, 50);
-        pages = ui.Label(pagination, "", 150, 0, 1160, 50, 24, Muted, TextAlignmentOptions.Center);
-        ui.Button(pagination, "上一页", 0, 1, 138, () => Turn(-1), false, 47, 22);
-        ui.Button(pagination, "下一页", 1334, 1, 138, () => Turn(1), false, 47, 22);
-        Fill(ui.Page, "直连", 225, 803, 1472, 82, Ink);
-        ui.Label(ui.Page, "主机地址", 253, 814, 142, 56, 25, Muted);
-        ip = ui.Field("IP 地址", address, 391, 816, 440, 125);
-        port = ui.Field("端口", udp, 849, 816, 127, 5, true);
-        ui.Button(ui.Page, "直接连接", 999, 816, 190, Direct);
-        ui.Button(ui.Page, "创建房间", 1474, 816, 196, create);
-        Hit(Fill(ui.Page, "加入房间", 233, 1004, 222, 60, Color.clear), JoinSelected);
-        Hit(Fill(ui.Page, "返回", 475, 1004, 158, 60, Color.clear), back);
-        Hit(Fill(ui.Page, "刷新", 1565, 1004, 145, 60, Color.clear), Refresh);
+        createRoom.Click = create;
+        cancel.Click = back;
+        ip.SetTextWithoutNotify(address);
+        port.SetTextWithoutNotify(udp);
         first = index = 0;
         clicked = Guid.Empty;
         revision = -1;
@@ -55,10 +66,7 @@ internal sealed class RoomBrowser
     internal void Close()
     {
         session.Discovery.Close();
-        rows = null;
-        empty = pages = null;
-        ip = port = null;
-        pagination = null;
+        createRoom.Click = cancel.Click = null;
     }
 
     private void Refresh()
@@ -101,27 +109,21 @@ internal sealed class RoomBrowser
     {
         first = index / PageSize * PageSize;
         empty.gameObject.SetActive(Entries.Count == 0);
-        pagination.gameObject.SetActive(Entries.Count > PageSize);
+        pagination.SetActive(Entries.Count > PageSize);
         pages.text = Entries.Count == 0 ? "" : $"第 {first / PageSize + 1} / {(Entries.Count + PageSize - 1) / PageSize} 页";
         for (int i = 0; i < PageSize; i++)
         {
             bool visible = first + i < Entries.Count;
-            if (rows[i] != null) rows[i].Bar.gameObject.SetActive(visible);
+            var row = rows[i];
+            row.bar.gameObject.SetActive(visible);
             if (!visible) continue;
-            if (rows[i] == null)
-            {
-                int line = i;
-                rows[i] = new Row(ui, "房间", 173 + 56 * i, 30, 47, 427, 755, 966, 1299, 1472);
-                Hit(rows[i].Bar, () => Click(first + line), () => Select(first + line));
-            }
             var r = Entries[first + i].Room;
-            rows[i].Select(r.Id == selected);
-            var cells = rows[i].Cells;
-            cells[0].text = r.Host;
-            cells[1].text = r.Map;
-            cells[2].text = r.Count + "/" + r.Limit;
-            cells[3].text = MatchPanel.ModeName(r.Mode);
-            cells[4].text = Blocked(r) ?? (!r.Running ? "等待中" : session.WasDeployed(r.Id) ? "尝试重连" :
+            row.bar.overrideSprite = r.Id == selected ? selectedRow : null;
+            row.host.text = r.Host;
+            row.map.text = r.Map;
+            row.players.text = r.Count + "/" + r.Limit;
+            row.mode.text = MatchPanel.ModeName(r.Mode);
+            row.status.text = Blocked(r) ?? (!r.Running ? "等待中" : session.WasDeployed(r.Id) ? "尝试重连" :
                 !r.AllowLate ? "仅限重连" : r.Phase == RoomPhase.Playing ? "游戏中" : "载入中");
         }
     }
@@ -143,8 +145,8 @@ internal sealed class RoomBrowser
         if (index / PageSize != previous / PageSize) Redraw();
         else
         {
-            rows[previous - first].Select(false);
-            rows[index - first].Select(true);
+            rows[previous - first].bar.overrideSprite = null;
+            rows[index - first].bar.overrideSprite = selectedRow;
         }
     }
     private void Turn(int step) => Select(first + step * PageSize);
@@ -156,8 +158,9 @@ internal sealed class RoomBrowser
         var r = entry.Room;
         string reason = Blocked(r);
         if (reason != null) { ui.Notify(reason); return; }
-        session.Join(address = entry.Address, r.Port);
+        address = entry.Address;
         udp = r.Port.ToString();
+        session.Join(address, r.Port);
     }
 
     private void Direct()

@@ -10,7 +10,6 @@ namespace RPG4.LoadoutTemplate
     public enum ContainerLayoutMode { Rectangle = 1, Coordinates = 2 }
     public enum ContainerKind { None = 0, ChestRig = 1, Pocket = 2, Backpack = 3, SafeBox = 4 }
     public enum CellFeedback { Normal = 0, Hovered = 1, Allowed = 2, Blocked = 3 }
-    public enum LoadoutDragKind { Item = 0, Container = 1 }
     // 序列化编号同时用于预制体与已保存的十槽装备数据。
     public enum LoadoutSlotId
     {
@@ -79,10 +78,12 @@ namespace RPG4.LoadoutTemplate
         public ContainerSnapshot(string id, ContainerKind kind, Sprite icon,
             IEnumerable<ItemDisplayData> items = null, IEnumerable<Vector2Int> validCells = null,
             object eventSource = null, int revision = 0, bool isSlot = false,
-            LoadoutSlotRule rule = null, bool rejectContainers = true, bool isReady = true, bool withdrawalOnly = false)
+            LoadoutSlotRule rule = null, bool rejectContainers = true, bool isReady = true, bool withdrawalOnly = false,
+            bool isWarehouse = false, bool isGround = false)
         {
             Id = id ?? string.Empty; Kind = kind; Icon = icon; EventSource = eventSource;
-            WithdrawalOnly = withdrawalOnly; Revision = revision; IsSlot = isSlot; Rule = rule; RejectContainers = rejectContainers; IsReady = isReady;
+            WithdrawalOnly = withdrawalOnly; IsWarehouse = isWarehouse; IsGround = isGround; Revision = revision; IsSlot = isSlot;
+            Rule = rule; RejectContainers = rejectContainers; IsReady = isReady;
             Items = items == null ? Array.Empty<ItemDisplayData>() : new List<ItemDisplayData>(items).AsReadOnly();
             ValidCells = validCells == null ? null : new List<Vector2Int>(validCells).AsReadOnly();
         }
@@ -98,6 +99,8 @@ namespace RPG4.LoadoutTemplate
         public bool RejectContainers { get; }
         public bool IsReady { get; }
         public bool WithdrawalOnly { get; }
+        public bool IsWarehouse { get; }
+        public bool IsGround { get; }
     }
 
     // 用于角色窗口与转移查找，读取端点实例和版本无需复制整份内容。
@@ -126,20 +129,15 @@ namespace RPG4.LoadoutTemplate
 
     public readonly struct LoadoutDropIntent
     {
-        public LoadoutDropIntent(LoadoutDragKind kind, string sourceContainerId, string targetContainerId,
-            string itemId, Vector2Int origin, int sourceVersion, int targetVersion)
-            : this(0, kind, sourceContainerId, targetContainerId, itemId, null,
-                Vector2Int.zero, origin, Vector2Int.zero, sourceVersion, targetVersion) { }
-        public LoadoutDropIntent(int requestId, LoadoutDragKind kind, string sourceContainerId,
+        public LoadoutDropIntent(int requestId, string sourceContainerId,
             string targetContainerId, string itemId, string targetItemId, Vector2Int sourceOrigin,
             Vector2Int origin, Vector2Int targetItemOrigin, int sourceVersion, int targetVersion, bool? rotated = null)
         {
-            RequestId = requestId; Kind = kind; SourceContainerId = sourceContainerId; TargetContainerId = targetContainerId;
+            RequestId = requestId; SourceContainerId = sourceContainerId; TargetContainerId = targetContainerId;
             ItemId = itemId; TargetItemId = targetItemId; SourceOrigin = sourceOrigin; Origin = origin;
             Rotated = rotated; TargetItemOrigin = targetItemOrigin; SourceVersion = sourceVersion; TargetVersion = targetVersion;
         }
         public int RequestId { get; }
-        public LoadoutDragKind Kind { get; }
         public string SourceContainerId { get; }
         public string TargetContainerId { get; }
         public string ItemId { get; }

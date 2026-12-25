@@ -19,7 +19,7 @@ namespace RPG4.LoadoutTemplate
         private LoadoutKit() { }
 
         public static LootSource CreatePage(IEnumerable<ItemDisplayData> items) =>
-            LootSource.CreateGround("warehouse@" + Guid.NewGuid().ToString("N"), 0, items, Rows);
+            LootSource.CreateWarehouse(items, Rows);
 
         // 只在本机存档时附加仓库。装备上行没有仓库、容器形状、物品图标或战斗属性字段。
         public static byte[] Capture(RoleLoadoutController role, LootSource[] warehouse = null)

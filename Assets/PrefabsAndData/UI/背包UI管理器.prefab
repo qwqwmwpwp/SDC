@@ -57,6 +57,12 @@ MonoBehaviour:
   healthTab: {fileID: 30027}
   equipmentMark: {fileID: 5122287873872979116}
   healthMark: {fileID: 7278613581474862766}
+  equipmentLabel: {fileID: 30022}
+  healthLabel: {fileID: 30031}
+  activeMark: {r: 0.41568628, g: 0.9529412, b: 0.75686276, a: 1}
+  idleMark: {r: 0.56078434, g: 0.65882355, b: 0.7372549, a: 0.4117647}
+  activeLabel: {r: 1, g: 1, b: 1, a: 1}
+  idleLabel: {r: 0.6901961, g: 0.77254903, b: 0.8117647, a: 1}
   activeTab: {r: 0.14901961, g: 0.28235295, b: 0.26666668, a: 0.8784314}
   idleTab: {r: 0.050980393, g: 0.08627451, b: 0.101960786, a: 0.72156864}
   dragController: {fileID: 600005}
@@ -158,7 +164,7 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   m_Material: {fileID: 0}
-  m_Color: {r: 0.08, g: 0.14, b: 0.17, a: 0.86}
+  m_Color: {r: 0.14901961, g: 0.28235295, b: 0.26666668, a: 0.8784314}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -414,7 +420,7 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   m_Material: {fileID: 0}
-  m_Color: {r: 0.08, g: 0.14, b: 0.17, a: 0.86}
+  m_Color: {r: 0.050980393, g: 0.08627451, b: 0.101960786, a: 0.72156864}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -549,8 +555,8 @@ MonoBehaviour:
   m_fontMaterials: []
   m_fontColor32:
     serializedVersion: 2
-    rgba: 4294967295
-  m_fontColor: {r: 1, g: 1, b: 1, a: 1}
+    rgba: 4291806640
+  m_fontColor: {r: 0.6901961, g: 0.77254903, b: 0.8117647, a: 1}
   m_enableVertexGradient: 0
   m_colorMode: 3
   m_fontColorGradient:
@@ -691,6 +697,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0cc7d7d319b7479da57f2a2551770b22, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+  stagePrefab: {fileID: 340002, guid: 220f4b7132114232b7124f9f914b3dbc, type: 3}
   idle: {fileID: -3779505828834793213, guid: a373bca41612469ea1f955c257481af2, type: 3}
   viewRoot: {fileID: 2054049503608045443}
   image: {fileID: 7111598676532422929}
@@ -746,7 +753,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5291b8b4aeb648639f056f41a1dfe36c, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  ownerKey: local-player
   containers:
   - {fileID: 4833922639144919057}
   - {fileID: 5683314170344248090}
@@ -765,7 +771,6 @@ MonoBehaviour:
     view: {fileID: 1099516222098}
   - slotId: 9
     view: {fileID: 1099517270674}
-  roleAddress: {fileID: 0}
   emptySlots:
   - {fileID: 21300002, guid: 3fc623cf4f9f4e3885fd08e2addc98b5, type: 3}
   - {fileID: 21300004, guid: 3fc623cf4f9f4e3885fd08e2addc98b5, type: 3}
@@ -789,10 +794,7 @@ MonoBehaviour:
   windowRoot: {fileID: 5216156455237671404}
   lootRoot: {fileID: 1255903071507641145}
   lootBindings: {fileID: 600008}
-  pointerInput: {fileID: 1455365149, guid: 8fb9e28e22ae4c188c349627ed79a4d8, type: 3}
-  battleTrim: {fileID: 7814343385031169666}
-  backdrop: {fileID: 6611594765693498735}
-  lobbyShade: {r: 0.015, g: 0.035, b: 0.055, a: 0.72}
+  ownerKey: local-player
 --- !u!114 &600005
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1623,7 +1625,7 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   m_Material: {fileID: 0}
-  m_Color: {r: 0.58431375, g: 0.6784314, b: 0.69411767, a: 0.43137255}
+  m_Color: {r: 0.56078434, g: 0.65882355, b: 0.7372549, a: 0.4117647}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -2397,6 +2399,17 @@ RectTransform:
     type: 3}
   m_PrefabInstance: {fileID: 30005}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &10045 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 21000, guid: 7f44bf183bc24c6a96d3d2dd0612c974, type: 3}
+  m_PrefabInstance: {fileID: 30005}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7332811cbc9c43fc82f802d7a57fff84, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
 --- !u!1001 &1099512676352
 PrefabInstance:
   m_ObjectHideFlags: 0

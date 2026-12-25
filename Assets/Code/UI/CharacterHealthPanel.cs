@@ -21,10 +21,12 @@ public sealed class CharacterHealthPanel : MonoBehaviour
     [SerializeField] private Part[] parts;
     private CharacterHealth health;
 
+    // 由战场在背包停用时换绑，健康页只在可见期间订阅。
+    internal void Bind(Player owner) => health = owner ? owner.GetComponent<CharacterHealth>() : null;
+
     // 每次打开页签时重读所属角色，补齐关闭期间发生的伤势。
     private void OnEnable()
     {
-        health = GetComponentInParent<CharacterHealth>();
         if (!health || !health.isActiveAndEnabled) return;
         health.Changed += Refresh;
         Refresh();

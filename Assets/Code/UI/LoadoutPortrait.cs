@@ -11,11 +11,11 @@ using Object = UnityEngine.Object;
 // 展示台实例化纯外观和武器，保留模型原有的附属运动及其参数。
 internal sealed class LoadoutPortrait : IDisposable
 {
-    private const int Layer = 30;
     private readonly GameObject stage;
     private readonly Camera camera;
     private readonly Transform orbit;
-    private readonly Vector3 cameraHome;
+    private readonly Vector3 cameraHome, wristOffset;
+    private readonly Quaternion orbitHome, weaponHome;
     private readonly CharacterAppearance appearance;
     private readonly Transform mount, left, right, chest;
     private readonly Arm leftArm, rightArm;
@@ -28,14 +28,23 @@ internal sealed class LoadoutPortrait : IDisposable
     private WeaponHandPose.Binding leftFingers, rightFingers;
     internal RenderTexture Texture { get; }
 
-    internal LoadoutPortrait(Scene scene, CharacterAppearance appearance, AnimationClip idle, float aspect)
+    internal LoadoutPortrait(Scene scene, LoadoutPortraitStage prefab, CharacterAppearance appearance, AnimationClip idle, float aspect)
     {
         this.appearance = appearance;
-        stage = new GameObject("背包展示台");
-        SceneManager.MoveGameObjectToScene(stage, scene);
-        stage.transform.position = Vector3.down * 2048;
-        var actor = Object.Instantiate(appearance.gameObject, stage.transform, false);
-        actor.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.Euler(-90, 0, 0));
+        var rig = Object.Instantiate(prefab);
+        stage = rig.gameObject;
+        if (stage.scene != scene) SceneManager.MoveGameObjectToScene(stage, scene);
+        camera = rig.portraitCamera;
+        orbit = rig.orbit;
+        orbitHome = orbit.localRotation;
+        mount = rig.mount;
+        left = rig.left;
+        right = rig.right;
+        // 先记录预制体基准，换枪时不使用上一把枪已校正过的握点和朝向。
+        weaponHome = mount.rotation;
+        wristOffset = mount.localPosition + Vector3.forward * appearance.WeaponForward;
+        var anchor = rig.modelAnchor;
+        var actor = Object.Instantiate(appearance.gameObject, anchor.position, anchor.rotation, anchor);
         Prepare(actor);
         // 关键骨骼缺失或重名时仍可展示待机，避免把枪误绑到同名的装饰骨上。
         var bones = new Dictionary<string, Transform>();
@@ -46,10 +55,6 @@ internal sealed class LoadoutPortrait : IDisposable
         rightArm = new Arm(bones, "_r");
         canHoldWeapon = chest && leftArm.IsValid && rightArm.IsValid;
         if (!canHoldWeapon) Debug.LogError($"{appearance.DisplayName} 的胸部或双臂骨骼缺失或重名，已停用背包持枪展示。", appearance);
-        mount = Node("持枪", stage.transform);
-        left = Node("左腕", mount);
-        right = Node("右腕", mount);
-
         var animator = actor.GetComponent<Animator>();
         animator.applyRootMotion = false;
         animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -63,26 +68,12 @@ internal sealed class LoadoutPortrait : IDisposable
         const int height = 1192;
         Texture = new RenderTexture(Mathf.RoundToInt(height * aspect), height, 24, RenderTextureFormat.ARGB32) { name = "背包人物" };
         Texture.Create();
-        orbit = Node("展示视角", stage.transform);
-        camera = Node("肖像相机", orbit).gameObject.AddComponent<Camera>();
-        camera.orthographic = true;
         camera.orthographicSize = appearance.PortraitSize;
-        camera.cullingMask = 1 << Layer;
-        camera.nearClipPlane = .1f;
-        camera.farClipPlane = 8;
-        camera.clearFlags = CameraClearFlags.SolidColor;
-        camera.backgroundColor = Color.clear;
-        camera.allowHDR = false;
-        camera.allowMSAA = false;
-        camera.useOcclusionCulling = false;
         camera.targetTexture = Texture;
         camera.aspect = (float)Texture.width / Texture.height;
-        var centre = new Vector3(0, appearance.PortraitCenterHeight, 0);
-        cameraHome = centre + new Vector3(1.48f, .06f, 3.5f);
+        // 相机相对于外观的取景中心布置，旋转与基础偏移直接沿用预制体。
+        cameraHome = camera.transform.localPosition + Vector3.up * appearance.PortraitCenterHeight;
         camera.transform.localPosition = cameraHome;
-        camera.transform.LookAt(stage.transform.position + centre);
-        LightAt(new Vector3(1.55f, 1.9f, 2.05f), new Color(1, .94f, .89f), 3.85f);
-        LightAt(new Vector3(-1.3f, 2, -.85f), new Color(.63f, .84f, 1), 3.65f);
     }
 
     // 镜头和灯环绕展示台，人物、武器握点与发辫物理的世界坐标不随拖动改变。
@@ -93,28 +84,10 @@ internal sealed class LoadoutPortrait : IDisposable
         nextFrame = 0;
     }
 
-    private void LightAt(Vector3 point, Color color, float intensity)
+    private void Prepare(GameObject model)
     {
-        var lamp = Node("展灯", orbit).gameObject.AddComponent<Light>();
-        lamp.transform.localPosition = point;
-        lamp.type = LightType.Point;
-        lamp.color = color;
-        lamp.range = 5;
-        lamp.intensity = intensity;
-        lamp.cullingMask = 1 << Layer;
-        lamp.shadows = LightShadows.None;
-    }
-
-    private static Transform Node(string name, Transform parent)
-    {
-        var t = new GameObject(name).transform;
-        t.SetParent(parent, false);
-        return t;
-    }
-
-    private static void Prepare(GameObject model)
-    {
-        foreach (var t in model.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = Layer;
+        int layer = stage.layer;
+        foreach (var t in model.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = layer;
         foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
             renderer.shadowCastingMode = ShadowCastingMode.Off;
     }
@@ -145,7 +118,7 @@ internal sealed class LoadoutPortrait : IDisposable
         equipped.Bind(mount);
         var axis = equipped.AimAxis;
         var correction = axis ? Quaternion.Inverse(axis.rotation) * mount.rotation : Quaternion.identity;
-        rest = Quaternion.Euler(32, -54, 4) * correction;
+        rest = weaponHome * correction;
         equipped.ApplyTargets(left, right, null);
         if (equipped.ShotView && item?.WeaponState != null) equipped.ShotView.Bind(item);
         if (equipped.HandPose)
@@ -171,7 +144,7 @@ internal sealed class LoadoutPortrait : IDisposable
         Vector3 shoulder = (leftArm.Shoulder + rightArm.Shoulder) * .5f;
         mount.rotation = rest;
         var center = Vector3.Lerp(chest.position, shoulder, .7f);
-        var anchor = center + new Vector3(.183f, -.24f, appearance.WeaponForward);
+        var anchor = center + wristOffset;
         mount.position += anchor - right.position;
         // 转动或换装后按实际枪口留出余量，保持脚底靠近阴影。待机呼吸不重复调整镜头。
         if (frameWeapon)
@@ -238,13 +211,14 @@ internal sealed class LoadoutPortrait : IDisposable
         stage.SetActive(visible);
         if (visible)
         {
-            orbit.localRotation = Quaternion.identity;
+            orbit.localRotation = orbitHome;
             animation.Play();
         }
     }
 
     public void Dispose()
     {
+        if (stage && stage.activeSelf) Show(false);
         if (animation.IsValid()) animation.Destroy();
         if (camera) camera.targetTexture = null;
         if (stage) Object.Destroy(stage);

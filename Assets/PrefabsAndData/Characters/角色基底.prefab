@@ -38,7 +38,6 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 2266152043022839857}
-  - {fileID: 2266152043022839823}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!54 &7442269090386010452
@@ -235,32 +234,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e73b06bfab4f4dfeb2ac474f7761481b, type: 3}
   m_Name:
   m_EditorClassIdentifier:
---- !u!1001 &2266152043022839822
-PrefabInstance:
-  m_ObjectHideFlags: 0
-  serializedVersion: 2
-  m_Modification:
-    serializedVersion: 3
-    m_TransformParent: {fileID: 2494409757987270103}
-    m_Modifications:
-    - target: {fileID: 5216156455237671404, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
-      propertyPath: m_IsActive
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 600003, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
-      propertyPath: roleAddress
-      value:
-      objectReference: {fileID: 3014663907163322221}
-    m_RemovedComponents: []
-    m_RemovedGameObjects: []
-    m_AddedGameObjects: []
-    m_AddedComponents: []
-  m_SourcePrefab: {fileID: 100100000, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
---- !u!4 &2266152043022839823 stripped
-Transform:
-  m_CorrespondingSourceObject: {fileID: 600002, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
-  m_PrefabInstance: {fileID: 2266152043022839822}
-  m_PrefabAsset: {fileID: 0}
 --- !u!114 &2266152043022839867
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -274,13 +247,7 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   role: {fileID: 2266152043022839862}
-  roleAddress: {fileID: 3014663907163322221}
   interactionDistance: 3
---- !u!1 &2266152043023423439 stripped
-GameObject:
-  m_CorrespondingSourceObject: {fileID: 600001, guid: 886cd9a445af48ada382f9a5d84a6e88, type: 3}
-  m_PrefabInstance: {fileID: 2266152043022839822}
-  m_PrefabAsset: {fileID: 0}
 --- !u!114 &2266152043022839864
 MonoBehaviour:
   m_ObjectHideFlags: 0

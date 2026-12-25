@@ -24,7 +24,6 @@ namespace RPG4.LoadoutTemplate
     [DisallowMultipleComponent]
     public sealed class LoadoutTemplateUI : MonoBehaviour
     {
-        [SerializeField] private string ownerKey = "local-player";
         [Tooltip("四个容器面板，每个面板包含容器本体槽和内部格子。")]
         [SerializeField] private ContainerUI[] containers = new ContainerUI[4];
         [Tooltip("六个装备槽，依次配置头盔、胸甲、副武器、近战武器和两个主武器槽。")]
@@ -37,7 +36,6 @@ namespace RPG4.LoadoutTemplate
             new LoadoutSlotBinding { slotId = LoadoutEquipmentSlotId.PrimaryWeapon1 },
             new LoadoutSlotBinding { slotId = LoadoutEquipmentSlotId.PrimaryWeapon2 }
         };
-        [SerializeField] private GameObject roleAddress;
         [SerializeField] private Sprite[] emptySlots;
 
         private void Awake()
@@ -50,8 +48,7 @@ namespace RPG4.LoadoutTemplate
                     ? emptySlots[index] : null);
             }
         }
-        internal object Route => roleAddress != null ? (object)roleAddress : string.Intern(ownerKey);
-        internal void UseLocalRoute(GameObject address) => roleAddress = address;
+
         public LoadoutWindowSession Session { get; private set; }
 
         // 大厅和战斗各自确定实际手持槽，界面统一处理六个槽的描边。
@@ -93,12 +90,10 @@ namespace RPG4.LoadoutTemplate
             Session = null;
         }
 
-        // 确认路由、容器和装备槽的配置没有歧义。
+        // 确认容器和装备槽的配置没有歧义。
         public bool ValidateConfiguration(out string error)
         {
             error = null;
-            if (!roleAddress && string.IsNullOrWhiteSpace(ownerKey))
-            { error = "请配置窗口的角色地址或本地路由标识。"; return false; }
             if ((containers?.Length ?? 0) > 4 || (slots?.Length ?? 0) > 6)
             { error = "UI 管理器配置四个容器面板和六个装备槽。"; return false; }
             int kinds = 0;

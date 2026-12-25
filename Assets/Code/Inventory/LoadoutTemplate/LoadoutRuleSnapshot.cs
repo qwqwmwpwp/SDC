@@ -27,6 +27,8 @@ namespace RPG4.LoadoutTemplate
             Id = source.Id; Revision = source.Revision; Kind = source.Kind;
             EndpointToken = IdentityOf(endpointIdentity ?? source.EventSource ?? source);
             IsSlot = source.IsSlot; IsReady = source.IsReady; WithdrawalOnly = source.WithdrawalOnly;
+            IsWarehouse = source.IsWarehouse;
+            IsGround = source.IsGround;
             RejectContainers = source.RejectContainers; Rule = source.Rule == null ? null : source.Rule.CaptureRule();
             ValidCells = source.ValidCells ?? Array.Empty<Vector2Int>();
             var captured = new List<LoadoutRuleItem>();
@@ -42,6 +44,10 @@ namespace RPG4.LoadoutTemplate
         public bool IsSlot { get; }
         public bool IsReady { get; }
         public bool WithdrawalOnly { get; }
+        public bool IsWarehouse { get; }
+        internal bool IsGround { get; }
+        public bool IsGroundGrid => IsGround && !IsSlot && Kind == ContainerKind.None;
+        public bool IsGroundBody => IsGround && IsSlot;
         public bool RejectContainers { get; }
         public LoadoutRuleConstraint Rule { get; }
         public IReadOnlyList<Vector2Int> ValidCells { get; }
@@ -69,7 +75,8 @@ namespace RPG4.LoadoutTemplate
         {
             var result = new StringBuilder();
             Append(result, Id); Append(result, Revision); Append(result, Kind); Append(result, IsSlot);
-            Append(result, IsReady); Append(result, WithdrawalOnly); Append(result, RejectContainers);
+            Append(result, IsReady); Append(result, WithdrawalOnly); Append(result, IsWarehouse); Append(result, IsGround);
+            Append(result, RejectContainers);
             Append(result, Rule?.Signature);
             foreach (Vector2Int cell in ValidCells) { Append(result, cell.x); Append(result, cell.y); }
             Append(result, "items");

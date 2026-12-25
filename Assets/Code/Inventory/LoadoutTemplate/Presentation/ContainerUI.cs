@@ -68,6 +68,9 @@ namespace RPG4.LoadoutTemplate
             if (value == null || !value.IsActive) { Disconnect(); return; }
             if (!ReferenceEquals(value, session)) Disconnect();
             session = value;
+            // 个人库存可只更新格子，外部分区每次完整下发。布局只为实际显示的本体槽留位。
+            bool updateBody = containerSlot && (body != null || loot);
+            if (updateBody) containerSlot.gameObject.SetActive(body != null);
             if (grid != null && !grid.HasSameState(Snapshot))
             {
                 GetComponentInParent<LoadoutDragController>()?.Invalidate(Snapshot?.EventSource);
@@ -79,16 +82,12 @@ namespace RPG4.LoadoutTemplate
                 }
             }
 
-            // 个人库存的增量消息可能只更新格子。外部物资每次给出完整分区，地面和仓库没有本体槽。
-            if (containerSlot && (body != null || loot))
-            {
-                containerSlot.gameObject.SetActive(body != null);
-                containerSlot.BindDisplay(value, body);
-            }
+            if (updateBody) containerSlot.BindDisplay(value, body);
         }
 
         internal void Disconnect()
         {
+            if (Snapshot != null) GetComponentInParent<LoadoutDragController>()?.Invalidate(Snapshot.EventSource);
             session = null;
             Snapshot = null;
             containerSlot?.Disconnect();
@@ -130,11 +129,11 @@ namespace RPG4.LoadoutTemplate
             return true;
         }
 
-        // 口袋只有一行，地面与仓库没有本体槽。保留随身区网格的统一左边界。
+        // 口袋只有一行，无本体槽的分区从左沿排起。
         private void ArrangeContents(ContainerDisplaySnapshot state)
         {
             bodyRoot.anchoredPosition = Vector2.down * headerBackground.rectTransform.rect.height;
-            bool loose = state.Kind == ContainerKind.None;
+            bool loose = !containerSlot.gameObject.activeSelf;
             var slot = containerSlot.RectTransform;
             float height = state.Kind == ContainerKind.Pocket ? cellSize.y : cellSize.y * 2 + spacing.y;
             slot.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, loose ? 0 : height);

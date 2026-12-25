@@ -110,7 +110,6 @@ namespace RPG4.LoadoutTemplate
 
     internal static class LoadoutArt
     {
-        internal static readonly Color Line = new Color32(143, 168, 188, 105);
         internal static readonly Color Mint = new Color32(106, 243, 193, 255);
         internal static readonly Color Amber = new Color32(255, 184, 84, 255);
         internal static readonly Color Red = new Color32(255, 115, 100, 255);

@@ -64,6 +64,8 @@ namespace RPG4.LoadoutTemplate
             Point(position);
             if (!screen || !screen.IsOpen) { Finish(); return; }
             if (!fromOutside && !screen.IsLobby) { Finish("快捷拾取仅用于地面和战利品"); return; }
+            if (!fromOutside && !LoadoutOperations.CanEnterWarehouse(source.Rules, item.Id, out var failure))
+            { Finish(Describe(failure)); return; }
             canDrop = FindQuickTarget();
             if (!canDrop && failureReason == null)
                 failureReason = !fromOutside ? "本页仓库没有足够的连续空格"
@@ -156,9 +158,16 @@ namespace RPG4.LoadoutTemplate
                 pointer?.Action("移至可用位置", LoadoutArt.Muted);
                 return;
             }
-            targetItem = FindTargetItem(target, origin);
+            // 整包落地创建独立本体槽，指针下已有的散物不作为交换对象。
+            bool dropContainer = item.IsContainer && target.Rules.IsGroundGrid;
+            if (!dropContainer) targetItem = FindTargetItem(target, origin);
             canDrop = Evaluate(out var failure);
             failureReason = canDrop ? null : Describe(failure);
+            if (dropContainer)
+            {
+                pointer?.Action(canDrop ? "松开放下容器" : failureReason, canDrop ? LoadoutArt.Mint : LoadoutArt.Red);
+                return;
+            }
             var preview = new PlacementPreview(canDrop, origin, item.Size);
             highlightedSlot?.Preview(preview);
             bool swap = canDrop && targetItem != null;
@@ -194,6 +203,7 @@ namespace RPG4.LoadoutTemplate
                 item = item.WithRotation(!item.Rotated);
                 active.Rotate(item);
             }
+            if (IsDragging) active.ScrollAtEdge(screen);
         }
 
         // 鼠标松开后先占用操作编号，再发送唯一一次库存意图。
@@ -280,7 +290,7 @@ namespace RPG4.LoadoutTemplate
 
         /// <summary>按当前物品朝向、目标位置和两端版本构造放置意图。</summary>
         private LoadoutDropIntent CreateIntent(int requestId) => new LoadoutDropIntent(requestId,
-            LoadoutDragKind.Item, source.Id, target.Id, item.Id, targetItem?.Id,
+            source.Id, target.Id, item.Id, targetItem?.Id,
             item.Origin, targetOrigin, targetItem?.Origin ?? Vector2Int.zero, source.Revision, target.Revision, item.Rotated);
 
         private static bool Overlaps(Vector2Int a, Vector2Int aSize, Vector2Int b, Vector2Int bSize) =>

@@ -9,35 +9,42 @@ using static LobbyCanvas;
 internal sealed class LobbyButton : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler
 {
     internal Action Click, Hover;
-    private TMP_Text caption;
-    private Image background;
-    private bool primary, hovered;
-
-    internal void Bind(Image image, TMP_Text label, bool highlighted)
-    {
-        background = image;
-        caption = label;
-        SetPrimary(highlighted);
-    }
+    [SerializeField] private TMP_Text caption;
+    [SerializeField] private Image background;
+    private Color idleBackground, idleCaption;
+    private bool hovered;
 
     internal void SetText(string value)
     {
         if (caption.text == value) return;
-        name = caption.text = value;
+        caption.text = value;
     }
 
     internal void SetPrimary(bool value)
     {
-        primary = value;
-        background.color = hovered ? White : primary ? Gold : new Color32(34, 54, 79, 245);
-        caption.color = hovered || primary ? Ink : White;
+        idleBackground = value ? Gold : new Color32(34, 54, 79, 245);
+        idleCaption = value ? Ink : White;
+        if (!hovered) Apply(idleBackground, idleCaption);
+    }
+
+    private void Apply(Color fill, Color text)
+    {
+        background.color = fill;
+        caption.color = text;
     }
 
     private void Highlight(bool value)
     {
         if (!caption || hovered == value) return;
         hovered = value;
-        SetPrimary(primary);
+        if (value)
+        {
+            // 静态按钮恢复预制体配色。悬停期间房间状态改变时，SetPrimary 会更新恢复值。
+            idleBackground = background.color;
+            idleCaption = caption.color;
+            Apply(White, Ink);
+        }
+        else Apply(idleBackground, idleCaption);
     }
 
     public void OnPointerEnter(PointerEventData eventData)
