@@ -98,7 +98,7 @@ public sealed class CharacterHealth : MonoBehaviour
         // 较弱事件只影响数值，省去其局部坐标换算。
         if (total > 0f && total >= strongest.Damage)
         {
-            var impact = new InjuryImpact(transform, representative, total);
+            var impact = new InjuryImpact(transform, representative, total, stats);
             if (impact.TakesPriorityOver(strongest)) strongest = impact;
         }
         // 监听者可能同步造成下一次伤害，先锁定这一发自己的扣血结果。

@@ -15,14 +15,15 @@ internal struct CombatShotRequest : NetworkMessage
     public CombatOrder Order;
     public MotionState Motion;
     public ulong Sequence;
-    public Vector3 Muzzle, Sight, Forward;
+    public Vector3 Shoulder, Muzzle, Sight, Forward;
+    public float ViewDelay;
     public CombatContact[] Pellets;
 }
 
 internal struct CombatContact
 {
-    public uint Target, MotionEpoch;
-    public double SeenAt;
+    public uint Target, MotionEpoch, First, Last;
+    public float Fraction;
     public byte Region;
     public Vector3 Point;
 }
@@ -40,7 +41,9 @@ internal static class CombatContactCodec
             writer.WriteByte(hit.Region);
             writer.WriteVector3(hit.Point);
             writer.WriteUInt(hit.MotionEpoch);
-            writer.WriteDouble(hit.SeenAt);
+            writer.WriteUInt(hit.First);
+            writer.WriteUInt(hit.Last);
+            writer.WriteFloat(hit.Fraction);
         }
     }
 
@@ -56,7 +59,9 @@ internal static class CombatContactCodec
             pellets[i].Region = reader.ReadByte();
             pellets[i].Point = reader.ReadVector3();
             pellets[i].MotionEpoch = reader.ReadUInt();
-            pellets[i].SeenAt = reader.ReadDouble();
+            pellets[i].First = reader.ReadUInt();
+            pellets[i].Last = reader.ReadUInt();
+            pellets[i].Fraction = reader.ReadFloat();
         }
         return pellets;
     }

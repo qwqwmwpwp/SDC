@@ -43,8 +43,7 @@ MonoBehaviour:
           name: FragmentTags.Equip.EquipmentFragment
         equipmentType:
           name: GameItems.Equipment.Armors.IronArmor
-        equipPrefab: {fileID: 0}
-        socketAttachPoint: Spine
+        equipModel: {path: ""}
         modifiers:
         - rid: 2973595732163166503
     - rid: 2973595732163166503

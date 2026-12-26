@@ -131,29 +131,27 @@ namespace RPG4.Backpack.Items
     // 选择物品被角色持有时使用的动作类。
     public enum HeldWeaponKind { None, Firearm }
 
-    /// <summary>装备片段：持有装备类型、预制体、挂点与装备数值项列表，描述物品被装备时的表现与属性。</summary>
+    /// <summary>装备片段保存装备类型、模型路径和属性修正。</summary>
     [Serializable]
     public sealed class EquipmentFragment : InventoryItemFragment
     {
         [SerializeField] private BackpackTag equipmentType; // 装备类型标签。
         [SerializeField] private HeldWeaponKind heldWeaponKind;
-        [SerializeField] private GameObject equipPrefab; // 装备时实例化的预制体。
-        [SerializeField] private string socketAttachPoint; // 装备挂点名称，可为空串。
+        [SerializeField] private ItemModel equipModel;
         [SerializeReference] private List<EquipModifier> modifiers = new List<EquipModifier>(); // 装备数值项列表。
         [NonSerialized] private ReadOnlyCollection<EquipModifier> readOnlyModifiers; // Modifiers 的只读包装缓存，首次访问时惰性创建。
 
         /// <summary>以默认空列表构造，标签固定为装备片段。</summary>
         public EquipmentFragment() : base(FragmentTags.EquipmentFragment) { }
 
-        /// <summary>以装备类型、预制体、挂点与数值项集合构造，数值项会被逐个深拷贝。</summary>
-        public EquipmentFragment(BackpackTag equipmentType, GameObject equipPrefab, string socketAttachPoint,
+        /// <summary>以装备类型、模型路径和数值项集合构造，数值项会被逐个深拷贝。</summary>
+        public EquipmentFragment(BackpackTag equipmentType, ItemModel equipModel,
             IEnumerable<EquipModifier> modifiers, HeldWeaponKind heldWeaponKind = HeldWeaponKind.None) : base(FragmentTags.EquipmentFragment)
         {
             if (modifiers == null) throw new ArgumentNullException(nameof(modifiers));
             this.equipmentType = equipmentType;
-            this.equipPrefab = equipPrefab;
+            this.equipModel = equipModel;
             this.heldWeaponKind = heldWeaponKind;
-            this.socketAttachPoint = socketAttachPoint ?? string.Empty;
             this.modifiers = CopyModifiers(modifiers);
         }
 
@@ -161,9 +159,7 @@ namespace RPG4.Backpack.Items
 
         public HeldWeaponKind HeldWeaponKind => heldWeaponKind;
 
-        public GameObject EquipPrefab => equipPrefab; // 装备时实例化的预制体。
-
-        public string SocketAttachPoint => socketAttachPoint ?? string.Empty; // 装备挂点名称，空值按空串处理。
+        public ItemModel EquipModel => equipModel;
 
         /// <summary>装备数值项的只读视图；无数据时返回空列表。</summary>
         public IReadOnlyList<EquipModifier> Modifiers
@@ -179,7 +175,7 @@ namespace RPG4.Backpack.Items
         // 复制手持行为、表现资源和装备数值配置。
         public override ItemFragment DeepCopy()
         {
-            return new EquipmentFragment(equipmentType, equipPrefab, socketAttachPoint, modifiers, heldWeaponKind);
+            return new EquipmentFragment(equipmentType, equipModel, modifiers, heldWeaponKind);
         }
 
         /// <inheritdoc/>

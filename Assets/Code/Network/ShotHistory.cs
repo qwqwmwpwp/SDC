@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-// 主机分别保存射手的核准轨迹和目标对外展示的轨迹。只记录复核需要的数据，不保存骨骼。
+// 只保存射手的核准轨迹和举枪起点。目标的对外样本按独立的主机时钟保存。
 internal sealed class ShotHistory
 {
     private struct Point
@@ -9,7 +9,6 @@ internal sealed class ShotHistory
         internal double Time, Recorded, RaiseStart;
         internal Vector3 Position, Aim;
         internal float Yaw;
-        internal bool Idle;
     }
 
     // 同一物理步的多次采样只占一格。按 50 Hz 可覆盖 350ms 并保留插值前端。
@@ -44,13 +43,13 @@ internal sealed class ShotHistory
                 newest = (newest + 1) % points.Length;
                 if (count < points.Length) count++;
             }
-            else recorded = last.Recorded; // 迟入者的出生包不能延长相同运动样本的有效期。
+            else recorded = last.Recorded; // 同一步的开火请求不能延长射手历史样本的有效期。
         }
         else count = 1;
         points[newest] = new Point
         {
             Time = state.Time, Recorded = recorded, Position = state.Position,
-            Yaw = state.Yaw, Aim = state.Aim, RaiseStart = start, Idle = state.Velocity.sqrMagnitude < 0.001f
+            Yaw = state.Yaw, Aim = state.Aim, RaiseStart = start
         };
     }
 
@@ -97,17 +96,6 @@ internal sealed class ShotHistory
         priorAim = before.Aim;
         elapsed = (float)(shot.Time - before.Time);
         return true;
-    }
-
-    // 静止后只发心跳，允许相同位置多保留一个心跳周期，但不能猜测缺失或跨期的位置。
-    internal bool TryTarget(uint period, double time, double maxAge, out Vector3 position)
-    {
-        position = default;
-        if (!Bracket(period, time, out var before, out var after, out float t)) return false;
-        position = Vector3.Lerp(before.Position, after.Position, t);
-        if (after.Idle && points[newest].Idle && position == points[newest].Position && position == after.Position)
-            maxAge += MotionSync.IdleInterval;
-        return Age(before, after, t) <= maxAge;
     }
 
     // 运动时间只在本角色内部可比，历史是否过期按主机实际收发时刻量取。

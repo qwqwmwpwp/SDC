@@ -18,11 +18,9 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     private WeaponHandPose.Binding leftFingers, rightFingers;
     private bool poseFingers;
     private float poseInfluence, aimInfluence;
-    private float leftGrip, rightGrip;
     private float kick;
     private double kickTime, nextFlash;
     public WeaponGrips Equipped => equipped;
-    internal Transform Chest => aim ? aim.data.chest : null;
     internal bool SupportsAim => isActiveAndEnabled && aim && aim.isActiveAndEnabled && equipped && equipped.AimAxis;
     internal bool NeedsAimPoint => aimInfluence > 0f && SupportsAim;
 
@@ -41,7 +39,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
         if (!view.isActiveAndEnabled || !view.BoundItemId.IsValid || !muzzle)
             return false;
 
-        Transform chest = Chest;
+        Transform chest = aim ? aim.data.chest : null;
         Vector3 shoulder = chest ? chest.position : equipped.AimAxis.position;
         origin = new WeaponShotOrigin(view.BoundItemId, new Pose(muzzle.position, muzzle.rotation), shoulder,
             view.CaptureShotEffects());
@@ -109,13 +107,11 @@ public sealed class CharacterWeaponMount : MonoBehaviour
         }
     }
 
-    // 角色控制每条手臂的总权重。各臂目标的位置和旋转权重留给动画独立控制。
-    internal void SetPoseInfluence(float weight, float aimWeight, float leftWeight, float rightWeight, bool fingers)
+    // 双手使用同一持枪权重。各臂目标的位置和旋转权重留给动画独立控制。
+    internal void SetPoseInfluence(float weight, float aimWeight, bool fingers)
     {
         poseInfluence = weight;
         aimInfluence = weight > 0f ? aimWeight : 0f;
-        leftGrip = weight * leftWeight;
-        rightGrip = weight * rightWeight;
         poseFingers = fingers;
         ApplyPose();
     }
@@ -124,8 +120,8 @@ public sealed class CharacterWeaponMount : MonoBehaviour
     private void ApplyPose()
     {
         bool active = poseInfluence > 0f && equipped && isActiveAndEnabled;
-        if (leftArm) leftArm.weight = active ? leftGrip : 0f;
-        if (rightArm) rightArm.weight = active ? rightGrip : 0f;
+        if (leftArm) leftArm.weight = active ? poseInfluence : 0f;
+        if (rightArm) rightArm.weight = active ? poseInfluence : 0f;
         if (aim)
         {
             bool enabledAim = active && SupportsAim;
@@ -178,7 +174,7 @@ public sealed class CharacterWeaponMount : MonoBehaviour
         if (aim) aim.data.recoil = 0f;
     }
 
-    // 指节跟随各自腕部权重，动画或受击可以单独松手。
+    // 指节跟随各自腕部权重。
     private void LateUpdate()
     {
         if (!poseFingers || poseInfluence <= 0f || !equipped || !equipped.HandPose) return;

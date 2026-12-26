@@ -1,29 +1,25 @@
 using UnityEngine;
 
-// 保存已交付的局部反应，动画绑定成功时才开始衰减。
+// 主机交付局部反应，观察端直接采用同一份强度和方向。
 internal readonly struct ReactionDemand
 {
+    // 独立于硬直和击倒门槛。开方让轻伤也能看出动作，达到标尺后不再增加幅度。
+    private const float FullReactionDamage = 30f;
     internal readonly HitRegion Region;
     internal readonly Vector3 Direction;
     internal readonly float Lateral;
-    internal readonly bool Heavy;
+    internal readonly float Strength;
 
-    internal ReactionDemand(HitRegion region, Vector3 direction, float lateral, bool heavy)
+    internal ReactionDemand(HitRegion region, Vector3 direction, float lateral, float strength)
     {
         Region = region;
         Direction = direction;
         Lateral = lateral;
-        Heavy = heavy;
+        Strength = Mathf.Clamp01(strength);
     }
 
-    // 固定命中方向和相对身体中心的横向偏移。
-    internal ReactionDemand(in InjuryImpact impact, bool heavy)
-    {
-        Region = impact.Region;
-        Direction = impact.LocalDirection;
-        Lateral = impact.Lateral;
-        Heavy = heavy;
-    }
+    internal ReactionDemand(in InjuryImpact impact)
+        : this(impact.Region, impact.ReactionDirection, impact.Lateral, Mathf.Sqrt(impact.Damage / FullReactionDamage)) { }
 }
 
 // 全身动作的逻辑阶段，与具体的控制器状态无关。

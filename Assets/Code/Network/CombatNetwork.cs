@@ -64,7 +64,8 @@ internal sealed class CombatNetwork : IFirearmRequests
 
     // 只向其他观察者广播射击表现。
     internal static void BroadcastShot(PlayerSync shooter, ItemId weapon) =>
-        OnlineSession.SendExcept(new CombatShotPlayed { Actor = shooter.Actor.ActorId, Weapon = weapon.Value }, shooter.Owner);
+        shooter.Session.Server.Interest.Send(shooter.Actor.ActorId,
+            new CombatShotPlayed { Actor = shooter.Actor.ActorId, Weapon = weapon.Value }, shooter.Owner);
 
     internal static void ReplyHit(NetworkConnectionToClient sender, in CombatOrder order, ShotOutcome outcome) =>
         sender.Send(new CombatHitConfirmed { Actor = order.Actor, Request = order.Request, Outcome = outcome });
@@ -117,8 +118,8 @@ internal sealed class CombatNetwork : IFirearmRequests
         Time = NetworkTime.unscaledTime
     };
 
-    // 只在发送端转换弹丸和插值时间。弹丸序号固定，落空保留空目标。
-    public void SendShot(ulong request, in WeaponShot shot, in WeaponShotOrigin origin,
+    // 房主与客机从同样的模型接触生成候选，弹丸序号固定，落空保留空目标。
+    internal static CombatShotRequest DescribeShot(PlayerSync sync, in WeaponShot shot, in WeaponShotOrigin origin,
         Ray sight, Vector3 forward, IReadOnlyList<BulletImpact> hits)
     {
         var pellets = new CombatContact[shot.PelletCount];
@@ -129,11 +130,22 @@ internal sealed class CombatNetwork : IFirearmRequests
             var victim = sync.Session.Find(target.ActorId);
             if (victim != null && victim.Actor == target) pellets[hit.Pellet] = victim.DescribeContact(hit);
         }
-        NetworkClient.Send(new CombatShotRequest
+        return new CombatShotRequest
         {
-            Order = Order(shot.WeaponId, request), Sequence = shot.Sequence, Motion = sync.CaptureMotion(),
-            Muzzle = origin.Muzzle.position, Sight = sight.direction, Forward = forward, Pellets = pellets
-        }, Channels.Reliable);
+            Sequence = shot.Sequence, Shoulder = origin.Shoulder, Muzzle = origin.Muzzle.position,
+            Sight = sight.direction, Forward = forward, Pellets = pellets
+        };
+    }
+
+    public void SendShot(ulong request, in WeaponShot shot, in WeaponShotOrigin origin,
+        Ray sight, Vector3 forward, IReadOnlyList<BulletImpact> hits)
+    {
+        var message = DescribeShot(sync, shot, origin, sight, forward, hits);
+        message.Order = Order(shot.WeaponId, request);
+        // Mirror 的时钟已有网络缓冲，只补上观察端运动插值多出的延迟。
+        message.ViewDelay = (float)System.Math.Max(0d, MotionSync.ObserverDelay - NetworkClient.bufferTime);
+        message.Motion = sync.CaptureMotion();
+        NetworkClient.Send(message, Channels.Reliable);
     }
 
     // 撤销消息沿用开始换弹时的请求号。

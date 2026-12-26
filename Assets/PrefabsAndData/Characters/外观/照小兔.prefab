@@ -45,6 +45,7 @@ MonoBehaviour:
   portraitCenterHeight: 0.96
   weaponForward: 0.3
   sideMargin: 0.24
+  secondaryMotion: {fileID: 7300660001}
 --- !u!114 &7300660001
 MonoBehaviour:
   m_ObjectHideFlags: 0

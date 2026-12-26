@@ -69,7 +69,8 @@ internal sealed class RoomView : MonoBehaviour
         ready.SetText(action);
         prompt.text = action;
         roomInfo.text = $"{session.Map}     /     {MatchPanel.ModeName(room.Mode)}     /     {room.Members.Length} / {room.Limit} 人";
-        policy.text = "UDP " + session.Port + "     ·     " + (room.AllowLate ? "允许中途加入" : "开局后仅限重连");
+        policy.text = $"UDP {session.Port}   ·   角色视距 {room.ViewDistance} m   ·   " +
+            (room.AllowLate ? "允许中途加入" : "开局后仅限重连");
         Turn(0);
     }
 

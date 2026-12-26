@@ -6,8 +6,8 @@ internal sealed class CharacterAnimation
     private readonly AnimationPlayback playback;
     private readonly LocomotionAnimation locomotion;
     private readonly CharacterRigPose pose;
+    private HitReactionAnimation hit;
     private (CharacterMotion motion, uint sequence) body;
-    private ReactionDemand? pendingHit;
     private DeathAnimation death;
     private int submittedFrame = -1;
     internal bool Presented => submittedFrame == Time.frameCount && playback.CanSubmit;
@@ -22,20 +22,22 @@ internal sealed class CharacterAnimation
         locomotion = new LocomotionAnimation(playback, settings, phase, settings.RunStops, settings.RunTurns);
     }
 
-    // 绑定失败时保留尚未显示的局部受击。全身动作接管后不补播旧受击。
+    // 只接收本帧的动画需求，模型重挂后不重放过期的局部受击。
     internal void Apply(in BodyProgress progress, in AnimationFrame frame, CharacterPoseState state,
-        ReactionDemand? reaction, Vector3 position, bool local)
+        ReactionDemand? reaction)
     {
         bool standing = progress.Stage == BodyStage.Standing;
-        pendingHit = standing ? reaction ?? pendingHit : null;
         if (state.Interrupted && pose.WeaponMount) pose.WeaponMount.ClearKick();
         if (!playback.Bind(out bool firstPose)) return;
 
         float fade = firstPose ? 0f : frame.Fade;
-        if (firstPose) locomotion.Reset();
+        if (firstPose)
+        {
+            locomotion.Reset();
+            hit = default;
+        }
         if (standing)
         {
-            pose.SelectDetail(position, local ? null : ObservationView.ReadPosition());
             if (body.motion != CharacterMotion.Idle && !firstPose)
             {
                 locomotion.Reset();
@@ -59,14 +61,16 @@ internal sealed class CharacterAnimation
         float shoulder = RifleRaiseMotion.ShoulderWeight(state.Phase);
         var upper = state.Phase >= 1f ? CharacterMotion.Aim : CharacterMotion.RifleRaise;
         playback.SubmitUpper(upper, state.Phase, shoulder);
-        pose.Apply(standing, shoulder, frame.Delta, fade, pendingHit);
-        pendingHit = null;
+        Vector3 bend = standing ? hit.Apply(playback, reaction, frame.Delta) : Vector3.zero;
+        if (!standing) hit.Clear(playback);
+        pose.Apply(standing, shoulder, frame.Delta, fade, bend * (1f - shoulder));
         submittedFrame = Time.frameCount;
     }
 
     // 一次接收死亡前的身体观测，不把片段、时钟或朝向选择传回行为。
     internal void BeginDeath(Vector3 direction, BodyStage previous, bool supported, Vector3 velocity, float fade)
     {
+        hit.Clear(playback);
         pose.Interrupt();
         death = new DeathAnimation(playback, locomotion, direction, previous, supported, velocity, fade);
     }
@@ -91,6 +95,7 @@ internal sealed class CharacterAnimation
     // 停用后撤销全部姿态，重启时由完整行为需求恢复。
     internal void Reset()
     {
+        hit = default;
         pose.Interrupt();
         playback.Reset();
     }

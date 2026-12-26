@@ -15,7 +15,12 @@ internal sealed class CharacterRaycast
         hurtLayer = LayerMask.NameToLayer("CharacterHurtbox");
     }
 
-    // 开火、主机复核和准星提示按同一段胸口到枪口的线查阻挡。同步时机由调用方决定。
+    // 权威射线只查场景。人物由该发所见时刻的逻辑体提供，不受房主外观加载影响。
+    internal static bool TryWorld(PhysicsScene scene, Ray ray, float distance, out RaycastHit hit) =>
+        scene.Raycast(ray.origin, ray.direction, out hit, distance, mask & ~(1 << hurtLayer),
+            QueryTriggerInteraction.Ignore);
+
+    // 开火和准星提示按同一段胸口到枪口的线查阻挡。同步时机由调用方决定。
     internal bool TryFindMuzzleBlock(PhysicsScene scene, Vector3 shoulder, Vector3 muzzle, Transform shooter,
         out RaycastHit hit)
     {

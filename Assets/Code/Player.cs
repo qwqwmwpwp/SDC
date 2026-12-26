@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // 独立驱动本角色的伤情、行为、刚体和表现，帧末提交依赖模型姿态的操作。
@@ -6,13 +7,8 @@ using UnityEngine;
 [DefaultExecutionOrder(-5)]
 public class Player : MonoBehaviour
 {
-    [SerializeField] private Animator modelAnimator;
-    // 编辑器从嵌套模型取得纯外观资源，背包展示不复制战场中的模型实例。
-    [SerializeField, HideInInspector] private CharacterAppearance appearance;
-    [UnityEngine.Serialization.FormerlySerializedAs("animationSet")]
     [SerializeField] private CharacterAnimationSet gaitSettings;
-    [SerializeField] private CharacterRagdoll ragdoll = new CharacterRagdoll();
-    [SerializeField] private CharacterRigPose rigPose = new CharacterRigPose();
+    private ActorModel modelRig;
     [SerializeField] private CharacterInputPipeline[] inputPipelines = System.Array.Empty<CharacterInputPipeline>();
     [SerializeField, Min(0f)] private float walkSpeed = 2f;
     [SerializeField, Min(0f)] private float runSpeed = 5f;
@@ -35,6 +31,7 @@ public class Player : MonoBehaviour
     private BehaviorStateMachine stateMachine;
     private CharacterInputControl controls;
     private MoveBehavior movement;
+    private DistantPatrol patrol;
     private CharacterEquipment equipment;
     private CharacterHealth health;
     private CharacterPhysics characterPhysics;
@@ -51,11 +48,14 @@ public class Player : MonoBehaviour
     private ICharacterSync sync;
     private ReactionDemand? receivedHit;
     private bool blockPending;
+    internal IReadOnlyList<Player> BattleActors { get; set; }
     internal uint ActorId { get; private set; }
     internal byte Model { get; private set; }
     internal int BotIndex { get; private set; } = -1;
     internal bool IsBot => BotIndex >= 0;
     internal bool IsLocal { get; private set; }
+    internal bool IsObserver => IsLocal || sync?.IsObserver == true;
+    internal CharacterAnimationSet GaitSettings => gaitSettings;
     internal bool IsAuthority => health?.IsAuthority ?? true;
     internal int Faction => health.Faction;
     internal BattleInventory Inventory { get; set; }
@@ -64,7 +64,7 @@ public class Player : MonoBehaviour
     internal CharacterCombat Combat { get; private set; }
     internal bool CanUseWeapon => isActiveAndEnabled && !IsDead && !blockPending &&
         !Forced && !(DrivesActions && Replica) && !CurrentBehaviors.BlocksEquipment;
-    internal Vector3 InteractionPosition => sync?.InteractionPosition ?? BodyPosition;
+    internal Vector3 InteractionPosition => sync?.InteractionPosition ?? transform.position;
     internal Vector3 VisualOffset => sync?.VisualOffset ?? Vector3.zero;
     internal Vector3 AimDirection => view == null || view.AimDirection == Vector3.zero ? transform.forward : view.AimDirection;
     internal float RaisePhase => poseState.Phase;
@@ -77,16 +77,17 @@ public class Player : MonoBehaviour
     private bool Forced => !IsAuthority && sync?.Blocked == true;
 
     private CharacterObservation observation;
-    internal bool RagdollActive => characterPhysics?.RagdollActive == true;
-    public Vector3 BodyPosition => characterPhysics?.Position ?? transform.position;
-    internal CharacterObservation Observation => RagdollActive
-        ? CharacterObservation.AtPelvis(BodyPosition) : observation;
+    internal bool RagdollActive => modelRig && modelRig.Released;
+    public Vector3 BodyPosition => RagdollActive ? modelRig.Pelvis : transform.position;
+    internal CharacterObservation Observation => observation;
     public BehaviorSlots CurrentBehaviors => stateMachine?.Current ?? default;
     internal bool UsesAimCamera { get; private set; }
     public bool IsDead => health && health.IsDead;
-    internal bool HasActionPose => characterAnimation != null;
-    public CharacterWeaponMount WeaponMount => rigPose.WeaponMount;
-    public CharacterAppearance Appearance => appearance;
+    internal ActorModel ModelRig => modelRig;
+    internal bool ModelReady => IsDead || characterAnimation?.Presented == true;
+    internal Pose? DisplayPose => sync?.DisplayPose;
+    public CharacterWeaponMount WeaponMount => modelRig ? modelRig.Mount : null;
+    public CharacterAppearance Appearance => modelRig ? modelRig.Appearance : null;
 
     // 外部调速只修改本实例的原有序列化字段，下轮参数采集时生效。
     public float WalkSpeed { get => walkSpeed; set => walkSpeed = ValidSpeed(value); }
@@ -126,6 +127,13 @@ public class Player : MonoBehaviour
         health.Configure(faction, authority);
     }
 
+    // 混合输入仍逐帧合并，简化路径只接管单一 AI 来源。
+    internal void PreparePatrol(float combatDistance, float viewDistance)
+    {
+        if (inputPipelines.Length == 1 && controls.SourceAt(0) is EnemyInputPipeline ai)
+            patrol = new DistantPatrol(this, ai, combatDistance, viewDistance);
+    }
+
     // 只在出生和退场时建立或解除绑定，角色不负责创建或销毁同步端。
     internal void BindSync(ICharacterSync driver) => sync = driver;
 
@@ -133,6 +141,7 @@ public class Player : MonoBehaviour
     internal void ResetMovement(bool stand)
     {
         moveRules.Reset();
+        if (modelRig) modelRig.ResetSampling();
         if (stand) posture.Apply(CapsuleDemand.Stand);
     }
 
@@ -157,7 +166,7 @@ public class Player : MonoBehaviour
     {
         GetComponent<CharacterPlanPhase>().Bind(this);
         if (!health) health = GetComponent<CharacterHealth>();
-        characterPhysics = new CharacterPhysics(GetComponent<Rigidbody>(), ragdoll);
+        characterPhysics = new CharacterPhysics(GetComponent<Rigidbody>());
         posture = new CharacterPosture(GetComponent<CapsuleCollider>());
         stagger = new StaggerBehavior(health.Stats);
         knockdown = new KnockdownBehavior(health.Stats, gaitSettings ? gaitSettings.InjuryTimings : null, posture.CanStand);
@@ -167,23 +176,28 @@ public class Player : MonoBehaviour
         equipment = GetComponent<CharacterEquipment>();
         if (DrivesActions || IsAuthority)
         {
-            if (DrivesActions) view = new CharacterView(transform, input, WeaponMount);
+            if (DrivesActions) view = new CharacterView(this, input);
             Combat = new CharacterCombat(this, equipment, input, stateMachine, health, poseState, sync, view);
             planner = DrivesActions
                 ? new BehaviorPlanner(movement, knockdown, stagger, Combat.Attack, Combat.CreateAim())
                 : new BehaviorPlanner(movement, knockdown, stagger, Combat.Attack);
         }
-        if (IsAuthority) health.Changed += InterruptOnInjury;
         sync?.Initialize(characterPhysics, health);
+        // 先让同步端封存致死前的运动，再统一撤销碰撞，死亡起势完全由表现推进。
+        health.Changed += InterruptOnInjury;
+        if (health.IsDead) characterPhysics.ReleaseMotor();
     }
 
     // 即时撤销尚未提交的射击。冲击在帧末已被取走，到下一帧受击占槽前仍须禁止操作。
     private void InterruptOnInjury()
     {
-        if (health.IsDead) { CancelWeaponInput(); return; }
-        if (blockPending) return;
-        var impact = health.PendingImpact;
-        if (!stagger.TriggeredBy(impact) && !knockdown.TriggeredBy(impact)) return;
+        if (health.IsDead)
+        {
+            characterPhysics.ReleaseMotor();
+            CancelWeaponInput();
+            return;
+        }
+        if (!IsAuthority || blockPending || health.PendingImpact.Control == InjuryControl.None) return;
         blockPending = true;
         if (!CurrentBehaviors.BlocksEquipment) CancelWeaponInput();
     }
@@ -208,18 +222,46 @@ public class Player : MonoBehaviour
             return;
         }
         if (!health.IsDead && DrivesActions) controls.Enable();
-        if (modelAnimator && gaitSettings)
-            characterAnimation = new CharacterAnimation(modelAnimator, gaitSettings, rigPose);
-        else if (modelAnimator)
-            Debug.LogError("模型缺少步态标定资源。", this);
+        if (modelRig) characterAnimation = modelRig.Animate();
         Combat?.Enable();
-        observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
+        observation = CharacterObservation.Capture(InteractionPosition, output.Animation.Progress.FallFraction);
+    }
+
+    // 本人在首次激活前装配，其他人可随时重挂。先绑定跨树引用，再由 RigBuilder 建动画图。
+    internal void AttachModel(ActorModel source, Transform staging)
+    {
+        if (modelRig || !source) return;
+        var instance = Instantiate(source, staging, false);
+        instance.gameObject.SetActive(false);
+        instance.transform.SetParent(transform, false);
+        instance.Bind(health, GetComponent<CapsuleCollider>());
+        modelRig = instance;
+        instance.gameObject.SetActive(true);
+        if (IsDead)
+        {
+            instance.ShowCorpse(health.DeathDirection.z > 0f);
+            return;
+        }
+        if (!equipment) equipment = GetComponent<CharacterEquipment>();
+        equipment.BindMount(instance.Mount);
+        if (isActiveAndEnabled) characterAnimation = instance.Animate();
+    }
+
+    internal void DetachModel()
+    {
+        if (IsLocal || !modelRig) return;
+        equipment.BindMount(null);
+        characterAnimation?.Reset();
+        characterAnimation = null;
+        modelRig.gameObject.SetActive(false);
+        Destroy(modelRig.gameObject);
+        modelRig = null;
     }
 
     // 死亡优先于任何普通计划。首次启用或恢复时只按现有状态判断，不重放旧输入。
     private void Update()
     {
-        if (characterPhysics.MotorReleased) return;
+        if (output.IsDeath && characterAnimation == null) return;
         var token = handoff.BeginFrame(out var plan);
         try
         {
@@ -227,6 +269,23 @@ public class Player : MonoBehaviour
             {
                 UpdateDeath(token);
                 characterAnimation?.AdvanceDeath(Time.deltaTime); // 在 Animator 求值前交还移动层。
+                return;
+            }
+
+            // 简化帧不消费普通输入或规划下一轮。可见巡逻仍由原下身规则、刚体和动画连续推进。
+            if (patrol != null && patrol.Advance(characterPhysics, plan, health.PendingImpact.Damage > 0f))
+            {
+                if (patrol.Visible)
+                {
+                    var input = new CharacterInputFrame { WantsWalk = true, MoveDirection = patrol.Direction };
+                    output = movement.Update(new BehaviorFrame(input, walkSpeed, runSpeed, aimMovementSpeeds));
+                    if (characterAnimation != null) AdvancePose(controls.TakePoseInterrupt(), null);
+                }
+                else
+                {
+                    output = default;
+                    handoff.Invalidate();
+                }
                 return;
             }
 
@@ -267,27 +326,24 @@ public class Player : MonoBehaviour
         if (IsAuthority) sync?.AfterActions(reaction);
         if (!token.IsRunning) return;
         UsesAimCamera = output.UsesAimCamera;
-        Present(controls.TakePoseInterrupt() || stateMachine.InterruptedPose, reaction);
+        AdvancePose(controls.TakePoseInterrupt() || stateMachine.InterruptedPose, reaction);
         if (!token.IsRunning) return;
         if (DrivesActions) view.Refresh(UsesAimCamera, Combat.PrepareSight(characterAnimation?.Presented == true), token);
         else if (WeaponMount && WeaponMount.NeedsAimPoint)
             WeaponMount.SetAimPoint(BodyPosition + Vector3.up * 1.5f + (sync?.ObservedAim ?? transform.forward) * 50f);
     }
 
-    // 轻伤不占槽位。硬直必须实际获准才给出重反应，击倒期间忽略新的局部冲击。
+    // 击倒期间忽略局部冲击。其他命中按实际伤害给出反应，无需先取得上身槽位。
     private ReactionDemand? DeliverImpact(in BehaviorPlan plan)
     {
-        var upper = stateMachine.Current.Upper;
-        if (upper == knockdown)
+        if (stateMachine.Current.Upper == knockdown)
         {
             if (plan.Restart == BehaviorParts.FullBody) stagger.Clear();
             return null;
         }
         ref readonly var impact = ref plan.Impact;
-        if (impact.Damage <= 0f || knockdown.TriggeredBy(impact)) return null;
-        bool heavy = stagger.TriggeredBy(impact);
-        if (heavy && upper != stagger) return null;
-        return new ReactionDemand(impact, heavy);
+        if (impact.Damage <= 0f || impact.Control == InjuryControl.Knockdown) return null;
+        return new ReactionDemand(impact);
     }
 
     // 首次死亡仍通过状态机退出原行为。仅把上一轮姿态交给表现层一次。
@@ -305,13 +361,13 @@ public class Player : MonoBehaviour
         // 释放手持显示和订阅，库存数据仍由原角色持有。
         if (equipment) equipment.enabled = false;
         if (!token.IsRunning) return;
-        bool groundedIntro = characterPhysics.Supported && sync?.AllowsDeathIntro != false;
+        bool groundedIntro = characterPhysics.WasSupported && sync?.AllowsDeathIntro != false;
         characterAnimation?.BeginDeath(health.DeathDirection, previous, groundedIntro,
-            characterPhysics.Velocity, poseFadeTime);
+            characterPhysics.FinalVelocity, poseFadeTime);
     }
 
-    // 逻辑姿态在没有模型时仍推进，表现层按同一份结果选取动作。
-    private void Present(bool interrupt, ReactionDemand? reaction)
+    // 运动副本和举枪时钟始终推进，只有最后的动画提交依赖本地模型。
+    private void AdvancePose(bool interrupt, ReactionDemand? reaction)
     {
         var target = output.Motion;
         MotionSnapshot motion = default;
@@ -324,11 +380,11 @@ public class Player : MonoBehaviour
         if (DrivesActions) poseState.Advance(output.Animation.Upper, interrupt, Time.deltaTime);
         else poseState.Observe(sync == null || sync.Blocked ? 0f : sync.ObservedPhase, interrupt);
         if (characterAnimation == null) return;
+        if (!IsLocal) modelRig.Place(DisplayPose);
         float distance = target.Velocity == Vector3.zero
             ? MoveRules.StoppingDistance(motion.SurfaceSpeed, braking, Time.fixedDeltaTime) : 0f;
         var frame = new AnimationFrame(motion, target, distance, Time.deltaTime, poseFadeTime);
-        characterAnimation.Apply(output.Animation.Progress, frame, poseState, reaction, transform.position,
-            controls.Frame.HasLocalControl);
+        characterAnimation.Apply(output.Animation.Progress, frame, poseState, reaction);
     }
 
     // 在模型求值后提交本轮操作，其他角色此时仍可能产生影响本角色的事件。
@@ -339,24 +395,29 @@ public class Player : MonoBehaviour
         if (output.IsDeath)
         {
             handoff.Invalidate();
-            bool release = characterAnimation == null || characterAnimation.CanReleaseBones(characterPhysics.Supported);
-            characterPhysics.SamplePose(release);
-            if (release)
+            if (characterAnimation == null) return;
+            if (characterAnimation.CanReleaseBones(characterPhysics.WasSupported))
             {
-                CharacterAnimation.ReleaseBones(modelAnimator);
+                modelRig.ReleaseBones(characterPhysics.FinalVelocity);
                 characterAnimation = null;
-                characterPhysics.ReleaseMotor();
             }
+            else modelRig.SamplePose();
             return;
         }
 
-        characterPhysics.SamplePose(false);
+        if (modelRig) modelRig.SamplePose();
         if (health.IsDead)
         {
             handoff.Invalidate();
             return;
         }
-        observation = CharacterObservation.Capture(transform, WeaponMount, output.Animation.Progress.FallFraction);
+        observation = CharacterObservation.Capture(InteractionPosition, output.Animation.Progress.FallFraction);
+        // 可见巡逻保留实际骨骼采样和观察点，但不沿用上次普通输入提交武器操作。
+        if (patrol?.Visible == true)
+        {
+            handoff.Invalidate();
+            return;
+        }
         Combat?.CommitLocal(token);
         handoff.MarkSubmitted(token);
     }
@@ -383,7 +444,7 @@ public class Player : MonoBehaviour
     private void FixedUpdate()
     {
         // 生命结算可能晚于上次 Update。停止主动驱动和坡面补偿，保留引擎重力及碰撞。
-        if (health.IsDead || Replica) return;
+        if (health.IsDead || Replica || patrol?.Active == true) return;
         var step = characterPhysics.PrepareStep(Time.fixedDeltaTime, groundSupport, externalDeceleration);
         // 默认零目标同时覆盖首次行为交接前和击倒期间的地面制动。
         bool directional = output.Motion.Mode == MovementMode.Directional;
@@ -417,6 +478,7 @@ public class Player : MonoBehaviour
         handoff.Invalidate();
         blockPending = false;
         receivedHit = null;
+        patrol?.Wake(characterPhysics);
         controls?.Stop();
         Combat?.Disable();
         stateMachine?.Stop();

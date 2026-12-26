@@ -114,46 +114,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 10109206b2569c242bfc4e18f9e769e9, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  appearance: {fileID: 0}
-  modelAnimator: {fileID: 0}
   gaitSettings: {fileID: 11400000, guid: ec797cdadd0b4600a3eac1bbd7eba7d1, type: 2}
-  ragdoll:
-    head: {fileID: 0}
-    chest: {fileID: 0}
-    pelvis: {fileID: 0}
-    leftUpperArm: {fileID: 0}
-    leftForearm: {fileID: 0}
-    leftThigh: {fileID: 0}
-    leftShin: {fileID: 0}
-    rightUpperArm: {fileID: 0}
-    rightForearm: {fileID: 0}
-    rightThigh: {fileID: 0}
-    rightShin: {fileID: 0}
-  rigPose:
-    weaponMount: {fileID: 0}
-    grounding: {fileID: 0}
-    fullDetailDistance: 15
-    simpleDetailDistance: 20
-    pelvis:
-      constraint: {fileID: 0}
-      position: {x: 0, y: 0, z: 0}
-      rotation: {x: 0, y: 0, z: 0}
-      weight: 1
-    torso:
-      constraint: {fileID: 0}
-      position: {x: 0, y: 0, z: 0}
-      rotation: {x: 0, y: 0, z: 0}
-      weight: 1
-    leftShoulder:
-      constraint: {fileID: 0}
-      position: {x: 0, y: 0, z: 0}
-      rotation: {x: 0, y: 0, z: 0}
-      weight: 1
-    rightShoulder:
-      constraint: {fileID: 0}
-      position: {x: 0, y: 0, z: 0}
-      rotation: {x: 0, y: 0, z: 0}
-      weight: 1
   inputPipelines:
   - {fileID: 6777445821649907574}
   walkSpeed: 2

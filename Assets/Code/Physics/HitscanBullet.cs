@@ -31,7 +31,7 @@ internal readonly struct HitscanBullet
             !box.isActiveAndEnabled || box.Owner.Faction == faction || !path.AllowsContact(hit.point, shot.SpreadDegrees))
             return false;
 
-        impact = new BulletImpact(box, shooter, shot, pellet, hit.point, incoming);
+        impact = new BulletImpact(box.Owner, box.Region, shooter, shot, pellet, hit.point, incoming);
         return true;
     }
 }
@@ -45,19 +45,21 @@ internal readonly struct BulletImpact
     internal readonly WeaponShot Shot;
     internal readonly int Pellet;
     internal readonly Vector3 Point, Direction;
+    internal readonly (Vector3 Direction, float Lateral)? SeenReaction;
     internal float BaseDamage => Shot.Damage;
 
-    // 在受伤行为改变目标姿势前保存这次接触。
-    internal BulletImpact(CharacterHurtbox box, Transform shooter, WeaponShot shot, int pellet,
-        Vector3 point, Vector3 direction)
+    // 仅联机复核提供所见姿态的局部反应。单机和 AI 沿用结算时的角色姿态。
+    internal BulletImpact(CharacterHealth target, HitRegion region, Transform shooter, WeaponShot shot, int pellet,
+        Vector3 point, Vector3 direction, (Vector3 Direction, float Lateral)? seenReaction = null)
     {
-        Target = box.Owner;
-        Region = box.Region;
+        Target = target;
+        Region = region;
         Shooter = shooter;
         Shot = shot;
         Pellet = pellet;
         Point = point;
         Direction = direction;
+        SeenReaction = seenReaction;
     }
 }
 

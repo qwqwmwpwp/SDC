@@ -17,21 +17,25 @@ internal sealed class CharacterControllerBindings
     private readonly RunStopTiming[] stops = new RunStopTiming[2];
     private readonly RunTurnTiming[] turns = new RunTurnTiming[Layers.TurnCount];
     private readonly InjuryMotionTiming[] injuries = new InjuryMotionTiming[Layers.BodyCount];
+    private readonly AnimationClip[] bodyClips = new AnimationClip[Layers.BodyCount];
     private readonly FootTrackBaker tracks;
     private readonly AnimatorController controller;
+    private readonly CharacterAnimationSet settings;
     private GaitMarkers markers;
     private string referencePath;
 
     internal CharacterControllerBindings(AnimatorController controller, CharacterAnimationSet settings)
     {
         this.controller = controller;
-        tracks = new FootTrackBaker(controller, settings);
+        this.settings = settings;
+        tracks = new FootTrackBaker(settings);
         string error = ResolveController();
         if (error != null) throw new InvalidOperationException(error);
     }
 
-    internal void Apply(CharacterAnimationSet settings)
+    internal void Apply(List<ActorModel> models)
     {
+        var poses = InjuryTrackBaker.Bake(models, bodyClips);
         using var data = new SerializedObject(settings);
         SetFloat(data.FindProperty("gaitStartPhase"), markers.leftContact);
         SetFloat(data.FindProperty("gaitRightContactPhase"), markers.rightContact);
@@ -51,8 +55,21 @@ internal sealed class CharacterControllerBindings
             SetFloat(slot.FindPropertyRelative("duration"), timing.duration);
             SetFloat(slot.FindPropertyRelative("lowPoseTime"), timing.lowPoseTime);
         });
+        WriteArray(data.FindProperty("injuryTracks"), poses, (slot, pose) =>
+        {
+            SetFloat(slot.FindPropertyRelative("radiusSquared"), pose.radiusSquared);
+            WriteArray(slot.FindPropertyRelative("parts"), pose.parts, (item, part) =>
+            {
+                var region = item.FindPropertyRelative("region");
+                if (region.intValue != (int)part.region) region.intValue = (int)part.region;
+                WriteArray(item.FindPropertyRelative("centers"), part.centers, (point, center) =>
+                {
+                    if (point.vector3Value != center) point.vector3Value = center;
+                });
+            });
+        });
         bool changed = data.ApplyModifiedPropertiesWithoutUndo();
-        if (!tracks.Apply(settings) && !changed) return;
+        if (!tracks.Apply() && !changed) return;
         EditorUtility.SetDirty(settings);
         if (EditorUtility.IsPersistent(settings)) AssetDatabase.SaveAssetIfDirty(settings);
     }
@@ -78,10 +95,10 @@ internal sealed class CharacterControllerBindings
         var required = new[] { RifleRaiseMotion.TimeParameter, Layers.StopTime,
             Layers.TurnTime, Layers.MoveX, Layers.MoveZ,
             Layers.RunWeight, Layers.ArcWeight, Layers.GaitSpeed };
-        if (layers.Length != Layers.Count || required.Any(key =>
+        if (layers.Length < Layers.Count || layers.Length > Layers.Count + 1 || required.Any(key =>
             !parameters.Any(p => p.name == key && p.type == AnimatorControllerParameterType.Float)))
-            return "需要基础、步态、跑停、掉头、上身五层和对应的移动、动作时间浮点参数。";
-        for (int i = 0; i < layers.Length; i++)
+            return "需要基础、步态、跑停、掉头、上身五个核心层和对应的浮点参数，末尾可附加受击层。";
+        for (int i = 0; i < Layers.Count; i++)
         {
             var layer = layers[i];
             bool upper = i == Layers.Upper;
@@ -115,6 +132,8 @@ internal sealed class CharacterControllerBindings
             }
             if (states.Count != 0) return $"角色动画层 {name} 含未知状态 {states.Keys.First()}。";
         }
+        string hitError = HitMotionImporter.CheckLayer(controller, layers.ElementAtOrDefault(HitReactionLayer.Index));
+        if (hitError != null) return hitError;
         markers = GaitCycleImporter.ReferenceMarkers(referencePath);
         return markers.leftContact >= 0f && markers.leftContact < 1f && markers.rightContact >= 0f &&
             markers.rightContact < 1f && markers.leftContact != markers.rightContact ? null : "参考步态接地相位无效。";
@@ -159,8 +178,9 @@ internal sealed class CharacterControllerBindings
             if (Layers.IsDeathIntro(motion)) return null;
             float low = InjuryMotionImporter.LowPoseTime(path);
             if (!(low >= 0f && low <= clip.length)) return "低姿分界超出了片段时长。";
-            injuries[Layers.BodyIndex(motion)] =
-                new InjuryMotionTiming { duration = clip.length, lowPoseTime = low };
+            int slot = Layers.BodyIndex(motion);
+            bodyClips[slot] = clip;
+            injuries[slot] = new InjuryMotionTiming { duration = clip.length, lowPoseTime = low };
             return null;
         }
         if (motion == CharacterMotion.Idle)
@@ -286,41 +306,29 @@ internal sealed class CharacterGaitBuildCheck : IPreprocessBuildWithReport, IPro
 {
     private static readonly string[] AssetRoots = { "Assets" };
     private static readonly Dictionary<CharacterAnimationSet, AnimatorController> BuildSources = new();
+    private static bool fullRefresh;
 
     private static IEnumerable<T> AssetsOfType<T>(string filter) where T : UnityEngine.Object =>
         AssetDatabase.FindAssets(filter, AssetRoots).Select(AssetDatabase.GUIDToAssetPath)
             .Select(path => AssetDatabase.LoadAssetAtPath<T>(path)).Where(asset => asset);
 
-    private static IEnumerable<Player> Prefabs()
-    {
-        foreach (var root in AssetsOfType<GameObject>("t:Prefab"))
-        {
-            if (!root.TryGetComponent<Player>(out var player)) continue;
-            // 只豁免明确标为基底的资产。不能用缺少 Animator 过滤损坏的角色或场景实例。
-            if (PrefabUtility.GetPrefabAssetType(root) == PrefabAssetType.Regular &&
-                AssetDatabase.GetLabels(root).Contains("CharacterBase")) continue;
-            yield return player;
-        }
-    }
+    // 只检查独立的表现资源。逻辑模板无需控制器。
+    private static IEnumerable<ActorModel> Prefabs() =>
+        AssetsOfType<GameObject>("t:Prefab").Select(root => root.GetComponent<ActorModel>()).Where(model => model);
 
-    // 先保存来源，再核对继承的外观引用，避免给敌人写入多余覆盖。
-    private static int Depth(Player player)
-    {
-        int depth = 0;
-        while ((player = PrefabUtility.GetCorrespondingObjectFromSource(player))) depth++;
-        return depth;
-    }
-
-    private static bool Refresh(IEnumerable<Player> extra = null, bool building = false)
+    private static bool Refresh(IEnumerable<ActorModel> extra = null, bool building = false)
     {
         var sources = building ? BuildSources : new Dictionary<CharacterAnimationSet, AnimatorController>();
         sources.Clear();
+        var models = new Dictionary<CharacterAnimationSet, List<ActorModel>>();
         bool valid = true;
-        foreach (var player in Prefabs().OrderBy(Depth))
+        foreach (var model in Prefabs())
         {
             try
             {
-                var (controller, settings) = CharacterPrefabBindings.Check(player);
+                var (controller, settings) = CharacterPrefabBindings.Check(model);
+                if (!models.TryGetValue(settings, out var group)) models.Add(settings, group = new List<ActorModel>());
+                group.Add(model);
                 if (sources.TryGetValue(settings, out var other))
                 {
                     if (!other || other == controller) continue;
@@ -332,16 +340,17 @@ internal sealed class CharacterGaitBuildCheck : IPreprocessBuildWithReport, IPro
             }
             catch (Exception error)
             {
-                Debug.LogError($"{player.name} 角色绑定失败：{error.Message}", player);
+                Debug.LogError($"{model.name} 角色绑定失败：{error.Message}", model);
                 valid = false;
             }
         }
 
-        // 删除玩家或 Player 组件后，仅扫描组件会漏掉已经断开的选角引用。
+        // 模型被删除或资源键过期时，单独扫描模型无法发现大厅目录断链。
         foreach (var lobby in AssetsOfType<LobbyAssets>("t:LobbyAssets"))
-            if (!lobby.HasModels)
+            try { lobby.ValidateModels(); }
+            catch (Exception error)
             {
-                Debug.LogError($"{lobby.name} 的角色登记或外观无效。", lobby);
+                Debug.LogError($"{lobby.name} 的角色登记或外观无效：{error.Message}", lobby);
                 valid = false;
             }
 
@@ -352,7 +361,7 @@ internal sealed class CharacterGaitBuildCheck : IPreprocessBuildWithReport, IPro
             try
             {
                 pair.Key.ValidateBindings();
-                new CharacterControllerBindings(pair.Value, pair.Key).Apply(pair.Key);
+                new CharacterControllerBindings(pair.Value, pair.Key).Apply(models[pair.Key]);
             }
             catch (Exception error)
             {
@@ -364,42 +373,44 @@ internal sealed class CharacterGaitBuildCheck : IPreprocessBuildWithReport, IPro
     }
 
     // 场景只消费预制体已经登记的组合。编辑器运行和打包遵循相同的覆盖规则。
-    private static bool CheckInstances(IEnumerable<Player> players, Dictionary<CharacterAnimationSet, AnimatorController> sources)
+    private static bool CheckInstances(IEnumerable<ActorModel> models, Dictionary<CharacterAnimationSet, AnimatorController> sources)
     {
         bool valid = true;
-        foreach (var player in players)
+        foreach (var model in models)
         {
             try
             {
-                var (controller, settings) = CharacterPrefabBindings.Check(player);
+                var (controller, settings) = CharacterPrefabBindings.Check(model);
                 if (sources.TryGetValue(settings, out var expected) && !expected) continue;
                 if (controller != expected)
                     throw new InvalidOperationException("场景覆盖与预制体烘焙的控制器或标定资源不一致。");
             }
             catch (Exception error)
             {
-                Debug.LogError($"{player.name} 场景绑定失败：{error.Message}", player);
+                Debug.LogError($"{model.name} 场景绑定失败：{error.Message}", model);
                 valid = false;
             }
         }
         return valid;
     }
 
-    private static IEnumerable<Player> InScene(Scene scene) => scene.isLoaded
-        ? scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Player>(true))
-        : Enumerable.Empty<Player>();
+    private static IEnumerable<ActorModel> InScene(Scene scene) => scene.isLoaded
+        ? scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<ActorModel>(true))
+        : Enumerable.Empty<ActorModel>();
 
-    [MenuItem("CONTEXT/Player/更新动画状态与步态")]
+    [MenuItem("CONTEXT/ActorModel/更新动画状态与步态")]
     private static void RefreshSelected(MenuCommand command)
     {
-        var player = (Player)command.context;
-        Refresh(EditorUtility.IsPersistent(player) ? null : new[] { player });
+        var model = (ActorModel)command.context;
+        Refresh(EditorUtility.IsPersistent(model) ? null : new[] { model });
     }
 
-    // 合并保存和导入事件。模型、外观、公共 Rig 和角色变体都会影响最终绑定。
+    // 同轮变更以完整校验为先。单改局部受击片段或遮罩时不实例化角色烘焙全身轨迹。
     internal static void ScheduleRefresh(IEnumerable<string> paths, bool reload = false)
     {
-        if (!reload && !paths.Any(IsBindingAsset)) return;
+        if (reload || paths.Any(IsBindingAsset)) fullRefresh = true;
+        else if (!paths.Any(path => path.EndsWith(".hitmotion", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".mask", StringComparison.OrdinalIgnoreCase))) return;
         EditorApplication.delayCall -= RefreshAfterImport;
         EditorApplication.delayCall += RefreshAfterImport;
     }
@@ -418,8 +429,21 @@ internal sealed class CharacterGaitBuildCheck : IPreprocessBuildWithReport, IPro
 
     private static void RefreshAfterImport()
     {
-        if (!EditorApplication.isPlayingOrWillChangePlaymode && !BuildPipeline.isBuildingPlayer)
+        bool refreshAll = fullRefresh;
+        fullRefresh = false;
+        if (EditorApplication.isPlayingOrWillChangePlaymode || BuildPipeline.isBuildingPlayer) return;
+        if (refreshAll)
+        {
             Refresh();
+            return;
+        }
+        foreach (var controller in AssetsOfType<AnimatorController>("t:AnimatorController"))
+        {
+            var layer = controller.layers.ElementAtOrDefault(HitReactionLayer.Index);
+            if (layer?.name != HitReactionLayer.Name) continue;
+            string error = HitMotionImporter.CheckLayer(controller, layer);
+            if (error != null) Debug.LogError($"{controller.name} 局部受击配置无效：{error}", controller);
+        }
     }
 
     static CharacterGaitBuildCheck() => EditorApplication.playModeStateChanged += OnPlayModeChanged;

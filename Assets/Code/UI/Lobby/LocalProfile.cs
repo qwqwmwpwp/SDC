@@ -54,7 +54,7 @@ internal sealed class LocalProfile : IDisposable
         Assets = assets;
         // 所有地图共用大厅整备模板。已有档案保留所选角色和库存，新档才使用默认角色。
         const byte defaultModel = 0;
-        var template = assets.Model(defaultModel).GetComponent<CharacterEquipment>().Role;
+        var template = assets.Runtime.GetComponent<CharacterEquipment>().Role;
         LoadoutKit kit = null;
         foreach (string source in new[] { path, path + ".bak" })
         {
@@ -152,7 +152,7 @@ internal sealed class LocalProfile : IDisposable
     internal bool PrepareLocalKit(out LoadoutKit kit, out string error)
     {
         kit = null;
-        return TryGetEquipment(out var data, out error) && Assets.PrepareKit(Model, data, out kit, out error);
+        return TryGetEquipment(out var data, out error) && Assets.PrepareKit(data, out kit, out error);
     }
 
     internal void Configure(string nickname, int quality, float volume, float sensitivity)

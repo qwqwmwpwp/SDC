@@ -11,6 +11,10 @@ internal struct MotionState
     public MovementMode Mode;
     public bool Supported, Blocked;
 
+    // 仅供本地画面标记真实插值端点。Mirror 的运动包只传输公开字段。
+    internal uint NextSequence;
+    internal float Fraction;
+
     internal readonly MotionTarget Goal => new MotionTarget(Target, Facing, Mode);
 
     // 远端按实速选步态。目标变化仍可领先实速，停步和反向交给原有动画逻辑判断。
@@ -45,6 +49,8 @@ internal struct MotionState
         if (time <= from.Time) return from;
         float t = (float)((time - from.Time) / (to.Time - from.Time));
         MotionState state = from;
+        state.NextSequence = to.Sequence;
+        state.Fraction = t;
         state.Time = time;
         state.Position = Vector3.Lerp(from.Position, to.Position, t);
         state.Velocity = Vector3.Lerp(from.Velocity, to.Velocity, t);

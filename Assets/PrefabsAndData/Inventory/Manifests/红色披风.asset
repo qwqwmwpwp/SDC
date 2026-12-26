@@ -43,8 +43,7 @@ MonoBehaviour:
           name: FragmentTags.Equip.EquipmentFragment
         equipmentType:
           name: GameItems.Equipment.Cloaks.RedCloak
-        equipPrefab: {fileID: 0}
-        socketAttachPoint: Spine
+        equipModel: {path: ""}
         modifiers:
         - rid: 2973595732163166403
     - rid: 2973595732163166403

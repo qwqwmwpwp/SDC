@@ -26,6 +26,8 @@ namespace RPG4.Backpack.Items
         [SerializeField, Min(0f)] private float durabilityPerShot = 1f;
         [SerializeField, Min(0f)] private float baseDamage = 20f;
         [SerializeField, Min(0.01f)] private float range = 100f;
+        [SerializeField, Min(0.1f), Tooltip("无模型射击与网络校验使用的抵肩至枪口距离（米）。")]
+        private float shoulderToMuzzle = 0.9f;
         [SerializeField, Min(0f)] private float spreadAngle;
         [SerializeField, Min(0f)] private float recoilPitch = 1f;
         [SerializeField, Min(0f)] private float recoilYaw;
@@ -58,6 +60,7 @@ namespace RPG4.Backpack.Items
         public float DurabilityPerShot => durabilityPerShot;
         public float BaseDamage => baseDamage;
         public float Range => range;
+        public float ShoulderToMuzzle => shoulderToMuzzle;
         public float SpreadAngle => spreadAngle;
         public float RecoilPitch => recoilPitch;
         public float RecoilYaw => recoilYaw;
@@ -86,6 +89,7 @@ namespace RPG4.Backpack.Items
             copy.ConfigureCombat(ammoType, magazineType, baseDamage, range, spreadAngle, recoilPitch, recoilYaw,
                 maxDurability, durabilityPerShot, reloadCommitFraction, chamberFraction);
             copy.allowedAttachmentSlots = new List<WeaponAttachmentSlot>(allowedAttachmentSlots);
+            copy.shoulderToMuzzle = ShoulderToMuzzle;
             return copy;
         }
 
@@ -107,6 +111,7 @@ namespace RPG4.Backpack.Items
             ValidateDuration(durabilityPerShot, 0f, path + ".DurabilityPerShot");
             ValidateDuration(baseDamage, 0f, path + ".BaseDamage");
             ValidateDuration(range, 0.01f, path + ".Range");
+            ValidateDuration(ShoulderToMuzzle, 0.1f, path + ".ShoulderToMuzzle");
             ValidateDuration(spreadAngle, 0f, path + ".SpreadAngle");
             ValidateDuration(recoilPitch, 0f, path + ".RecoilPitch");
             ValidateDuration(recoilYaw, 0f, path + ".RecoilYaw");

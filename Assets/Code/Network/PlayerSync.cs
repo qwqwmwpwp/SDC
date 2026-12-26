@@ -1,6 +1,7 @@
 using System;
 using Mirror;
 using RPG4.Backpack.Items;
+using RPG4.Backpack.Equipment;
 using UnityEngine;
 
 // 每名联机角色只有一个同步端，连接可以更换，运动历史和本局实体由战场保留。
@@ -8,26 +9,34 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
 {
     private MotionSync sync;
     private MotionState observed;
+    private BodyHistory bodies;
     private ControlState control;
     private CharacterHealth health;
     private double stageReceived;
+    private int spawnFrame = -1;
+    private double spawnStep;
+    private uint spawnControl;
 
     internal OnlineSession Session { get; }
+    internal uint Observation { get; set; }
     internal Player Actor { get; }
     internal NetworkConnectionToClient Owner { get; private set; }
     internal InventorySession Inventory { get; set; }
     internal CombatAuthority RemoteCombat { get; set; }
     internal uint ControlVersion => control.Version;
-    internal Vector3 AimDirection => Replica ? sync.Current.Aim : Actor.AimDirection;
     // 角色第一次放行才建立运动端。临时停用脚本不会撤销已入场的生命和库存。
     internal bool HasEntered => sync != null;
+    // 断线后仍留在战场的实体可以受击，但不再代表一个正在观看的连接。
+    public bool IsObserver => Session.IsServer && Session.Server.Recipient(this)?.isReady == true;
+    internal BodyHistory Bodies => bodies;
     public bool Replica => sync?.Replica == true;
     internal bool PendingHandoff => sync?.PendingHandoff == true;
     public bool FullBody => control.Full;
     public bool AllowsDeathIntro { get; private set; } = true;
     public IFirearmRequests Requests { get; private set; }
     public bool Blocked => control.Blocked;
-    public Vector3 InteractionPosition => Owner != null && Replica ? sync.Current.Position : Actor.BodyPosition;
+    public Vector3 InteractionPosition => sync != null && (Owner != null && Replica || control.Dead)
+        ? sync.Current.Position : Actor.BodyPosition;
     public Vector3 VisualOffset => sync?.VisualOffset ?? Vector3.zero;
     public Vector3 ObservedAim => observed.Aim;
     public float ObservedPhase => observed.Phase;
@@ -49,7 +58,12 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
         sync = new MotionSync(motor, Session.IsServer);
         observed = sync.Current;
         if (!Actor.DrivesActions) sync.SetReplica(true, observed);
-        if (Session.IsServer) health.Changed += PublishHealth;
+        if (Session.IsServer)
+        {
+            bodies = new BodyHistory();
+            bodies.Record(observed, Actor);
+            health.Changed += PublishHealth;
+        }
     }
 
     // 断线只更换连接。实体真正退场时才释放生命监听与库存会话。
@@ -88,12 +102,12 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     private void PublishHealth()
     {
         if (health.IsDead) PublishControl();
-        else NetworkServer.SendToAll(LifeSnapshot(), sendToReadyOnly: true);
+        else Session.Server.Interest.Send(Actor.ActorId, LifeSnapshot());
     }
 
     // 已批准的反应交给角色按帧消费。
     internal void ReceiveReaction(in HitReaction hit) =>
-        Actor.ReceiveReaction(new ReactionDemand(hit.Region, hit.Direction, hit.Lateral, hit.Heavy));
+        Actor.ReceiveReaction(new ReactionDemand(hit.Region, hit.Direction, hit.Lateral, hit.Strength));
 
     // 动作先于本帧的控制状态发送，保持可靠消息顺序。
     public void AfterActions(ReactionDemand? reaction)
@@ -101,19 +115,27 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
         if (reaction.HasValue)
         {
             // 局部受击表现发送失败不能截断击倒、硬直的控制交接。
-            try { ActorMessages.React(Actor.ActorId, reaction.Value); }
+            try { ActorMessages.React(this, reaction.Value); }
             catch (Exception error) { Debug.LogException(error, Actor); }
         }
         PublishControl();
     }
 
-    // 插值后的时间与画面严格配对，命中复核仍读取这一份记录。
+    // 保存这帧实际显示的插值端点，命中上报使用同一组端点。
     public MotionSnapshot Sample(out MotionTarget goal)
     {
         observed = sync.Sample();
         goal = observed.Goal;
         return observed.Observed;
     }
+
+    // 房主看到的远端运动比真实刚体滞后一小段。该姿态只供视图和本地命中复核使用。
+    public Pose? DisplayPose => Session.IsServer && Replica
+        ? new Pose(observed.Position, Quaternion.Euler(0f, observed.Yaw, 0f)) : null;
+
+    internal CombatPose DisplayedPose => Session.IsServer && Replica
+        ? new CombatPose(observed.Position, observed.Yaw, Actor.BodyProgress)
+        : new CombatPose(Actor.InteractionPosition, Actor.transform.eulerAngles.y, Actor.BodyProgress);
 
     // 强制阶段由主机选择，客机只按本地经过的时间推进画面。
     public BehaviorOutput ReplicatedBody()
@@ -186,14 +208,14 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
             observed = motion;
             Actor.ResetMovement(false);
         }
+        bodies.Record(motion, Actor);
         var change = new ControlChange { Id = Actor.ActorId, Control = control, Motion = motion };
         if (control.Dead)
         {
-            NetworkServer.SendToAll(new DeathState { Change = change, Life = LifeSnapshot() }, sendToReadyOnly: true);
+            Session.Server.Interest.Send(Actor.ActorId, new DeathState { Change = change, Life = LifeSnapshot() });
             return;
         }
-        sync.RecordSent(motion);
-        NetworkServer.SendToAll(change, sendToReadyOnly: true);
+        Session.Server.Interest.Send(Actor.ActorId, change);
     }
 
     // 晚加入直接采用当前阶段和时间，不补播此前的射击与反应。
@@ -241,15 +263,26 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     }
 
     // 副本保持最后核准值，操作者采集当前运动和姿态。
-    internal MotionState CaptureMotion() => sync.Capture(Actor.Motion, AimDirection, Actor.RaisePhase);
+    internal MotionState CaptureMotion() => Replica
+        ? sync.Current : sync.Capture(Actor.Motion, Actor.AimDirection, Actor.RaisePhase);
 
     // 出生包也是旁观者可见的合法采样点，首次普通广播前就能核对静止目标。
     internal MotionState SpawnMotion()
     {
         // 尸体从主机致死基线开始。重发旧副本不能刷新既有观察者的历史时效。
         if (Actor.IsDead) return sync.Current;
-        var state = CaptureMotion();
-        sync.RecordSent(state);
+        // 多个观察者同帧进入或升频时共用当前样本，避免每人挤掉一格命中历史。
+        // 远端副本随时可能收到新上报，始终取最新核准值。物理步或控制权改变后重新采集。
+        var state = sync.Current;
+        if (!Replica && (spawnFrame != Time.frameCount || spawnStep != Time.fixedTimeAsDouble ||
+            spawnControl != control.Version))
+        {
+            state = CaptureMotion();
+            spawnFrame = Time.frameCount;
+            spawnStep = Time.fixedTimeAsDouble;
+            spawnControl = control.Version;
+        }
+        bodies.Record(state, Actor);
         return state;
     }
 
@@ -257,44 +290,29 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     internal bool TrySampleMotion(out MotionState state)
     {
         state = CaptureMotion();
-        if (!sync.ShouldSend(state)) return false;
-        if (Session.IsServer) sync.RecordSent(state);
+        bool changingPosture = Actor.BodyProgress.Stage is BodyStage.Falling or BodyStage.GettingUp;
+        if (!sync.ShouldSend(state, changingPosture)) return false;
+        if (Session.IsServer) bodies.Record(state, Actor);
         return true;
     }
 
-    // 本地检测发生在模型求值后，必须引用屏幕上这次插值所用的时间，不能填最新收包时间。
+    // 精确记录实际显示的两个端点。丢包或按接收者降频时，中间广播样本未必曾被该客机使用。
     internal CombatContact DescribeContact(in BulletImpact hit) => new CombatContact
     {
-        Target = Actor.ActorId, Region = (byte)hit.Region, Point = hit.Point,
-        MotionEpoch = observed.Epoch, SeenAt = observed.Time
+        Target = Actor.ActorId, Region = (byte)hit.Region, Point = hit.Point, MotionEpoch = observed.Epoch,
+        First = observed.Sequence, Last = observed.Fraction > 0f ? observed.NextSequence : observed.Sequence,
+        Fraction = observed.Fraction
     };
 
-    // 历史缺失不能把当前姿势当作客户端看到的姿势，调用方只舍弃这一颗命中。
-    internal bool TryHitDisplacement(in CombatContact hit, double maxAge, out Vector3 displacement)
-    {
-        displacement = default;
-        if (!sync.TryGetSentPosition(hit.MotionEpoch, hit.SeenAt, maxAge, out var position)) return false;
-        displacement = Actor.transform.position - position;
-        return true;
-    }
-
-    // 请求入口已独立提交运动。核对早到或迟到的射击时只读核准轨迹，不改动实时角色。
-    internal bool TryLocateShot(in CombatShotRequest request, in WeaponShotOrigin model, double age,
+    // 只用已经核准的运动和枪械定义校准。枪口表现可以完全不存在。
+    internal bool TryLocateShot(in CombatShotRequest request, FirearmRuntime gun, double age,
         out WeaponShotOrigin pose)
     {
         pose = default;
         if (!Replica || Owner == null || control.Blocked || Actor.IsDead ||
-            !sync.TryShooter(request.Motion, out var position, out float yaw, out var priorAim, out float elapsed))
-            return false;
-
-        // 只回推根节点的平移和偏航。枪口、肩部使用同一变换，枪焰仍在当前模型处播放。
-        var root = Actor.transform;
-        var turn = Quaternion.AngleAxis(yaw - root.eulerAngles.y, Vector3.up);
-        var muzzle = model.Muzzle;
-        muzzle.position = position + turn * (muzzle.position - root.position);
-        muzzle.rotation = turn * muzzle.rotation;
-        var shoulder = position + turn * (model.Shoulder - root.position);
-        pose = new WeaponShotOrigin(model.WeaponId, muzzle, shoulder, model.Effects);
+            !sync.TryShooter(request.Motion, out var position, out float yaw, out var priorAim, out float elapsed) ||
+            !(Mathf.Abs(request.Sight.sqrMagnitude - 1f) < .001f)) return false;
+        pose = CombatBody.ShoulderPose(gun, position, yaw, request.Sight);
         return CombatHitValidator.PlausibleAim(priorAim, elapsed, pose, request, age);
     }
 

@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.Animations;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -10,37 +9,34 @@ using Object = UnityEngine.Object;
 internal sealed class FootTrackBaker
 {
     private const int Intervals = 32;
-    private readonly Vector4[][] tracks = new Vector4[CharacterMotionLayers.MotionCount][];
-    private readonly CharacterAnimationSet cached;
-    private readonly string revision;
+    // 保留原动作编号和中间的空槽，末个掉头之后的动作不参与脚步采样。
+    private const int SlotCount = (int)CharacterMotion.RunTurnRightRightFoot + 1;
+    private readonly Vector4[][] tracks = new Vector4[SlotCount][];
+    private readonly string[] revisions = new string[SlotCount];
+    private readonly CharacterAnimationSet settings;
 
-    internal FootTrackBaker(AnimatorController controller, CharacterAnimationSet settings)
-    {
-        revision = $"1-{Intervals}-{AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(controller))}";
-        if (settings.HasFootTracks(revision)) cached = settings;
-    }
+    internal FootTrackBaker(CharacterAnimationSet settings) => this.settings = settings;
 
-    // 只补烘同版本缺失的槽位，直接复用绑定校验读取的支撑曲线。
+    // 步态和支撑片段已声明对源骨架、参考步态的依赖。仅重采样来源或版本变化的槽位。
     internal void Add(CharacterMotion motion, AnimationClip clip, AnimationCurve left, AnimationCurve right)
     {
-        var points = cached ? cached.FootTrack(motion) : null;
-        tracks[(int)motion] = points?.Length == Intervals + 1 ? points : Sample(clip, left, right);
+        string path = AssetDatabase.GetAssetPath(clip);
+        string revision = $"2-{Intervals}-{AssetDatabase.GetAssetDependencyHash(path)}";
+        var cached = settings.CachedFootTrack(motion, revision);
+        tracks[(int)motion] = cached?.Length == Intervals + 1 ? cached : Sample(clip, left, right);
+        revisions[(int)motion] = revision;
     }
 
-    // 由控制器绑定工具将轨迹与其他时序一并保存。
-    internal bool Apply(CharacterAnimationSet settings)
-    {
-        if (settings.HasFootTracks(revision) && Matches(settings)) return false;
-        settings.ReplaceFootTracks(revision, tracks);
-        return true;
-    }
-
-    // 同版本也要识别可选动作失效或恢复，避免误用上一次的轨迹。
-    private bool Matches(CharacterAnimationSet settings)
+    // 新采样会产生新数组，可选动作失效则清空原槽位。
+    internal bool Apply()
     {
         for (int i = 0; i < tracks.Length; i++)
-            if (settings.FootTrack((CharacterMotion)i)?.Length != tracks[i]?.Length) return false;
-        return true;
+        {
+            if (settings.FootTrack((CharacterMotion)i) == tracks[i]) continue;
+            settings.ReplaceFootTracks(tracks, revisions);
+            return true;
+        }
+        return false;
     }
 
     [Serializable]

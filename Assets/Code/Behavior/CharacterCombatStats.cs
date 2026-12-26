@@ -24,6 +24,14 @@ public sealed class CharacterCombatStats : ScriptableObject
     // 配置击倒门槛必须高于硬直，以保留可单独调节的两档反应。
     private void OnValidate() => knockdownDamage = Mathf.Max(staggerDamage + 0.01f, knockdownDamage);
 
+    // 单次结算只决定一次控制效果。无效的击倒门槛不影响独立的硬直判定。
+    internal InjuryControl ClassifyImpact(float damage)
+    {
+        if (damage <= 0f) return InjuryControl.None;
+        if (knockdownDamage > staggerDamage && damage >= knockdownDamage) return InjuryControl.Knockdown;
+        return damage >= staggerDamage && staggerSeconds > 0f ? InjuryControl.Stagger : InjuryControl.None;
+    }
+
     // 读取单个部位的受损上限，同类左右肢体共用配置。
     internal float Capacity(HitRegion region) => region switch
     {

@@ -3,7 +3,7 @@ using UnityEngine;
 
 // 角色编号只用于主机下行。上行请求的操作者始终由连接解析。
 internal struct MovementUpload : NetworkMessage { public MotionState State; }
-internal struct MovementUpdate : NetworkMessage { public uint Id; public MotionState State; }
+internal struct MovementUpdate : NetworkMessage { public uint Id, Observation; public MotionState State; }
 internal struct MovementCorrection : NetworkMessage { public MotionState State; }
 internal struct LastMovement : NetworkMessage { public MotionState State; }
 
@@ -21,7 +21,7 @@ internal struct HitReaction : NetworkMessage
     public HitRegion Region;
     public Vector3 Direction;
     public float Lateral;
-    public bool Heavy;
+    public float Strength;
 }
 
 // 状态在交接时可靠发送。倒下、卧地、起身由主机判定，各端沿阶段内的实际时间推进表现。
@@ -61,7 +61,7 @@ internal static class ActorMessages
         NetworkServer.RegisterHandler<LastMovement>((peer, message) =>
         {
             var owner = room.OwnedBy(peer);
-            if (owner?.FinishHandoff(message.State) == true) Broadcast(owner);
+            if (owner?.FinishHandoff(message.State) == true) room.Interest.SendMotion(owner);
         });
     }
 
@@ -73,7 +73,12 @@ internal static class ActorMessages
             var sync = session.Find(id);
             return sync != null && sync.Actor && sync.Actor.isActiveAndEnabled ? sync : null;
         }
-        NetworkClient.RegisterHandler<MovementUpdate>(m => Active(m.Id)?.PushMotion(m.State));
+        NetworkClient.RegisterHandler<MovementUpdate>(m =>
+        {
+            // 可靠通道的离开和再次进入可能早于旧运动包抵达，必须属于本次观察。
+            var sync = Active(m.Id);
+            if (sync != null && sync.Observation == m.Observation) sync.PushMotion(m.State);
+        });
         NetworkClient.RegisterHandler<MovementCorrection>(m =>
         {
             var local = session.Local;
@@ -97,19 +102,12 @@ internal static class ActorMessages
             NetworkClient.Send(new MovementUpload { State = state }, Channels.Unreliable);
     }
 
-    // 拥有者只接收纠偏或强制运动，不用本人刚上传的旧快照覆盖新输入。
-    internal static void Broadcast(PlayerSync sync)
+    internal static void React(PlayerSync sync, in ReactionDemand hit)
     {
-        if (sync.Actor.IsDead || sync.PendingHandoff || !sync.TrySampleMotion(out var state)) return;
-        var update = new MovementUpdate { Id = sync.Actor.ActorId, State = state };
-        OnlineSession.SendExcept(update, sync.Replica ? sync.Owner : null, Channels.Unreliable);
-    }
-
-    internal static void React(uint id, in ReactionDemand hit)
-    {
-        NetworkServer.SendToAll(new HitReaction
+        uint id = sync.Actor.ActorId;
+        sync.Session.Server.Interest.Send(id, new HitReaction
         {
-            Id = id, Region = hit.Region, Direction = hit.Direction, Lateral = hit.Lateral, Heavy = hit.Heavy
-        }, sendToReadyOnly: true);
+            Id = id, Region = hit.Region, Direction = hit.Direction, Lateral = hit.Lateral, Strength = hit.Strength
+        });
     }
 }

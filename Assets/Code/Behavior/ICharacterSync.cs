@@ -5,12 +5,14 @@ using UnityEngine;
 internal interface ICharacterSync
 {
     bool Replica { get; }
+    bool IsObserver { get; }
     bool Blocked { get; }
     bool FullBody { get; }
     bool AllowsDeathIntro { get; }
     IFirearmRequests Requests { get; }
     Vector3 InteractionPosition { get; }
     Vector3 VisualOffset { get; }
+    Pose? DisplayPose { get; }
     Vector3 ObservedAim { get; }
     float ObservedPhase { get; }
 

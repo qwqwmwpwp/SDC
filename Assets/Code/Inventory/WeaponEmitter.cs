@@ -32,14 +32,11 @@ internal sealed class WeaponEmitter
         shotWeapon = origin.WeaponId;
         blocked = path.MuzzleBlock is RaycastHit hit && BlocksShot(hit, faction);
         forward = path.Forward;
-        float cone = Mathf.Cos(Mathf.Clamp(shot.SpreadDegrees, 0f, 90f) * Mathf.Deg2Rad);
-        var random = cone < 1f
-            ? new System.Random(unchecked(shot.WeaponId.GetHashCode() * 397 ^ shot.Sequence.GetHashCode())) : null;
-        Quaternion rotation = Quaternion.LookRotation(path.Forward);
+        var spread = new ShotSpread(shot, forward);
         var impacts = new BulletImpacts();
         for (int i = 0; i < shot.PelletCount; i++)
         {
-            Vector3 direction = random == null ? path.Forward : Scatter(random, cone, rotation);
+            Vector3 direction = spread.Next();
             var bullet = new HitscanBullet(shooter, faction, shot, i, direction);
             if (!bullet.TryImpact(path, out BulletImpact impact)) continue;
             if (contacts == null) impacts.Add(impact);
@@ -48,10 +45,28 @@ internal sealed class WeaponEmitter
 
         return impacts;
     }
+}
 
-    // 在给定散布半角内为本颗弹丸采样一个方向。
-    private static Vector3 Scatter(System.Random random, float cone, Quaternion rotation)
+// 枪号与弹序固定本发散布。预测、主机复核和 AI 都按弹丸原顺序取样，空弹道也占一个序号。
+internal readonly struct ShotSpread
+{
+    private readonly System.Random random;
+    private readonly float cone;
+    private readonly Quaternion rotation;
+    private readonly Vector3 forward;
+
+    internal ShotSpread(in WeaponShot shot, Vector3 forward)
     {
+        this.forward = forward;
+        cone = Mathf.Cos(Mathf.Clamp(shot.SpreadDegrees, 0f, 90f) * Mathf.Deg2Rad);
+        random = cone < 1f
+            ? new System.Random(unchecked(shot.WeaponId.GetHashCode() * 397 ^ shot.Sequence.GetHashCode())) : null;
+        rotation = Quaternion.LookRotation(forward);
+    }
+
+    internal Vector3 Next()
+    {
+        if (random == null) return forward;
         float z = Mathf.Lerp(1f, cone, (float)random.NextDouble());
         float radius = Mathf.Sqrt(1f - z * z);
         float angle = (float)random.NextDouble() * 2f * Mathf.PI;

@@ -173,7 +173,7 @@ public struct FootGroundingJob : IWeightedAnimationJob
     }
 }
 
-// 腿部在骨盆受击偏移之后求解。同一个双骨骼约束分别控制踝部位置和接触时的贴坡旋转。
+// 骨盆贴地补偿后求解双腿，分别控制踝部位置和接触时的贴坡旋转。
 public struct GroundLegJob
 {
     private ReadOnlyTransformHandle thigh, calf, ankle;

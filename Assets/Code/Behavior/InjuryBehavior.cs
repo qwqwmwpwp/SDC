@@ -16,18 +16,14 @@ internal sealed class StaggerBehavior : InjuryBehavior
     private readonly CharacterCombatStats stats;
     private double until;
 
-    // 使用所属角色的硬直门槛与持续时间。
+    // 实际接管时读取硬直持续时间。
     internal StaggerBehavior(CharacterCombatStats stats) => this.stats = stats;
-
-    // 轻伤可叠加局部反应，但不延长已有的硬直。
-    internal bool TriggeredBy(in InjuryImpact impact) =>
-        impact.Damage > 0f && impact.Damage >= stats.staggerDamage && stats.staggerSeconds > 0f;
 
     // 刚好到期又受击时，同一实例也要重新进入。
     internal override BehaviorRequest Evaluate(in BehaviorInput input)
     {
         bool running = Time.timeAsDouble < until;
-        return running || TriggeredBy(input.Impact)
+        return running || input.Impact.Control == InjuryControl.Stagger
             ? new BehaviorRequest(this, BehaviorParts.UpperBody, restart: !running) : default;
     }
 
@@ -40,7 +36,7 @@ internal sealed class StaggerBehavior : InjuryBehavior
     // 实际交付时开始计时，连续受击只延长截止时间。
     internal override void Continue(in BehaviorPlan plan)
     {
-        if (TriggeredBy(plan.Impact))
+        if (plan.Impact.Control == InjuryControl.Stagger)
             until = System.Math.Max(until, Time.timeAsDouble + stats.staggerSeconds);
     }
 

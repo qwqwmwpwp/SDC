@@ -19,6 +19,9 @@ internal sealed class AnimationPlayback
     private bool? valid; // 未检查、校验失败和已就绪，失效后重新绑定。
     private bool Active => animator && animator.isActiveAndEnabled && animator.isInitialized;
     private readonly LayerState[] layers = new LayerState[CharacterMotionLayers.Count];
+    private const int HitLayer = HitReactionLayer.Index;
+    private bool hasHitLayer;
+    private float[] hitLengths;
     private float moveX, moveZ, runWeight, arcWeight, gaitSpeed;
 
     private struct LayerState
@@ -53,7 +56,7 @@ internal sealed class AnimationPlayback
         if (valid.HasValue && controller == animator.runtimeAnimatorController) return valid.Value;
         controller = animator.runtimeAnimatorController;
         valid = false;
-        if (!controller || animator.layerCount != CharacterMotionLayers.Count)
+        if (!controller || animator.layerCount < layers.Length || animator.layerCount > layers.Length + 1)
         {
             Debug.LogError("角色动画控制器层数不匹配。", animator);
             return false;
@@ -73,6 +76,9 @@ internal sealed class AnimationPlayback
                 return false;
             }
         }
+        // 五个核心层始终独立可用。旧控制器或局部片段缺失只影响对应的受击反馈。
+        hitLengths = null;
+        hasHitLayer = animator.layerCount > HitLayer && animator.GetLayerName(HitLayer) == HitReactionLayer.Name;
         valid = true;
         firstPose = true;
         Reset();
@@ -149,6 +155,43 @@ internal sealed class AnimationPlayback
 
     internal void ClearUpper() => SetWeight(Upper, 0f);
 
+    // 仅在首次需要受击时检查片段。空状态也能通过 HasState，需同时确认片段已导入。
+    internal float HitDuration(HitMotion motion)
+    {
+        if (!hasHitLayer) return 0f;
+        if (hitLengths == null)
+        {
+            hitLengths = new float[HitReactionLayer.Names.Length];
+            foreach (var clip in controller.animationClips)
+            {
+                if (!clip || clip.isLooping) continue;
+                int index = System.Array.IndexOf(HitReactionLayer.Names, clip.name);
+                if (index >= 0 && animator.HasState(HitLayer, HitReactionLayer.Hashes[index]))
+                    hitLengths[index] = clip.length;
+            }
+        }
+        return hitLengths[(int)motion];
+    }
+
+    internal void StartHit(HitMotion motion, float fade)
+    {
+        int hash = HitReactionLayer.Hashes[(int)motion];
+        if (fade > 0f) animator.CrossFadeInFixedTime(hash, fade, HitLayer, 0f);
+        else animator.Play(hash, HitLayer, 0f);
+    }
+
+    internal float HitPhase()
+    {
+        var state = animator.IsInTransition(HitLayer) ? animator.GetNextAnimatorStateInfo(HitLayer) :
+            animator.GetCurrentAnimatorStateInfo(HitLayer);
+        return state.normalizedTime;
+    }
+
+    internal void SetHitWeight(float weight)
+    {
+        if (hasHitLayer && CanSubmit) animator.SetLayerWeight(HitLayer, weight);
+    }
+
     // 过渡中只关心接管骨骼的目标状态。
     internal bool PlayingBefore(CharacterMotion motion, float phase)
     {
@@ -181,6 +224,7 @@ internal sealed class AnimationPlayback
         animator.SetFloat(RaiseTime, 0f);
         System.Array.Clear(layers, 0, layers.Length);
         for (int i = 1; i < layers.Length; i++) animator.SetLayerWeight(i, 0f);
+        SetHitWeight(0f);
         PlayBase(CharacterMotion.Idle);
     }
 }

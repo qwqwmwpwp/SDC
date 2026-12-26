@@ -43,8 +43,7 @@ MonoBehaviour:
           name: FragmentTags.Equip.EquipmentFragment
         equipmentType:
           name: GameItems.Equipment.Weapons.Greatsword
-        equipPrefab: {fileID: 0}
-        socketAttachPoint: Hand_R
+        equipModel: {path: ""}
         modifiers:
         - rid: 2973595732163166603
     - rid: 2973595732163166603

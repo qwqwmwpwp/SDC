@@ -120,10 +120,9 @@ internal sealed class CharacterRagdoll
     internal void DiscardPreviousPose() => previousFrame = -1;
 
     // 普通帧记录姿势。交接帧求速度，先扣除根节点的渲染位移，再叠加真实物理速度。
-    internal void Sample(Rigidbody root, bool releasing)
+    internal void Sample(Vector3 position, bool releasing, Vector3 finalVelocity)
     {
         if (!Ready) return;
-        Vector3 position = root.transform.position;
         float dt = (float)(Time.timeAsDouble - previousTime);
         bool continuous = previousFrame == Time.frameCount - 1 && dt > 0.0001f && dt <= 0.1f;
         Vector3 delta = position - previousRoot;
@@ -133,8 +132,8 @@ internal sealed class CharacterRagdoll
             var current = new Pose(bone.position, bone.rotation);
             if (releasing)
             {
-                part.Velocity = continuous ? root.velocity : root.GetPointVelocity(current.position);
-                part.Spin = root.angularVelocity;
+                part.Velocity = finalVelocity;
+                part.Spin = Vector3.zero;
                 if (continuous)
                 {
                     Vector3 relative = (current.position - part.Pose.position - delta) / dt;

@@ -8,7 +8,6 @@ internal sealed class CombatAuthority
 {
     private readonly PlayerSync sync;
     private readonly CharacterEquipment equipment;
-    private readonly CombatHitValidator validator = new CombatHitValidator();
     private ulong lastRequest;
     private double nextCorrection;
 
@@ -39,13 +38,12 @@ internal sealed class CombatAuthority
     // 最新样本即刻受理，迟到样本只查已核准轨迹。拒绝射击不撤回独立成立的运动。
     internal bool TryFire(in CombatShotRequest request)
     {
-        if (!Calibrate(request.Order, MotionSync.ShotHistoryWindow, out var age, out var gun) ||
-            !equipment.TryCaptureShot(gun.ItemId, out var origin)) return false;
+        if (!Calibrate(request.Order, MotionSync.ShotHistoryWindow, out var age, out var gun)) return false;
         sync.AcceptMotion(request.Motion);
-        if (!sync.TryLocateShot(request, origin, age, out var pose)) return false;
+        if (!sync.TryLocateShot(request, gun, age, out var pose)) return false;
         var report = new ReportedRound(sync.Owner.remoteTimeStamp, request.Sequence, request.Pellets?.Length ?? 0);
-        var path = new ReportedPath(this, request, pose, age);
-        return sync.Actor.Combat.SubmitRemote(gun, origin, path, report);
+        var path = new ReportedPath(this, request, age);
+        return sync.Actor.Combat.SubmitRemote(gun, pose, path, report);
     }
 
     // 值类型携带当次证据，只有整发提交后才做逐颗复核。模型位置只供枪焰使用。
@@ -53,19 +51,17 @@ internal sealed class CombatAuthority
     {
         private readonly CombatAuthority authority;
         private readonly CombatShotRequest request;
-        private readonly WeaponShotOrigin pose;
         private readonly double age;
 
-        internal ReportedPath(CombatAuthority authority, in CombatShotRequest request, in WeaponShotOrigin pose, double age)
+        internal ReportedPath(CombatAuthority authority, in CombatShotRequest request, double age)
         {
             this.authority = authority;
             this.request = request;
-            this.pose = pose;
             this.age = age;
         }
 
         public BulletImpacts Resolve(CharacterHealth health, in WeaponShotOrigin origin, in WeaponShot shot) =>
-            authority.validator.Validate(authority.sync.Session, health, pose, request, shot, age);
+            CombatHitValidator.Validate(authority.sync, health, origin, request, shot, age);
 
         public void ConfirmHit(ShotOutcome outcome)
         {

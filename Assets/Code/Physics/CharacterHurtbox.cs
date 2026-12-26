@@ -10,8 +10,15 @@ public enum HitRegion
 [DisallowMultipleComponent]
 public sealed class CharacterHurtbox : MonoBehaviour
 {
-    [SerializeField] private CharacterHealth owner;
+    private CharacterHealth owner;
     [SerializeField] private HitRegion region;
     public CharacterHealth Owner => owner;
     public HitRegion Region => region;
+
+    // 模型资源不持有角色实体，受击区随本机挂载时绑定。
+    internal void Bind(CharacterHealth health, HitRegion? part = null)
+    {
+        owner = health;
+        if (part.HasValue) region = part.Value;
+    }
 }

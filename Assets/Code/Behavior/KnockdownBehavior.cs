@@ -27,15 +27,11 @@ internal sealed class KnockdownBehavior : InjuryBehavior
         this.canStand = canStand;
     }
 
-    // 门槛配置无效时保留独立的硬直反应。
-    internal bool TriggeredBy(in InjuryImpact impact) => impact.Damage > 0f &&
-        impact.Damage >= stats.knockdownDamage && stats.knockdownDamage > stats.staggerDamage;
-
     // 倒地期间再次受击不重启动作。到期的同一帧允许重新击倒。
     internal override BehaviorRequest Evaluate(in BehaviorInput input)
     {
         bool running = InProgress;
-        return running || TriggeredBy(input.Impact)
+        return running || input.Impact.Control == InjuryControl.Knockdown
             ? new BehaviorRequest(this, BehaviorParts.FullBody, restart: !running) : default;
     }
 

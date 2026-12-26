@@ -139,8 +139,8 @@ namespace RPG4.Combat
 
         private static GameObject ResolveModel(RuntimeItem item)
         {
-            GameObject prefab = item.GetFragment<EquipmentFragment>()?.EquipPrefab;
-            return prefab != null ? prefab : item.GetFragment<AttachmentDefinitionFragment>()?.Model;
+            GameObject prefab = item.GetFragment<EquipmentFragment>()?.EquipModel.Load();
+            return prefab != null ? prefab : item.GetFragment<AttachmentDefinitionFragment>()?.Model.Load();
         }
 
         private static string MakeKey(ItemId parentId, string slotId)

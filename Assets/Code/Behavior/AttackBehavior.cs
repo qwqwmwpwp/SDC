@@ -64,7 +64,7 @@ internal sealed class AttackBehavior : BehaviorBase
         if (!loading)
         {
             if (!actor.DrivesActions) return default;
-            bool canAim = execution.CanAim && actor.HasActionPose;
+            bool canAim = execution.CanAim;
             bool held = canAim && buttons.FireHeld && gun.Item.WeaponState.Definition.FireMode == WeaponFireMode.Automatic;
             double now = Time.timeAsDouble;
             bool currentPress = canAim && buttons.FirePressed || held;

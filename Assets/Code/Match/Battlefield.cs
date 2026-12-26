@@ -25,12 +25,22 @@ public sealed class Battlefield : MonoBehaviour
     [SerializeField] internal BattleUI battleUI;
 
     private readonly List<Player> actors = new();
-    private Func<byte, Player> resolveModel;
+    private LobbyAssets catalog;
+    private ActorVisibility visibility;
+    private float combatDistance;
+    internal float ViewDistance { get; private set; } = ActorInterest.DefaultDistance;
     private Player enemyPrefab;
     private Transform staging;
     private bool authority;
     private InventoryGround ground;
     internal Player Local { get; private set; }
+
+    // 在分配本局角色前一次设置。改变视距不扩大 AI 的感知或攻击范围。
+    internal void SetDistances(float combat, float view)
+    {
+        combatDistance = combat;
+        ViewDistance = view;
+    }
 
     // 仅查找指定场景的独立根节点，避免取到正在退出的上一张地图。
     internal static Battlefield Find(Scene scene)
@@ -41,12 +51,12 @@ public sealed class Battlefield : MonoBehaviour
         return null;
     }
 
-    internal bool Initialize(Func<byte, Player> model, Player enemy, float sensitivity, bool authority)
+    internal bool Initialize(LobbyAssets models, Player enemy, float sensitivity, bool authority)
     {
         if (!isActiveAndEnabled || !cameraRig || !battleUI || !battleUI.IsConfigured) return false;
         // 客机只按主机下发的位姿生成副本，不依赖本地布点与排列顺序。
         if (authority && (!playerSpawn || Array.Exists(enemySpawns, s => !s.origin))) return false;
-        resolveModel = model;
+        catalog = models;
         enemyPrefab = enemy;
         this.authority = authority;
         if (authority) ground = new InventoryGround();
@@ -55,6 +65,7 @@ public sealed class Battlefield : MonoBehaviour
         staging = new GameObject("待入场角色").transform;
         staging.gameObject.SetActive(false);
         staging.SetParent(transform, true);
+        visibility = new ActorVisibility(models, staging);
         return true;
     }
 
@@ -66,12 +77,12 @@ public sealed class Battlefield : MonoBehaviour
         for (int step = 0; step < ring * 8; ++step)
         {
             var point = origin.position + Quaternion.Euler(0f, 45f * step / ring, 0f) * origin.right * (1.6f * ring);
-            if (!Physics.Raycast(point + Vector3.up, Vector3.down, out var floor, 2f, Physics.DefaultRaycastLayers,
+            if (!Physics.Raycast(point + Vector3.up, Vector3.down, out var floor, 2f, CharacterPhysics.GameplayMask,
                 QueryTriggerInteraction.Ignore) || floor.normal.y < 0.7f) continue;
             point = floor.point + Vector3.up * 0.01f;
             if (Reserved(point)) continue;
             if (!Physics.CheckCapsule(point + Vector3.up * 0.38f, point + Vector3.up * 1.5f, 0.35f,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return point;
+                CharacterPhysics.GameplayMask, QueryTriggerInteraction.Ignore)) return point;
         }
         return origin.position;
     }
@@ -115,18 +126,28 @@ public sealed class Battlefield : MonoBehaviour
     private void Spawn(uint id, int bot, bool local, int faction, byte model, Vector3 position,
         Quaternion rotation, LoadoutKit kit, Action<Player> bind, Transform[] patrolPoints = null)
     {
-        Player source = bot >= 0 ? enemyPrefab : resolveModel(model);
+        // 所有人从无模型的逻辑模板生成。只在权威端给机器人配置 AI 输入。
+        Player source = bot >= 0 && authority ? enemyPrefab : catalog.Runtime;
         var actor = Instantiate(source, position, rotation, staging);
         actor.gameObject.SetActive(false);
         actor.transform.SetParent(null, true);
         actor.name = source.name + " #" + id;
         actor.Configure(id, bot, local, faction, authority, model);
         actors.Add(actor);
-        if (local) Local = actor;
+        actor.BattleActors = actors;
+        if (local)
+        {
+            Local = actor;
+            visibility.BindLocal(actor);
+        }
         actor.Input.Bind(new CharacterInputSetup(local, authority && actor.IsBot, cameraRig, actors, patrolPoints));
         if (actor.TryGetComponent(out LocalRoleBackpack backpack)) backpack.enabled = local;
         if (authority) actor.Inventory = new BattleInventory(actor, kit, ground);
+        if (authority && actor.IsBot) actor.PreparePatrol(combatDistance, ViewDistance);
         bind?.Invoke(actor);
+        // 个人出生包最后抵达。确认本机库存之前就开始准备视距内的替代外形。
+        if (local) RefreshViews();
+        else if (Local) visibility.Refresh(actor, Local.InteractionPosition, ViewDistance);
     }
 
     // 角色根节点一直停用到放行。等待期间没有刚体、受击区、输入、AI 或开窗订阅。
@@ -134,7 +155,12 @@ public sealed class Battlefield : MonoBehaviour
     {
         if (actor.gameObject.activeSelf) return;
         actor.gameObject.SetActive(true);
-        if (actor.IsLocal) BindView(actor);
+        if (actor.IsLocal)
+        {
+            BindView(actor);
+            RefreshViews();
+        }
+        else if (Local) visibility.Refresh(actor, Local.InteractionPosition, ViewDistance);
     }
 
     // 首批在同一帧启用，后加入者只会在本局放行之后单独创建。
@@ -156,9 +182,17 @@ public sealed class Battlefield : MonoBehaviour
         if (Local) Local.Input.SetMenuOpen(open);
     }
 
-    // 由权威端在角色本帧更新后复核仍开启的拾取窗口。
+    // 显示范围仅取本机观察者，主机的其他连接只能改变各自的网络订阅。
+    private void RefreshViews()
+    {
+        var center = Local.InteractionPosition;
+        foreach (var actor in actors)
+            if (actor && actor != Local) visibility.Refresh(actor, center, ViewDistance);
+    }
+
     private void Update()
     {
+        if (Local) RefreshViews();
         if (!authority) return;
         foreach (var actor in actors)
             if (actor && actor.Inventory is { IsOpen: true } inventory) inventory.CheckAccess();
@@ -170,8 +204,9 @@ public sealed class Battlefield : MonoBehaviour
         if (actor && !actor.IsLocal && actors.Remove(actor)) Despawn(actor);
     }
 
-    private static void Despawn(Player actor)
+    private void Despawn(Player actor)
     {
+        visibility.Forget(actor);
         actor.Inventory?.Dispose();
         actor.Inventory = null;
         actor.gameObject.SetActive(false);

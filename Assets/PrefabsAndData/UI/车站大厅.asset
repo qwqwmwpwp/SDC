@@ -12,9 +12,13 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e9df38ff1e1d4d86a78bdd86595d554a, type: 3}
   m_Name: 车站大厅
   m_EditorClassIdentifier:
+  runtime: {fileID: 5697164264951622492, guid: 1eb6273c82154cdc9e68879c520960bb, type: 3}
+  standInMaterial: {fileID: 2100000, guid: 6bf7717c55c14643997dff7ffd1cf4d4, type: 2}
   characters:
-  - {fileID: 5792361334192230262, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
-  - {fileID: 5792361334192230262, guid: b7fc254e7ade60b45812275b2ffd5fe2, type: 3}
+  - name: 默认角色
+    resource: Characters/player
+  - name: 照小兔
+    resource: Characters/player_照小兔
   startingStock:
   - definition: {fileID: 11400000, guid: 24150e1572cd41c19785d34f79f73958, type: 2}
     origin: {x: 0, y: 0}

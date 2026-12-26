@@ -70,20 +70,23 @@ internal readonly struct MotionChange
 // 负责刚体接触、承重与重力校正，统一应用固定步计算的运动变化。
 public sealed class CharacterPhysics
 {
+    // 本地才存在的骨骼、布娃娃与临时表现都不能决定出生点、AI 视线和移动。
+    internal static readonly int GameplayMask = Physics.DefaultRaycastLayers &
+        ~LayerMask.GetMask("CharacterHurtbox", "CharacterRagdoll");
     private readonly Rigidbody body;
-    private readonly CharacterRagdoll ragdoll;
     private readonly RigidbodyInterpolation interpolation;
     private readonly bool useGravity;
     private double supportTime = double.NegativeInfinity;
     internal bool MotorReleased { get; private set; }
-    internal bool RagdollActive => MotorReleased && ragdoll?.Ready == true;
-    internal Vector3 Position => RagdollActive ? ragdoll.Position : body.transform.position;
+    internal Vector3 Position => body.transform.position;
+    internal Vector3 FinalVelocity { get; private set; }
+    internal bool WasSupported { get; private set; }
     internal CapsuleCollider Capsule => body.GetComponent<CapsuleCollider>();
     internal Vector3 MotorPosition => body.position;
     internal float MotorYaw => body.rotation.eulerAngles.y;
     internal Vector3 Velocity => body.velocity;
 
-    // 死亡起势期间不再执行移动规则，直接查看最新接触，避免把陡坡或墙面当作脚下支撑。
+    // 按最近接触确定支撑。致死时单独保留该结果供本机选择死亡起势。
     internal bool Supported
     {
         get
@@ -116,14 +119,6 @@ public sealed class CharacterPhysics
         useGravity = body.useGravity;
     }
 
-    internal CharacterPhysics(Rigidbody body, CharacterRagdoll ragdoll) : this(body)
-    {
-        this.ragdoll = ragdoll;
-        ragdoll.Bind(body.transform);
-    }
-
-    internal void SamplePose(bool releasing) => ragdoll?.Sample(body, releasing);
-
     // 副本直接使用网络插值后的位姿。还给本机时恢复预制体配置，避免再插值一遍。
     internal void SetReplica(bool replica, Vector3 position, float yaw, Vector3 velocity, float turnRate,
         bool supported)
@@ -133,8 +128,6 @@ public sealed class CharacterPhysics
         body.interpolation = RigidbodyInterpolation.None;
         body.isKinematic = replica;
         body.useGravity = !replica && useGravity;
-        // 接管可能与死亡释放在同一帧，跨朝向的采样不能直接求差。
-        if (Mathf.Abs(Mathf.DeltaAngle(MotorYaw, yaw)) > 0.01f) ragdoll?.DiscardPreviousPose();
         Place(position, yaw);
         if (replica) return;
         body.velocity = velocity;
@@ -147,8 +140,17 @@ public sealed class CharacterPhysics
     internal void Place(Vector3 position, float yaw)
     {
         if (MotorReleased) return;
+        var rotation = Quaternion.Euler(0f, yaw, 0f);
+        // 写刚体后，Transform 可能到下个固定步才刷新。副本在本帧就要按这个端点
+        // 驱动模型和受击区，否则大幅跳变时会上报新序号和旧落点。
+        if (body.isKinematic)
+        {
+            var root = body.transform;
+            if (root.position != position || root.rotation != rotation)
+                root.SetPositionAndRotation(position, rotation);
+        }
         body.position = position;
-        body.rotation = Quaternion.Euler(0f, yaw, 0f);
+        body.rotation = rotation;
     }
 
     // 受击方的末帧只修正位置，保留主机已经推进的制动、转向和重力。
@@ -161,18 +163,18 @@ public sealed class CharacterPhysics
         supportTime = supported ? Time.fixedTimeAsDouble : double.NegativeInfinity;
     }
 
-    // 交接前保持主刚体的实际运动。无有效骨架时保留主碰撞，避免角色穿出场景。
+    // 生命确认时统一停止移动并撤销胶囊。保留末速度给本机死亡表现，无需等待动画结束。
     internal void ReleaseMotor()
     {
         if (MotorReleased) return;
+        FinalVelocity = body.velocity;
+        WasSupported = Supported;
         MotorReleased = true;
         ResetMotion();
-        if (ragdoll == null || !ragdoll.Ready) return;
         if (body.TryGetComponent<CapsuleCollider>(out var capsule)) capsule.enabled = false;
         body.interpolation = RigidbodyInterpolation.None;
         body.isKinematic = true;
         body.useGravity = false;
-        ragdoll.Activate();
     }
 
     // 用本步的碰撞点替换同一外部碰撞体的旧接触。

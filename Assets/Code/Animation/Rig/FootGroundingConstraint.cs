@@ -64,7 +64,7 @@ public struct SolePoints
 [Serializable]
 public struct FootGroundingData : IAnimationJobData
 {
-    public CapsuleCollider capsule;
+    [NonSerialized] internal CapsuleCollider capsule; // 挂载外观时由当前角色提供。
     public Transform pelvis;
     public GroundFootBinding left, right;
     public FootGroundProbe probe;
@@ -73,7 +73,8 @@ public struct FootGroundingData : IAnimationJobData
     [NonSerialized] public int generation;
 
     // 确认两条腿与主点配置均可求解。
-    public bool IsValid() => capsule && pelvis && probe != null && left.IsValid() && right.IsValid();
+    public bool ValidBones => pelvis && probe != null && left.IsValid() && right.IsValid();
+    public bool IsValid() => capsule && ValidBones;
 
     // 为新增约束建立默认探测配置。
     public void SetDefaultValues()

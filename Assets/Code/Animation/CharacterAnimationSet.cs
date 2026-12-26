@@ -32,6 +32,7 @@ public sealed class CharacterAnimationSet : ScriptableObject
 
     // 编辑器从片段生成，运行时仅读取。每个角色独立维护当前动作和播放进度。
     [SerializeField, HideInInspector] private InjuryMotionTiming[] injuryTimings;
+    [SerializeField, HideInInspector] private InjuryTracks[] injuryTracks;
     [SerializeField, HideInInspector] private float gaitStartPhase;
     [SerializeField, HideInInspector] private float gaitRightContactPhase;
     [SerializeField, HideInInspector] private RunStopTiming[] runStops;
@@ -42,6 +43,27 @@ public sealed class CharacterAnimationSet : ScriptableObject
     internal float GaitRightContactPhase => gaitRightContactPhase;
     internal RunStopTiming[] RunStops => runStops;
     internal RunTurnTiming[] RunTurns => runTurns;
+
+    // 与受伤时序使用相同的四个槽位。未超差的部位没有采样数组。
+    [Serializable]
+    public struct InjuryTracks
+    {
+        [Serializable]
+        public struct Part
+        {
+            public HitRegion region;
+            public Vector3[] centers;
+        }
+
+        public Part[] parts;
+        public float radiusSquared;
+    }
+
+    internal InjuryTracks TracksFor(in BodyProgress progress)
+    {
+        int slot = (int)InjuryMotionTiming.Slot(progress.Stage, progress.FaceDown);
+        return injuryTracks != null && slot < injuryTracks.Length ? injuryTracks[slot] : default;
+    }
 
     // 以动作编号直接索引，未使用的编号留空。每条轨迹包含相位 0 和 1 两个端点。
     [Serializable]
@@ -62,16 +84,21 @@ public sealed class CharacterAnimationSet : ScriptableObject
     }
 
 #if UNITY_EDITOR
-    [SerializeField, HideInInspector] private string footTrackRevision;
+    // 与脚步轨迹共用动作编号。旧版整图缓存没有分片版本，首次校验会重烘一次。
+    [SerializeField, HideInInspector] private string[] footTrackRevisions;
 
-    public bool HasFootTracks(string revision) =>
-        revision == footTrackRevision && footTracks?.Length == CharacterMotionLayers.MotionCount;
+    public Vector4[] CachedFootTrack(CharacterMotion motion, string revision)
+    {
+        int index = (int)motion;
+        return footTrackRevisions != null && (uint)index < footTrackRevisions.Length &&
+            footTrackRevisions[index] == revision ? FootTrack(motion) : null;
+    }
 
     // 一次替换完整的轨迹表，避免中途失败时混入不同版本的采样。
-    public void ReplaceFootTracks(string revision, Vector4[][] tracks)
+    public void ReplaceFootTracks(Vector4[][] tracks, string[] revisions)
     {
         footTracks = Array.ConvertAll(tracks, points => new Track { points = points });
-        footTrackRevision = revision;
+        footTrackRevisions = revisions;
     }
 #endif
 

@@ -24,16 +24,16 @@ namespace RPG4.LoadoutTemplate
         public ItemDisplayData(string id, Vector2Int origin, Vector2Int size, Sprite icon,
             int count = 1, string name = null, ContainerKind containerType = ContainerKind.None,
             BackpackTag itemType = default, BackpackTag equipmentType = default, BackpackContainerData storage = null,
-            string definitionId = null, bool rotated = false, RuntimeItem runtimeItem = null, GameObject heldPrefab = null)
+            string definitionId = null, bool rotated = false, RuntimeItem runtimeItem = null, ItemModel heldModel = default)
         {
             Id = runtimeItem == null ? id ?? string.Empty : "runtime/" + runtimeItem.ItemId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture); Origin = origin; OriginalSize = size; Rotated = rotated; Icon = icon; Count = count;
-            HeldPrefab = heldPrefab;
+            HeldModel = heldModel;
             Name = name ?? string.Empty; ContainerType = containerType; RuntimeItem = runtimeItem;
             ItemType = itemType; EquipmentType = equipmentType; Storage = storage; DefinitionId = definitionId ?? string.Empty;
         }
         public string Id { get; }
         public string DefinitionId { get; }
-        public GameObject HeldPrefab { get; }
+        public ItemModel HeldModel { get; }
         public Vector2Int Origin { get; }
         public Vector2Int OriginalSize { get; }
         public bool Rotated { get; }
@@ -53,7 +53,7 @@ namespace RPG4.LoadoutTemplate
         public ItemDisplayData WithRotation(bool rotated) => Place(Origin, rotated);
         internal ItemDisplayData Place(Vector2Int origin, bool rotated) => origin == Origin && rotated == Rotated
             ? this : new ItemDisplayData(Id, origin, OriginalSize, Icon, Count, Name, ContainerType, ItemType,
-                EquipmentType, Storage, DefinitionId, rotated, RuntimeItem, HeldPrefab);
+                EquipmentType, Storage, DefinitionId, rotated, RuntimeItem, HeldModel);
         // 尺寸计算需要遍历装配树，同一条目一次取齐宽高。
         internal static Vector2Int RuntimeSize(RuntimeItem runtime)
         {
@@ -68,7 +68,7 @@ namespace RPG4.LoadoutTemplate
             int count = runtime?.StackCount ?? Count;
             if (runtime == RuntimeItem && count == Count && size == OriginalSize) return this;
             return new ItemDisplayData(Id, Origin, size, Icon, count, Name, ContainerType, ItemType,
-                EquipmentType, Storage, DefinitionId, Rotated, runtime, HeldPrefab);
+                EquipmentType, Storage, DefinitionId, Rotated, runtime, HeldModel);
         }
     }
 

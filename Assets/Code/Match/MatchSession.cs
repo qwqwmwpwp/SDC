@@ -158,14 +158,14 @@ public sealed class MatchSession : MonoBehaviour
         online.Notice += Notify;
     }
 
-    internal void Host(MatchMode mode, ushort port, int limit, bool late, string scene)
+    internal void Host(MatchMode mode, ushort port, int limit, bool late, string scene, int viewDistance)
     {
         if (IsOnline || battleScene != null) return;
         if (!MatchCatalog.Available(scene)) { Notify("所选地图不可用"); return; }
         try
         {
             BeginOnline(true, port);
-            online.Host(MaxPlayers, mode, limit, late, scene, Discovery);
+            online.Host(MaxPlayers, mode, limit, late, scene, Discovery, viewDistance);
             panel.Waiting();
         }
         catch (Exception error)
@@ -240,18 +240,24 @@ public sealed class MatchSession : MonoBehaviour
     private void MapReady(Scene scene)
     {
         battle = Battlefield.Find(scene);
-        if (!enemyPrefab || !enemyPrefab.TryGetComponent(out Player enemy))
+        Player enemy = null;
+        bool needsAI = online == null || online.IsServer && online.Room.Mode != MatchMode.Versus;
+        if (needsAI && (!enemyPrefab || !enemyPrefab.TryGetComponent(out enemy)))
         {
             Exit("大厅缺少有效的敌人预制体");
             return;
         }
         // 编辑器直接从战场启动时它已经是活动场景，重复设为活动场景会返回 false。
         if (!battle || (SceneManager.GetActiveScene() != scene && !SceneManager.SetActiveScene(scene)) ||
-            !battle.Initialize(lobby.Model, enemy, Profile.Sensitivity, online?.IsServer ?? true))
+            !battle.Initialize(lobby, enemy, Profile.Sensitivity, online?.IsServer ?? true))
         {
             Exit("地图缺少可用的战场入口");
             return;
         }
+        // 房间可扩大观察范围，交互精度始终按本局所有武器的最大射程和提前量确定。
+        int combatDistance = ActorInterest.MinimumDistance(Profile.Role.ManifestCatalog);
+        battle.SetDistances(combatDistance,
+            online?.Room.ViewDistance ?? Mathf.Max(ActorInterest.DefaultDistance, combatDistance));
         if (online != null)
         {
             panel.Loading("正在等待玩家与装备就绪 " + Map, Leave);
@@ -282,6 +288,8 @@ public sealed class MatchSession : MonoBehaviour
             var scene = SceneManager.GetSceneByName(battleScene);
             if (scene.isLoaded) yield return SceneManager.UnloadSceneAsync(scene);
             battleScene = null;
+            // 角色、枪械与大厅预览可能共享资源。场景退完后再统一回收无引用的模型。
+            yield return Resources.UnloadUnusedAssets();
             lobbyCamera.SetActive(true);
         }
         returning = false;

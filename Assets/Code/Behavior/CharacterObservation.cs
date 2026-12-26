@@ -13,19 +13,7 @@ internal readonly struct CharacterObservation
         Target = target;
     }
 
-    // 尸体可能离开原角色位置，按需读取骨盆而不移动父节点。
-    internal static CharacterObservation AtPelvis(Vector3 position) => new CharacterObservation(position, position);
-
-    // 冻结站姿或已获准的倒地观察点，胸部缺失时按倒地进度平滑降低。
-    internal static CharacterObservation Capture(Transform root, CharacterWeaponMount mount, float? fallFraction)
-    {
-        Vector3 feet = root.position;
-        Vector3 point = feet + Vector3.up * 1.15f;
-        if (fallFraction.HasValue)
-        {
-            Transform chest = mount ? mount.Chest : null;
-            point = chest ? chest.position : Vector3.Lerp(point, feet + root.up * 0.3f, fallFraction.Value);
-        }
-        return new CharacterObservation(feet, point);
-    }
+    // 观察点只读核准位置与倒地阶段，房主是否加载了模型不影响 AI 视线。
+    internal static CharacterObservation Capture(Vector3 feet, float? fallFraction) =>
+        new CharacterObservation(feet, feet + Vector3.up * Mathf.Lerp(1.15f, 0.3f, fallFraction ?? 0f));
 }

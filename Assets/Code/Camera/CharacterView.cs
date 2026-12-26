@@ -35,7 +35,7 @@ internal sealed class CharacterView
     private readonly Transform root;
     private ReticleTarget reticle;
     private readonly CharacterInputControl input;
-    private readonly CharacterWeaponMount mount;
+    private readonly Player actor;
     private CharacterInputPipeline source;
     private ShoulderCameraRig feedback;
     private FrameToken captured;
@@ -43,11 +43,11 @@ internal sealed class CharacterView
     private Ray sight;
 
     // 操作者可以来自玩家或 AI，视角刷新遵守原有输入管线顺序。
-    internal CharacterView(Transform root, CharacterInputControl input, CharacterWeaponMount mount)
+    internal CharacterView(Player actor, CharacterInputControl input)
     {
-        this.root = root;
+        this.actor = actor;
+        root = actor.transform;
         this.input = input;
-        this.mount = mount;
     }
 
     // 瞄准点和操作射线只在视角求值完整结束后发布。镜头失败不撤销已经采集的选槽和受击。
@@ -68,6 +68,7 @@ internal sealed class CharacterView
 
     private void Resolve(bool aimCamera, bool needsSight, FrameToken token)
     {
+        var mount = actor.WeaponMount;
         bool needsPoint = mount && mount.NeedsAimPoint;
         Vector3? point = null;
         Vector3 aimSight = default;

@@ -41,9 +41,9 @@ MonoBehaviour:
         damageMultiplier: 1
         spreadMultiplier: 1
         recoilMultiplier: 1
+        muzzleExtension: 0.14
         shotIntervalMultiplier: 1
-        model: {fileID: 7898225008901231189, guid: 39f2b2801cd556248935b51ed3d26a01,
-          type: 3}
+        attachmentModel: {path: Weapons/Basic_Muzzle_Device}
     - rid: 2903831765711323145
       type: {class: TextFragment, ns: RPG4.Backpack.Items, asm: RPG4.Backpack.Items}
       data:

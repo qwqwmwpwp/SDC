@@ -6,7 +6,7 @@ internal sealed class RoomOptions : MonoBehaviour
 {
     [SerializeField] private TMP_Text title, currentPort;
     [SerializeField] private TMP_InputField port;
-    [SerializeField] private LobbySelector map, mode, limit, lateJoin;
+    [SerializeField] private LobbySelector map, mode, limit, lateJoin, viewDistance;
     [SerializeField] private LobbyFormActions actions;
     private ushort lastPort = MatchCatalog.DefaultPort;
 
@@ -22,6 +22,8 @@ internal sealed class RoomOptions : MonoBehaviour
         var selectedMode = editing ? room.Mode : MatchMode.Coop;
         bool late = !editing || room.AllowLate;
         int capacity = editing ? room.Limit : session.MaxPlayers;
+        int minimum = ActorInterest.MinimumDistance(session.Profile.Role.ManifestCatalog);
+        int distance = editing ? room.ViewDistance : Mathf.Max(ActorInterest.DefaultDistance, minimum);
         // 只在提交时应用地图，取消编辑时沿用当前房间和成员的准备状态。
         var maps = MatchCatalog.Maps;
         int index = Mathf.Max(0, Array.FindIndex(maps, entry => entry.Scene == session.MapScene));
@@ -35,6 +37,7 @@ internal sealed class RoomOptions : MonoBehaviour
             refreshLate();
         });
         limit.Bind(() => capacity + " 人", d => capacity = Mathf.Clamp(capacity + d, 2, session.MaxPlayers));
+        viewDistance.Bind(() => distance + " m", d => distance = ActorInterest.ClampDistance(distance + d * 10, minimum));
 
         return actions.Bind(() =>
         {
@@ -43,11 +46,11 @@ internal sealed class RoomOptions : MonoBehaviour
             if (editing)
             {
                 if (capacity < session.Room.Members.Length) { ui.Notify("人数上限不能少于当前成员数"); return; }
-                session.Server.Configure(selectedMode, capacity, late, scene);
+                session.Server.Configure(selectedMode, capacity, late, scene, distance);
                 cancel();
             }
             else if (!ushort.TryParse(port.text, out var value) || value == 0) ui.Notify("端口范围为 1 到 65535");
-            else session.Host(selectedMode, lastPort = value, capacity, late, scene);
+            else session.Host(selectedMode, lastPort = value, capacity, late, scene, distance);
         }, cancel, editing ? "应用设置" : "创建房间");
     }
 
@@ -57,6 +60,7 @@ internal sealed class RoomOptions : MonoBehaviour
         mode.Clear();
         limit.Clear();
         lateJoin.Clear();
+        viewDistance.Clear();
         actions.Clear();
     }
 }

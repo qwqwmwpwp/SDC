@@ -8,36 +8,35 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
-    - target: {fileID: 3937484861260485447, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+    - target: {fileID: 3014663907163322221, guid: 1eb6273c82154cdc9e68879c520960bb, type: 3}
       propertyPath: m_Name
       value: Enemy
       objectReference: {fileID: 0}
-    - target: {fileID: 5792361334192230262, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+    - target: {fileID: 5697164264951622492, guid: 1eb6273c82154cdc9e68879c520960bb, type: 3}
       propertyPath: inputPipelines.Array.data[0]
       value:
       objectReference: {fileID: 740000103}
-    - target: {fileID: 7650000000, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+    - target: {fileID: 2266152042826848426, guid: 1eb6273c82154cdc9e68879c520960bb, type: 3}
       propertyPath: faction
       value: 2
       objectReference: {fileID: 0}
     m_RemovedComponents:
-    - {fileID: 4718838200471391068, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
-    - {fileID: 7300650001, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+    - {fileID: 6777445821649907574, guid: 1eb6273c82154cdc9e68879c520960bb, type: 3}
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
     m_AddedComponents:
-    - targetCorrespondingSourceObject: {fileID: 3937484861260485447, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+    - targetCorrespondingSourceObject: {fileID: 3014663907163322221, guid: 1eb6273c82154cdc9e68879c520960bb, type: 3}
       insertIndex: -1
       addedObject: {fileID: 740000103}
-  m_SourcePrefab: {fileID: 100100000, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+  m_SourcePrefab: {fileID: 100100000, guid: 1eb6273c82154cdc9e68879c520960bb, type: 3}
 --- !u!1 &3937484861596717603 stripped
 GameObject:
-  m_CorrespondingSourceObject: {fileID: 3937484861260485447, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+  m_CorrespondingSourceObject: {fileID: 3014663907163322221, guid: 1eb6273c82154cdc9e68879c520960bb, type: 3}
   m_PrefabInstance: {fileID: 740000100}
   m_PrefabAsset: {fileID: 0}
 --- !u!4 &4462804662885746841 stripped
 Transform:
-  m_CorrespondingSourceObject: {fileID: 4462804662283176445, guid: 5e247c19a142f674d9455fcb1a949e31, type: 3}
+  m_CorrespondingSourceObject: {fileID: 2494409757987270103, guid: 1eb6273c82154cdc9e68879c520960bb, type: 3}
   m_PrefabInstance: {fileID: 740000100}
   m_PrefabAsset: {fileID: 0}
 --- !u!114 &740000103

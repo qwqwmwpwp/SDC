@@ -2,19 +2,16 @@ using System;
 using System.Collections.Generic;
 using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
-using RPG4.Combat;
 using RPG4.LoadoutTemplate;
 using SDC.Events;
 using UnityEngine;
 
-// 提供手持物品、枪械时钟、库存和模型引用。
+// 手持身份与冷却跟随库存。挂点随本机视距装卸，不能改变射击和换弹资格。
 [DefaultExecutionOrder(-51), DisallowMultipleComponent]
 public sealed class CharacterEquipment : MonoBehaviour
 {
     [SerializeField] private RoleLoadoutController role;
     private CharacterWeaponMount mount;
-    private ItemId shown;
-    private WeaponView sourceView;
     private bool syncing;
     private bool syncRequested;
     private EventSubscription inventoryChanges;
@@ -29,15 +26,22 @@ public sealed class CharacterEquipment : MonoBehaviour
     // 检查本角色的装备接线并绑定枪械库存操作。
     private void Awake()
     {
-        // 装备先于 Player.Awake 初始化，直接取已在预制体绑定的同一挂点。
-        mount = TryGetComponent<Player>(out var player) ? player.WeaponMount : null;
-        if (!role || !mount || !mount.HasHandTargets)
+        if (!role)
         {
-            Debug.LogError("角色装备缺少库存或角色挂点。", this);
+            Debug.LogError("角色装备缺少库存。", this);
             enabled = false;
             return;
         }
         FirearmInventory = new CharacterFirearmInventory(role);
+    }
+
+    // 只替换显示。即使同一帧先卸载再进入视距，也不能触发换枪回调。
+    internal void BindMount(CharacterWeaponMount value)
+    {
+        if (ReferenceEquals(mount, value)) return;
+        ReleaseModel();
+        mount = value;
+        if (mount && CurrentWeapon != null && isActiveAndEnabled) ShowModel(role.CurrentWeaponEntry());
     }
 
     // 先收库存的首批在放行时立即装备，后收库存的副本由首次提交补齐手持。
@@ -70,31 +74,42 @@ public sealed class CharacterEquipment : MonoBehaviour
         finally { syncing = false; }
     }
 
-    // 重绑同身份的工作副本，只在换装时替换枪械与模型。
+    // 重绑同身份的工作副本，只在换装时替换枪械。表现缺失不影响权威库存。
     private void ApplyWeapon(ItemDisplayData entry)
     {
         RuntimeItem item = entry?.RuntimeItem;
         if (item == null) { ClearWeapon(); return; }
-        if (shown == item.ItemId && mount.Equipped)
+        if (CurrentWeapon?.ItemId == item.ItemId)
         {
-            CurrentWeapon?.Rebind(item);
-            if (sourceView) sourceView.ApplyItemState(item);
+            CurrentWeapon.Rebind(item);
+            if (mount && mount.Equipped && mount.Equipped.ShotView)
+                mount.Equipped.ShotView.ApplyItemState(item);
             return;
         }
         ClearWeapon();
         if (syncRequested || !isActiveAndEnabled) return;
-        EquipmentFragment definition = item.GetFragment<EquipmentFragment>();
+        CurrentWeapon = BindFirearm(item, item.GetFragment<EquipmentFragment>());
+        if (mount) ShowModel(entry);
+    }
+
+    private void ShowModel(ItemDisplayData entry)
+    {
+        RuntimeItem item = entry?.RuntimeItem;
+        if (item == null || CurrentWeapon?.ItemId != item.ItemId) return;
         var grips = ResolveGrips(role, entry);
-        if (!grips || (item.WeaponState != null && (!grips.ShotView || !grips.ShotView.BaseMuzzle || !grips.AimAxis))
-            || !mount.TryEquip(grips))
+        if (!grips || !grips.ShotView || !grips.ShotView.BaseMuzzle || !grips.AimAxis || !mount.TryEquip(grips))
         {
             Debug.LogError("手持物品缺少可用的模型、视图或握点：" + entry.DefinitionId, this);
             return;
         }
-        sourceView = mount.Equipped.ShotView;
-        if (sourceView && item.WeaponState != null) sourceView.Bind(item);
-        shown = item.ItemId;
-        CurrentWeapon = BindFirearm(item, definition);
+        mount.Equipped.ShotView.Bind(item);
+    }
+
+    private void ReleaseModel()
+    {
+        if (!mount || !mount.Equipped) return;
+        if (mount.Equipped.ShotView) mount.Equipped.ShotView.Unbind();
+        mount.Unequip();
     }
 
     // 战场和背包展示按同一优先级选模型，预览不接管手持实例。
@@ -102,10 +117,10 @@ public sealed class CharacterEquipment : MonoBehaviour
     {
         var item = entry?.RuntimeItem;
         if (item == null) return null;
-        GameObject prefab = entry.HeldPrefab;
+        GameObject prefab = entry.HeldModel.Load();
         if (!prefab && role.ManifestCatalog && role.ManifestCatalog.TryGet(item.ItemType, out ItemManifest manifest))
-            prefab = manifest.HeldPrefab;
-        if (!prefab) prefab = item.GetFragment<EquipmentFragment>()?.EquipPrefab;
+            prefab = manifest.HeldModel.Load();
+        if (!prefab) prefab = item.GetFragment<EquipmentFragment>()?.EquipModel.Load();
         return prefab ? prefab.GetComponent<WeaponGrips>() : null;
     }
 
@@ -136,7 +151,7 @@ public sealed class CharacterEquipment : MonoBehaviour
     internal bool TryCaptureShot(ItemId weapon, out WeaponShotOrigin origin)
     {
         origin = default;
-        return isActiveAndEnabled && weapon.IsValid && shown == weapon &&
+        return isActiveAndEnabled && weapon.IsValid && mount &&
             CurrentWeapon?.ItemId == weapon && mount.TryCaptureShot(out origin) && origin.WeaponId == weapon;
     }
 
@@ -144,11 +159,10 @@ public sealed class CharacterEquipment : MonoBehaviour
     private void ClearWeapon()
     {
         FirearmRuntime previous = CurrentWeapon;
-        bool wasEquipped = shown.IsValid;
+        if (previous == null) return;
         CurrentWeapon = null;
-        shown = ItemId.None;
         // 订阅者异常不能阻止其他订阅者撤销动作，也不能丢掉旧枪的冷却和解绑。
-        if (wasEquipped && WeaponChanged != null)
+        if (WeaponChanged != null)
         {
             foreach (Action listener in WeaponChanged.GetInvocationList())
             {
@@ -156,11 +170,9 @@ public sealed class CharacterEquipment : MonoBehaviour
                 catch (Exception error) { Debug.LogException(error, this); }
             }
         }
-        if (previous != null && previous.NeedsRetention(Time.timeAsDouble))
+        if (previous.NeedsRetention(Time.timeAsDouble))
             coolingWeapons[previous.ItemId] = previous;
-        if (sourceView) sourceView.Unbind();
-        sourceView = null;
-        if (mount && mount.Equipped) mount.Unequip();
+        ReleaseModel();
     }
 
     // 角色停用时释放显示资源，装备数据仍由数据端持有。

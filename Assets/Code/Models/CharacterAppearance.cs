@@ -12,6 +12,12 @@ public sealed class CharacterAppearance : MonoBehaviour
     [SerializeField, Min(0f), Tooltip("侧身时为发辫等外形额外增加的正交半高。")]
     private float sideMargin;
 
+    [SerializeField] private Behaviour secondaryMotion;
+    internal void SetDetailed(bool detailed)
+    {
+        if (secondaryMotion) secondaryMotion.enabled = detailed;
+    }
+
     public string DisplayName => displayName;
     public float PortraitSize => portraitSize;
     public float PortraitCenterHeight => portraitCenterHeight;

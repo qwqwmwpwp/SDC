@@ -5,11 +5,12 @@ using UnityEngine;
 internal enum MotionResult { Ignore, Accept, Correct }
 
 // 拥有者和接管中的主机跑原固定步。副本把最新核准值用于校验与转发，
-// 每帧只由 Sample 将插值后的位姿写到运动学刚体，主机视角同样平滑。
+// 客机把插值位姿写到副本，主机保持核准位置，只把插值结果交给房主的外观。
 internal sealed class MotionSync
 {
     internal const double ShotHistoryWindow = 0.35;
     internal const double IdleInterval = 0.16;
+    internal const double ObserverDelay = 0.08;
     private const double Jitter = 0.12, MaxInterval = 0.5, HandoffWindow = 0.35;
     private const float ContactMargin = 0.16f;
     private const int HistoryLength = 32;
@@ -18,7 +19,7 @@ internal sealed class MotionSync
     private readonly MotionPath path;
     private MotionState current, airStart, handoff, sent;
     private MotionState[] history;
-    private ShotHistory approved, broadcast;
+    private ShotHistory approved;
     private List<MotionState> buffer;
     private double clockOffset, received, timeLeft, handoffUntil, playback, sampled, interval;
     private Vector3 correction;
@@ -47,11 +48,6 @@ internal sealed class MotionSync
         current.ReadMotor(motor);
         current.Aim = motor.Forward;
         clockOffset = -Time.fixedTimeAsDouble;
-        if (isServer)
-        {
-            broadcast = new ShotHistory();
-            broadcast.Reset(current);
-        }
     }
 
     // 可靠交接给出共同的时间和序号起点，客户端与主机无需共享 Unity 的启动时间。
@@ -78,18 +74,14 @@ internal sealed class MotionSync
         interval = 0.04;
         clockOffset = state.Time - Time.fixedTimeAsDouble;
         buffer?.Clear();
-        if (isServer)
-        {
-            broadcast.Reset(state);
-            if (replica) (approved ??= new ShotHistory()).Reset(state);
-        }
+        if (isServer && replica) (approved ??= new ShotHistory()).Reset(state);
         if (history != null) Array.Clear(history, 0, history.Length);
         motor.SetReplica(replica, state.Position, state.Yaw, state.Velocity, state.TurnRate, state.Supported);
     }
 
     internal MotionState Capture(in MotionTarget goal, Vector3 aim, float phase)
     {
-        if (Replica || motor.MotorReleased) return current;
+        if (motor.MotorReleased) return current;
         current.Sequence++;
         current.Time = Time.fixedTimeAsDouble + clockOffset;
         current.ReadMotor(motor);
@@ -106,31 +98,34 @@ internal sealed class MotionSync
         return current;
     }
 
-    // 移动、转向、举枪或停止的第一帧都按正常频率发送。静止后仅保留心跳，
-    // 主机对客户端角色只转发已经校验的新快照，不重复广播同一序号。
-    internal bool ShouldSend(in MotionState state)
+    // 运动、转向与姿态边沿保留原采样。仅合并静止心跳，距离限频由接收方的观察范围决定。
+    internal bool ShouldSend(in MotionState state, bool changingPosture)
     {
         if (state.Epoch == sent.Epoch && state.Revision == sent.Revision)
         {
             if (state.Sequence == sent.Sequence) return false;
-            if (state.Time - sent.Time < IdleInterval && state.Velocity.sqrMagnitude < 0.001f &&
-                sent.Velocity.sqrMagnitude < 0.001f && state.Position == sent.Position &&
-                state.Target == sent.Target && state.Facing == sent.Facing && state.Mode == sent.Mode &&
-                state.Supported == sent.Supported && state.Blocked == sent.Blocked &&
-                state.Phase == sent.Phase && Mathf.Abs(Mathf.DeltaAngle(state.Yaw, sent.Yaw)) < 0.1f &&
-                (state.Aim - sent.Aim).sqrMagnitude < 0.000001f) return false;
+            if (!changingPosture && state.Time - sent.Time < IdleInterval && SameRest(sent, state)) return false;
         }
         sent = state;
         return true;
     }
 
-    private static bool Newer(uint value, uint baseline) => unchecked((int)(value - baseline)) > 0;
+    // 发包合并与静止时效共用相同的运动、转向和持枪判据。
+    internal static bool SameRest(in MotionState a, in MotionState b) =>
+        a.Velocity.sqrMagnitude < .001f && b.Velocity.sqrMagnitude < .001f && a.Position == b.Position &&
+        a.Target == b.Target && a.Facing == b.Facing && a.Mode == b.Mode &&
+        a.Supported == b.Supported && a.Blocked == b.Blocked && a.Phase == b.Phase &&
+        Mathf.Abs(Mathf.DeltaAngle(a.Yaw, b.Yaw)) < .1f && (a.Aim - b.Aim).sqrMagnitude < .000001f;
 
-    // 出生、可靠交接和普通转发都可以成为客户端曾看到的位置。
-    internal void RecordSent(in MotionState state) => broadcast.Record(state);
+    internal static bool Newer(uint value, uint baseline) => unchecked((int)(value - baseline)) > 0;
 
-    internal bool TryGetSentPosition(uint epoch, double time, double maxAge, out Vector3 position) =>
-        broadcast.TryTarget(epoch, time, maxAge, out position);
+    // 回放和回查都以同一角色的运动时钟分段。大位移只识别明显跳变，留出两米容纳转向和碰撞。
+    internal static bool CanBlend(double gap, bool sameRevision, Vector3 delta, float speedA, float speedB)
+    {
+        if (!sameRevision || !(gap >= 0d && gap <= ShotHistoryWindow)) return false;
+        float travel = 2f + Mathf.Max(speedA, speedB) * (float)gap;
+        return delta.sqrMagnitude <= travel * travel;
+    }
 
     internal bool TryShooter(in MotionState shot, out Vector3 position, out float yaw,
         out Vector3 priorAim, out float elapsed) =>
@@ -185,6 +180,7 @@ internal sealed class MotionSync
         {
             current.Sequence = state.Sequence;
             current.Revision++;
+            buffer?.Clear();
             approved.Reset(current);
             state = current;
             return MotionResult.Correct;
@@ -195,6 +191,7 @@ internal sealed class MotionSync
             state.Phase = 0f;
         }
         Push(state);
+        motor.Place(state.Position, state.Yaw);
         approved.Record(state);
         return MotionResult.Accept;
     }
@@ -266,16 +263,30 @@ internal sealed class MotionSync
         if (!Replica || motor.MotorReleased || state.Epoch != current.Epoch ||
             !Newer(state.Sequence, current.Sequence) || state.Time < current.Time) return;
         buffer ??= new List<MotionState>(8);
-        // 帧率和丢包会改变采样间隔。只跟随正常范围内的趋势，长时间断流不扩大常态延迟。
         double gap = state.Time - current.Time;
-        if (gap > 0d && gap <= 0.12) interval += (gap - interval) * 0.15;
-        if (buffer.Count == 0)
+        if (!CanBlend(gap, current.Revision == state.Revision, state.Position - current.Position,
+            current.Velocity.magnitude, state.Velocity.magnitude))
         {
+            // 断档后从新点开始。即使下一次采样前又到了一包，也不会带回旧端点。
+            buffer.Clear();
             sampled = Time.timeAsDouble;
-            playback = current.Time - interval;
-            buffer.Add(current);
+            playback = state.Time;
+            interval = 0.04;
         }
-        if (buffer.Count == 8) buffer.RemoveAt(0);
+        else
+        {
+            // 只跟随正常采样间隔的趋势，静止心跳不拉长运动延迟。
+            if (gap > 0d && gap <= 0.17 && (state.Velocity.sqrMagnitude > 0.001f ||
+                current.Velocity.sqrMagnitude > 0.001f))
+                interval += (gap - interval) * (gap < interval ? 0.5 : 0.15);
+            if (buffer.Count == 0)
+            {
+                sampled = Time.timeAsDouble;
+                playback = current.Time - interval;
+                buffer.Add(current);
+            }
+            if (buffer.Count == 8) buffer.RemoveAt(0);
+        }
         buffer.Add(state);
         current = state;
         received = Time.timeAsDouble;
@@ -290,15 +301,17 @@ internal sealed class MotionSync
         if (buffer != null && buffer.Count > 0)
         {
             double gap = current.Time - playback;
-            double target = isServer ? interval : interval * 2;
+            // 大间隔来自外圈限频或丢包，不应把近处的回放延迟也放大到命中历史窗以外。
+            double target = isServer ? Math.Min(interval, ObserverDelay) : Math.Min(interval * 2, ObserverDelay);
+            double oldest = current.Time - target - Math.Min(interval, .04);
             double rate = gap > target + interval ? 1.1 : gap < target ? 0.9 : 1d;
-            playback = Math.Min(current.Time, Math.Max(current.Time - target - interval, playback + (now - sampled) * rate));
+            playback = Math.Min(current.Time, Math.Max(oldest, playback + (now - sampled) * rate));
             sampled = now;
             while (buffer.Count > 1 && buffer[1].Time <= playback) buffer.RemoveAt(0);
             if (buffer.Count > 1) state = MotionState.Blend(buffer[0], buffer[1], playback);
-            motor.Place(state.Position, state.Yaw);
+            if (!isServer) motor.Place(state.Position, state.Yaw);
         }
-        if (now - received > Math.Max(0.2, interval * 3)) state.Stop();
+        if (now - received > Math.Max(0.24, interval * 3)) state.Stop();
         return state;
     }
 }

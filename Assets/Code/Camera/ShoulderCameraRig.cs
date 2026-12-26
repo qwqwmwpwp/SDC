@@ -93,7 +93,6 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         brain.m_UpdateMethod = CinemachineBrain.UpdateMethod.ManualUpdate;
         brain.m_BlendUpdateMethod = CinemachineBrain.BrainUpdateMethod.LateUpdate;
         ownsView = true;
-        ObservationView.Register(this, () => OutputCamera);
         LocalCursor.SetViewActive(true);
         fade.Bind(player, OutputCamera, characterFadeShader);
         if (reticle) reticle.Bind(player);
@@ -299,7 +298,6 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     // 退出肩视角时恢复先前的镜头调度和光标状态。
     private void OnDisable()
     {
-        ObservationView.Unregister(this);
         if (recoilOutput)
             recoilOutput.transform.rotation = baseOutputRotation;
         recoilOutput = null;

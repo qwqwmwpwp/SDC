@@ -85,20 +85,33 @@ namespace RPG4.Backpack.Items
         [SerializeField] private float spreadMultiplier = 1f;
         [SerializeField] private float recoilMultiplier = 1f;
         [SerializeField] private float shotIntervalMultiplier = 1f;
-        [SerializeField] private GameObject model;
+        [SerializeField] private ItemModel attachmentModel;
+        [SerializeField, Min(0f)] private float muzzleExtension;
+        public float MuzzleExtension => muzzleExtension;
         public WeaponAttachmentSlot Slot => slot;
         public BackpackTag WeaponType => weaponType;
         public float DamageMultiplier => damageMultiplier;
         public float SpreadMultiplier => spreadMultiplier;
         public float RecoilMultiplier => recoilMultiplier;
         public float ShotIntervalMultiplier => shotIntervalMultiplier;
-        public GameObject Model => model;
+        public ItemModel Model => attachmentModel;
         public AttachmentDefinitionFragment() : base(FragmentTags.AttachmentDefinition) { }
         public AttachmentDefinitionFragment(WeaponAttachmentSlot slot, BackpackTag weaponType = default,
             float damageMultiplier = 1f, float spreadMultiplier = 1f, float recoilMultiplier = 1f,
-            float shotIntervalMultiplier = 1f, GameObject model = null) : this()
-        { this.slot = slot; this.weaponType = weaponType; this.damageMultiplier = damageMultiplier; this.spreadMultiplier = spreadMultiplier; this.recoilMultiplier = recoilMultiplier; this.shotIntervalMultiplier = shotIntervalMultiplier; this.model = model; ValidateConfiguration(nameof(AttachmentDefinitionFragment)); }
-        public override ItemFragment DeepCopy() => new AttachmentDefinitionFragment(slot, weaponType, damageMultiplier, spreadMultiplier, recoilMultiplier, shotIntervalMultiplier, model);
+            float shotIntervalMultiplier = 1f, ItemModel model = default) : this()
+        {
+            this.slot = slot;
+            this.weaponType = weaponType;
+            this.damageMultiplier = damageMultiplier;
+            this.spreadMultiplier = spreadMultiplier;
+            this.recoilMultiplier = recoilMultiplier;
+            this.shotIntervalMultiplier = shotIntervalMultiplier;
+            attachmentModel = model;
+            ValidateConfiguration(nameof(AttachmentDefinitionFragment));
+        }
+        public override ItemFragment DeepCopy() => new AttachmentDefinitionFragment(slot, weaponType,
+            damageMultiplier, spreadMultiplier, recoilMultiplier, shotIntervalMultiplier, attachmentModel)
+            { muzzleExtension = this.muzzleExtension };
         internal override void ValidateConfiguration(string path)
         {
             ValidateExpectedTag(FragmentTags.AttachmentDefinition, path);
@@ -108,6 +121,7 @@ namespace RPG4.Backpack.Items
             WeaponDefinitionValidation.Number(spreadMultiplier, 0f, path);
             WeaponDefinitionValidation.Number(recoilMultiplier, 0f, path);
             WeaponDefinitionValidation.Number(shotIntervalMultiplier, 0.01f, path);
+            WeaponDefinitionValidation.Number(muzzleExtension, 0f, path);
         }
     }
 }

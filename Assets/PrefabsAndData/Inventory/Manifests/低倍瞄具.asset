@@ -42,7 +42,7 @@ MonoBehaviour:
         spreadMultiplier: 1
         recoilMultiplier: 1
         shotIntervalMultiplier: 1
-        model: {fileID: 7898225008901231189, guid: c24e50d9040541ef9286120daa9c0501, type: 3}
+        attachmentModel: {path: Weapons/LowMagnification_Optic}
     - rid: 810013
       type: {class: TextFragment, ns: RPG4.Backpack.Items, asm: RPG4.Backpack.Items}
       data:

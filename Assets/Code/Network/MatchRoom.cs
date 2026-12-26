@@ -18,7 +18,7 @@ internal struct RoomState : NetworkMessage
     public string Scene;
     public uint Self, Revision;
     public MatchMode Mode;
-    public int Limit;
+    public int Limit, ViewDistance;
     public RoomPhase Phase;
     public bool AllowLate;
     public bool Running => Phase != RoomPhase.Waiting;
@@ -55,6 +55,8 @@ internal sealed class MatchRoom
 
     internal sealed class Seat
     {
+        internal readonly Dictionary<uint, ActorInterest.Subscription> Observed = new();
+        internal readonly List<(uint Id, ObservationWindow Window)> Departed = new();
         internal Guid Key;
         internal uint Id;
         internal string Name;
@@ -75,6 +77,8 @@ internal sealed class MatchRoom
     // 开局后保留已校验的装备或已生成的角色，断线席位按离开顺序等待重连或被替换。
     private readonly List<Seat> seats = new();
     private readonly List<Seat> absent = new();
+    private readonly int minimumDistance;
+    internal readonly ActorInterest Interest;
     private RoomState state;
     private int Online => seats.Count;
     internal bool CanLaunch => !state.Running && seats.TrueForAll(seat => seat.Ready);
@@ -116,13 +120,15 @@ internal sealed class MatchRoom
     }
 
     // 建立房主席位并只注册本局成员协议。
-    internal MatchRoom(OnlineSession session, MatchMode mode, int limit, bool late, string scene)
+    internal MatchRoom(OnlineSession session, MatchMode mode, int limit, bool late, string scene, int viewDistance)
     {
         this.session = session;
+        minimumDistance = ActorInterest.MinimumDistance(session.Profile.Role.ManifestCatalog);
+        Interest = new ActorInterest(seats, minimumDistance);
         state = new RoomState
         {
             Id = Guid.NewGuid(), Self = session.NextId(), Mode = mode, Limit = limit, AllowLate = late, Revision = 1,
-            Scene = scene
+            Scene = scene, ViewDistance = ActorInterest.ClampDistance(viewDistance, minimumDistance)
         };
         seats.Add(new Seat { Id = state.Self, Name = session.Profile.Name, Model = session.Profile.Model });
         NetworkServer.OnConnectedEvent += peer =>
@@ -210,11 +216,7 @@ internal sealed class MatchRoom
             {
                 var oldest = absent[0];
                 absent.RemoveAt(0);
-                if (oldest.Sync != null)
-                {
-                    NetworkServer.SendToAll(new LeaveActor { Id = oldest.Id }, sendToReadyOnly: true);
-                    session.Remove(oldest.Sync);
-                }
+                if (oldest.Sync != null) session.Remove(oldest.Sync);
             }
             seat = new Seat { Key = key, Id = session.NextId(), Name = request.Name, Model = request.Model };
         }
@@ -234,15 +236,16 @@ internal sealed class MatchRoom
     {
         if (pending.Remove(peer) || peer.authenticationData is not Seat seat || seat.Peer != peer) return;
         seats.Remove(seat);
+        seat.Observed.Clear();
+        seat.Departed.Clear();
         seat.Peer = null;
-        bool initial = seat.Initial;
         seat.Initial = false;
         seat.Step = Entry.Loading;
         seat.EntryDeadline = 0d;
         if (state.Running && seat.Ready)
         {
             absent.Add(seat);
-            session.Detach(seat, initial);
+            session.Detach(seat);
         }
         SyncRoom();
     }
@@ -258,11 +261,14 @@ internal sealed class MatchRoom
     }
 
     // 配置变化使原准备清单失效。
-    internal void Configure(MatchMode mode, int limit, bool late, string scene)
+    internal void Configure(MatchMode mode, int limit, bool late, string scene, int viewDistance)
     {
         if (state.Running || limit < Online || !MatchCatalog.Available(scene)) return;
-        if (state.Mode == mode && state.Limit == limit && state.AllowLate == late && state.Scene == scene) return;
+        viewDistance = ActorInterest.ClampDistance(viewDistance, minimumDistance);
+        if (state.Mode == mode && state.Limit == limit && state.AllowLate == late &&
+            state.Scene == scene && state.ViewDistance == viewDistance) return;
         state.Scene = scene;
+        state.ViewDistance = viewDistance;
         state.Mode = mode;
         state.Limit = limit;
         state.AllowLate = late;
@@ -283,7 +289,7 @@ internal sealed class MatchRoom
         bool wasReady = seat.Ready;
         seat.Kit = null;
         if (request.Equipment != null &&
-            !session.Profile.Assets.PrepareKit(request.Model, request.Equipment, out seat.Kit, out string error))
+            !session.Profile.Assets.PrepareKit(request.Equipment, out seat.Kit, out string error))
             peer.Send(new RoomNotice { Text = error });
         if (wasReady == seat.Ready && seat.Model == request.Model) return;
         seat.Model = request.Model;

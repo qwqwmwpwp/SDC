@@ -33,6 +33,11 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     [SerializeField] private Vector2 stopReaction = new Vector2(0.15f, 0.30f);
     [SerializeField] private EnemyCombatMovement combatMovement = new EnemyCombatMovement();
     [SerializeField] private EnemyFireControl fire = new EnemyFireControl();
+    // 只有完全回到普通巡逻的 AI 可以简化；确认目标与丢失目标的计时不能跳过。
+    internal bool Patrolling => state == State.Patrol && !recognized && confirmation <= 0f;
+    internal float SightRange => sightRange;
+    internal Vector3 PatrolStep(float elapsed) => Move(elapsed);
+
     private const float EyeHeight = 1.55f;
     private EnemyRoute route;
     private Player owner;
@@ -139,7 +144,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         {
             var candidate = candidates[i];
             if (candidate == observedPlayer || !Available(candidate)) continue;
-            float distance = (candidate.BodyPosition - transform.position).sqrMagnitude;
+            float distance = (candidate.InteractionPosition - transform.position).sqrMagnitude;
             if (distance >= best || !Observe(candidate, forward)) continue;
             nearest = candidate;
             best = distance;
@@ -170,7 +175,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
         while (true)
         {
             count = Physics.RaycastNonAlloc(eye, ray / distance, hits, distance,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                CharacterPhysics.GameplayMask, QueryTriggerInteraction.Ignore);
             if (count < hits.Length) break;
             System.Array.Resize(ref hits, hits.Length * 2);
         }

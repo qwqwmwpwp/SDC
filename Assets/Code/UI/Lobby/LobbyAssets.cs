@@ -1,21 +1,46 @@
 using RPG4.LoadoutTemplate;
 using UnityEngine;
 
-// 本地档案与整备页共用角色顺序和初始仓库。
+// 大厅只需名字和无外观的库存模板。数组下标是存档和房间沿用的模型编号。
 public sealed class LobbyAssets : ScriptableObject
 {
-    // 数组下标沿用存档和房间中的角色编号。新增角色只在末尾追加。
-    [SerializeField] private Player[] characters;
+    [System.Serializable]
+    private struct Character
+    {
+        public string name;
+        public string resource;
+    }
+
+    [SerializeField] private Player runtime;
+    [SerializeField] private Material standInMaterial;
+    internal Material StandInMaterial => standInMaterial;
+    [SerializeField] private Character[] characters;
     public ContainerInitialContent[] startingStock;
 
-    public bool HasModels => characters is { Length: > 0 and <= 256 } &&
-        System.Array.TrueForAll(characters, p => p && p.Appearance && p.Appearance.IsValid);
+    public bool HasModels => standInMaterial && runtime && runtime.TryGetComponent<CharacterEquipment>(out var gear) && gear.Role &&
+        characters is { Length: > 0 and <= 256 } && System.Array.TrueForAll(characters,
+            c => !string.IsNullOrWhiteSpace(c.name) && !string.IsNullOrWhiteSpace(c.resource));
+    internal Player Runtime => runtime;
     internal bool ValidModel(byte id) => id < characters.Length;
-    internal Player Model(byte id) => characters[id];
-    internal string ModelName(byte id) => ValidModel(id) ? Model(id).Appearance.DisplayName : "未知角色";
+    internal string ModelName(byte id) => ValidModel(id) ? characters[id].name : "未知角色";
+    internal string Resource(byte id) => characters[id].resource;
     internal byte Step(byte id, int direction) => (byte)((id + direction + characters.Length) % characters.Length);
 
-    // 房间和单机按同一份角色预制体校验随身装备。
-    internal bool PrepareKit(byte model, byte[] data, out LoadoutKit kit, out string error) =>
-        LoadoutKit.TryPrepare(Model(model).GetComponent<CharacterEquipment>().Role, data, out kit, out error);
+    internal bool PrepareKit(byte[] data, out LoadoutKit kit, out string error) =>
+        LoadoutKit.TryPrepare(runtime.GetComponent<CharacterEquipment>().Role, data, out kit, out error);
+
+#if UNITY_EDITOR
+    // 编辑器在导入和构建时查资源键，运行中的大厅不会为了列出角色而加载模型。
+    public void ValidateModels()
+    {
+        if (!HasModels || runtime.GetComponentInChildren<ActorModel>(true)) throw new System.InvalidOperationException("角色目录或逻辑模板无效。");
+        for (int i = 0; i < characters.Length; ++i)
+        {
+            var root = Resources.Load<GameObject>(Resource((byte)i));
+            if (!root || !root.TryGetComponent<ActorModel>(out var model) || !model.Appearance ||
+                !model.Appearance.IsValid || model.Appearance.DisplayName != characters[i].name)
+                throw new System.InvalidOperationException("检查角色名称和外观 " + characters[i].resource);
+        }
+    }
+#endif
 }

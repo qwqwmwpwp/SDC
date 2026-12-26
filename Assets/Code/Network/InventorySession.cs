@@ -71,15 +71,11 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
         {
             Actor = id, State = Role.CaptureReplica(LoadoutAudience.Owner, commit)
         });
-        if (!Role.AffectsAppearance(commit)) return;
-        InventoryStateMessage visible = default;
-        foreach (var peer in NetworkServer.connections.Values)
+        if (!Role.AffectsAppearance(commit) || !sync.Session.Server.Interest.HasRecipient(id, recipient)) return;
+        sync.Session.Server.Interest.Send(id, new InventoryStateMessage
         {
-            if (!peer.isReady || peer == recipient) continue;
-            if (visible.Actor == 0)
-                visible = new InventoryStateMessage { Actor = id, State = Role.CaptureReplica(LoadoutAudience.Observer) };
-            peer.Send(visible);
-        }
+            Actor = id, State = Role.CaptureReplica(LoadoutAudience.Observer)
+        }, recipient);
     }
 
     // 本人首次全量同步成功后再交接操作权。补发期间的多个缺版差量只申请一次刷新。

@@ -17,7 +17,7 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private ContainerKind containerType;
         [Tooltip("可选运行物品模板；未配置时仍支持展示与移动。")][SerializeField] private ItemManifest itemManifest;
         [SerializeField, Tooltip("此显示定义专用的手持模型；留空使用清单的手持模型。")]
-        private GameObject heldPrefab;
+        private ItemModel heldModel;
         public ItemManifest Manifest => itemManifest;
         public string DefinitionId => string.IsNullOrWhiteSpace(definitionId) ? name : definitionId;
         public ContainerKind ContainerType => containerType;
@@ -31,7 +31,7 @@ namespace RPG4.LoadoutTemplate
             Vector2Int dimensions = runtimeItem == null ? size : ItemDisplayData.RuntimeSize(runtimeItem);
             return new ItemDisplayData(id, origin, dimensions, icon, count, displayName, containerType,
                 itemManifest != null ? itemManifest.ItemType : itemType, equipmentType, storage, DefinitionId, runtimeItem: runtimeItem,
-                heldPrefab: heldPrefab ? heldPrefab : itemManifest ? itemManifest.HeldPrefab : null);
+                heldModel: heldModel.IsAssigned ? heldModel : itemManifest ? itemManifest.HeldModel : default);
         }
     }
 }
