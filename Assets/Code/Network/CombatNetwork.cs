@@ -5,7 +5,7 @@ using RPG4.Backpack.Items;
 using UnityEngine;
 
 // 只有本机操作者或主机 AI 发起射击。主机远端角色收到请求后才创建校验状态。
-internal sealed class CombatNetwork : IFirearmRequests
+internal sealed class CombatNetwork : IFirearmRequests, ILocalShotSink
 {
     private readonly PlayerSync sync;
     // 每个客机只为本人建立预测请求端。
@@ -118,9 +118,9 @@ internal sealed class CombatNetwork : IFirearmRequests
         Time = NetworkTime.unscaledTime
     };
 
-    // 房主与客机从同样的模型接触生成候选，弹丸序号固定，落空保留空目标。
-    internal static CombatShotRequest DescribeShot(PlayerSync sync, in WeaponShot shot, in WeaponShotOrigin origin,
-        Ray sight, Vector3 forward, IReadOnlyList<BulletImpact> hits)
+    // 客机只把接触和实际显示的插值端点发送出去，生命与命中反馈等待战场回执。
+    public BulletImpacts Resolve(ulong request, in WeaponShot shot, in WeaponShotOrigin reference,
+        in ShotLine line, IReadOnlyList<BulletImpact> hits)
     {
         var pellets = new CombatContact[shot.PelletCount];
         for (int i = 0; i < hits.Count; ++i)
@@ -130,22 +130,17 @@ internal sealed class CombatNetwork : IFirearmRequests
             var victim = sync.Session.Find(target.ActorId);
             if (victim != null && victim.Actor == target) pellets[hit.Pellet] = victim.DescribeContact(hit);
         }
-        return new CombatShotRequest
+        var message = new CombatShotRequest
         {
-            Sequence = shot.Sequence, Shoulder = origin.Shoulder, Muzzle = origin.Muzzle.position,
-            Sight = sight.direction, Forward = forward, Pellets = pellets
+            Order = Order(shot.WeaponId, request), Sequence = shot.Sequence,
+            Shoulder = line.Shoulder, Muzzle = line.Muzzle, Sight = line.Sight, Forward = line.Forward,
+            Pellets = pellets
         };
-    }
-
-    public void SendShot(ulong request, in WeaponShot shot, in WeaponShotOrigin origin,
-        Ray sight, Vector3 forward, IReadOnlyList<BulletImpact> hits)
-    {
-        var message = DescribeShot(sync, shot, origin, sight, forward, hits);
-        message.Order = Order(shot.WeaponId, request);
         // Mirror 的时钟已有网络缓冲，只补上观察端运动插值多出的延迟。
         message.ViewDelay = (float)System.Math.Max(0d, MotionSync.ObserverDelay - NetworkClient.bufferTime);
         message.Motion = sync.CaptureMotion();
         NetworkClient.Send(message, Channels.Reliable);
+        return default;
     }
 
     // 撤销消息沿用开始换弹时的请求号。

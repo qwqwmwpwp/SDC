@@ -60,8 +60,20 @@ internal sealed class CombatAuthority
             this.age = age;
         }
 
-        public BulletImpacts Resolve(CharacterHealth health, in WeaponShotOrigin origin, in WeaponShot shot) =>
-            CombatHitValidator.Validate(authority.sync, health, origin, request, shot, age);
+        public BulletImpacts Resolve(in WeaponShotOrigin origin, in WeaponShot shot)
+        {
+            var sync = authority.sync;
+            var seat = sync.Session.Server.Member(sync.Owner);
+            if (seat == null || !(request.ViewDelay >= 0f && request.ViewDelay <= (float)MotionSync.ObserverDelay))
+                return default;
+
+            using var round = new BattleShot(sync.Actor, request.Line, shot, request.Pellets);
+            if (round.TargetCount == 0) return default;
+            var history = new CombatHitValidator(request, age);
+            foreach (var pair in seat.Observed) history.Include(round, sync.Session.Find(pair.Key), pair.Value.Window);
+            foreach (var past in seat.Departed) history.Include(round, sync.Session.Find(past.Id), past.Window);
+            return round.Resolve(origin);
+        }
 
         public void ConfirmHit(ShotOutcome outcome)
         {

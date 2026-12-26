@@ -22,6 +22,9 @@ internal sealed class CharacterPlanHandoff
 
     internal FrameToken CurrentFrame => new FrameToken(this, generation);
     internal bool NeedsPlan => phase == FramePhase.Submitted;
+    // 已经从生命组件取走的冲击和下一帧的一次性操作不能随实例回收而丢失。
+    internal bool HasPendingAction => pending.Impact.Damage > 0f || pending.Target.Upper != null ||
+        pending.Selection.HasValue || pending.Order.Weapon != null;
 
     // 取走计划后再执行回调，停用不会修改正在交接的局部副本。
     internal FrameToken BeginFrame(out BehaviorPlan plan)

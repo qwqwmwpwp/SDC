@@ -104,6 +104,67 @@ namespace RPG4.LoadoutTemplate
             return initialized;
         }
 
+        public bool CanSuspend => initialized && IsAuthority && consumableReservations.Count == 0 &&
+            !CommitCoordinator.IsExecuting && !CommitCoordinator.IsPublishing;
+
+        // 只在本局内交接已提交的十槽数据，不保存控制器、端点回调或网络副本。
+        public sealed class SuspendedLoadout
+        {
+            private readonly uint actorId;
+            private readonly LoadoutStateVersion version;
+            private readonly LoadoutSlotId selection;
+            private (LoadoutSlotId Slot, string Id, ItemDisplayData Item, int Revision,
+                string EmptyId, int GridRevision)[] saved;
+
+            internal SuspendedLoadout(RoleLoadoutController role)
+            {
+                actorId = role.ActorId;
+                version = role.CaptureStateVersion();
+                selection = role.selectedWeaponSlot;
+                saved = new (LoadoutSlotId, string, ItemDisplayData, int, string, int)[role.slots.Length];
+                for (int i = 0; i < saved.Length; ++i)
+                {
+                    var slot = role.slots[i];
+                    var body = role.endpoints[slot.slotId];
+                    var grid = slot.containerController;
+                    saved[i] = (slot.slotId, body.Id, body.Item, body.Revision, grid?.EmptyId,
+                        ((IRoleDisplayEndpoint)grid)?.DisplayVersion.revision ?? 0);
+                }
+            }
+
+            // 唤醒沿用原物品树、选槽和事务版本，重新绑定新实例的容器入口。
+            public void Resume(RoleLoadoutController role, uint id)
+            {
+                if (saved == null || id != actorId || role.initialized || role.replicaAudience.HasValue)
+                    throw new InvalidOperationException("休眠库存与角色身份不符。");
+                foreach (var entry in saved)
+                {
+                    var slot = role.RequireSlot(entry.Slot);
+                    var grid = slot.containerController;
+                    var endpoint = entry.Slot.HasStorage()
+                        ? grid.CreateBody(entry.Id, slot.rule, entry.Item, entry.EmptyId)
+                        : new LoadoutSlotEndpoint(entry.Id, slot.rule, entry.Item, () => role && role.isActiveAndEnabled);
+                    endpoint.AttachRole(role, slot.rule);
+                    endpoint.Restore(entry.Item, entry.Revision);
+                    if (entry.Slot.HasStorage()) grid.Bind(endpoint, entry.GridRevision);
+                    role.endpoints.Add(entry.Slot, endpoint);
+                }
+                role.ActorId = actorId;
+                role.selectedWeaponSlot = selection;
+                role.commitCoordinator = new LoadoutCommitCoordinator(role, version);
+                role.IsAuthority = role.initialized = true;
+                saved = null; // 已转交的物品不能再次绑定到另一个实例。
+            }
+        }
+
+        public SuspendedLoadout Suspend()
+        {
+            if (!CanSuspend) throw new InvalidOperationException("库存仍有待完成的操作。");
+            var saved = new SuspendedLoadout(this);
+            initialized = IsAuthority = false;
+            return saved;
+        }
+
         // 只有库存拥有者显式建库，查询和窗口打开都不能生成物品。
         public bool InitializeAuthority(uint actorId, out string error, LoadoutKit kit = null)
         {

@@ -7,7 +7,7 @@ using Seat = MatchRoom.Seat;
 using UnityEngine;
 
 // 一次主机或客机连接独享的状态。房间在载图期间保留，断线只解除席位与同步对象的关联。
-internal sealed class OnlineSession : IDisposable
+internal sealed class OnlineSession : IDisposable, IBattleReplication
 {
     internal const int Protocol = 9;
     private const double SyncTimeout = 30d;
@@ -28,7 +28,7 @@ internal sealed class OnlineSession : IDisposable
     internal ushort Port => transport.Port;
     internal MatchRoom Server { get; private set; }
     internal RoomState Room { get; private set; }
-    internal PlayerSync Local { get; private set; }
+    internal PlayerSync Local => Find(Room.Self);
     internal string DisconnectReason { get; private set; }
     internal bool CanPlay => IsServer ? Room.Phase == RoomPhase.Playing : released;
     internal event Action StartRequested;
@@ -142,17 +142,38 @@ internal sealed class OnlineSession : IDisposable
             NetworkClient.Send(new MapLoadedMessage { Room = Room.Id, Revision = Room.Revision });
     }
 
+    bool IBattleReplication.Retained(uint id) => Server.Interest.Retained(id);
+
+    void IBattleReplication.Attach(Player actor)
+    {
+        if (actor.IsBot || actor.IsLocal)
+        {
+            Bind(actor, null);
+            return;
+        }
+        foreach (var seat in Server.Seats)
+        {
+            if (seat.Id != actor.ActorId) continue;
+            seat.Sync = Bind(actor, seat.Peer);
+            return;
+        }
+        throw new InvalidOperationException("远端角色缺少对应的房间席位。");
+    }
+
+    void IBattleReplication.Detach(uint id)
+    {
+        Server.Interest.Forget(id);
+        if (actors.Remove(id, out var sync)) sync.Dispose();
+    }
+
     // 只在角色激活前接入同步。权威侧已有库存，客机在此绑定副本。
-    private void Bind(Player actor, NetworkConnectionToClient owner)
+    private PlayerSync Bind(Player actor, NetworkConnectionToClient owner)
     {
         var sync = new PlayerSync(this, actor, owner);
         actors.Add(actor.ActorId, sync);
-        if (actor.IsLocal) Local = sync;
         sync.Inventory = new InventorySession(sync, actor.Inventory);
+        return sync;
     }
-
-    // 房主和 AI 与单机走同一套初始化，只额外绑定同步端。
-    internal void BindHost(Player actor) => Bind(actor, null);
 
     // 地图确认只解除首批的载图等待，后来者即使先到也不参与首批计数。
     private void Loaded(NetworkConnectionToClient peer, MapLoadedMessage message)
@@ -165,11 +186,11 @@ internal sealed class OnlineSession : IDisposable
         if (Room.Phase == RoomPhase.Playing) Attach(seat);
     }
 
-    // 生成停用的角色并保留首份装备直到入场。
+    // 首批在敌人生成前登记观察范围，重连沿用原角色并恢复观察。
     private void PreparePlayer(Seat seat)
     {
-        battle.SpawnHuman(seat.Id, Room.Mode, false, seat.Model, seat.Kit, actor => Bind(actor, seat.Peer));
-        seat.Sync = actors[seat.Id];
+        if (seat.Sync == null) battle.SpawnHuman(seat.Id, Room.Mode, false, seat.Model, seat.Kit, seat.Initial);
+        seat.Sync.Actor.Record.ObservationRadius = ActorInterest.PrefetchRadius(Room.ViewDistance);
     }
 
     // 先确定全部初始位置，再为各连接选择附近实体。
@@ -190,8 +211,9 @@ internal sealed class OnlineSession : IDisposable
     // 迟入者只接收已放行实体和本人，不提前暴露其他尚未确认的补入者。
     private void Attach(Seat seat)
     {
-        if (seat.Sync == null) PreparePlayer(seat);
+        if (!seat.Initial) PreparePlayer(seat);
         seat.Step = Entry.Syncing;
+        if (!seat.Initial) battle.World.PrepareObservation();
         seat.EntryDeadline = Time.realtimeSinceStartupAsDouble + SyncTimeout;
         RefreshNearby(seat);
         Server.Interest.Refresh(seat, seat.Sync);
@@ -216,17 +238,17 @@ internal sealed class OnlineSession : IDisposable
     // 新角色保持停用，双方从同一出生位置启动。正在模拟的角色才有运动、生命和控制快照。
     internal MotionState SendSpawn(NetworkConnectionToClient recipient, PlayerSync sync, uint observation)
     {
-        var player = sync.Actor;
+        var state = sync.Actor.Record;
         bool active = sync.HasEntered;
         var spawn = new SpawnActor
         {
-            Id = player.ActorId, Observation = observation, Local = Server.Recipient(sync) == recipient, Active = active,
-            Faction = player.Faction, Bot = player.BotIndex, Model = player.Model,
+            Id = state.Id, Observation = observation, Local = Server.Recipient(sync) == recipient, Active = active,
+            Faction = state.Faction, Bot = state.BotIndex, Model = state.Model,
             Motion = active ? sync.SpawnMotion() : new MotionState
             {
-                Position = player.transform.position, Yaw = player.transform.eulerAngles.y
+                Position = state.Position, Yaw = state.Yaw
             },
-            Life = active ? sync.LifeSnapshot() : default, Control = active ? sync.ControlSnapshot() : default
+            Life = active ? sync.LifeSnapshot() : default, Control = active ? state.Life.Control : default
         };
         recipient.Send(spawn);
         sync.Inventory.SendTo(recipient);
@@ -237,9 +259,9 @@ internal sealed class OnlineSession : IDisposable
     private void ReceiveSpawn(SpawnActor message)
     {
         if (!battle || actors.ContainsKey(message.Id)) return;
-        battle.SpawnReplica(message.Id, message.Bot, message.Local, message.Faction, message.Model,
-            message.Motion.Position, message.Motion.Yaw, actor => Bind(actor, null));
-        var sync = actors[message.Id];
+        var actor = battle.SpawnReplica(message.Id, message.Bot, message.Local, message.Faction, message.Model,
+            message.Motion.Position, message.Motion.Yaw);
+        var sync = Bind(actor, null);
         sync.Observation = message.Observation;
         // Mirror 就绪只表示角色接收端存在，个人数据确认和放行是独立消息。
         if (message.Local && !NetworkClient.ready) NetworkClient.Ready();
@@ -268,6 +290,7 @@ internal sealed class OnlineSession : IDisposable
         var sync = seat.Sync;
         bool reconnect = sync.HasEntered;
         if (!reconnect) battle.ActivateLate(sync.Actor);
+        battle.World.PrepareObservation();
         // 迟入者在激活时重新选点。按最终位置向双方补齐附近副本，再放行本人。
         RefreshObservers();
         Release(seat);
@@ -316,6 +339,7 @@ internal sealed class OnlineSession : IDisposable
     {
         var sync = seat.Sync;
         if (sync == null) return;
+        sync.Actor.Record.ObservationRadius = 0f;
         if (sync.HasEntered)
         {
             if (sync.Owner != null) sync.SetRemoteOwner(null);
@@ -328,10 +352,13 @@ internal sealed class OnlineSession : IDisposable
     // 回收离场者的同步与场景实体。
     internal void Remove(PlayerSync sync)
     {
-        if (sync == null || sync == Local || !actors.Remove(sync.Actor.ActorId)) return;
-        Server?.Interest.Forget(sync.Actor.ActorId);
-        sync.Dispose();
-        battle.Remove(sync.Actor);
+        if (sync == null || sync == Local) return;
+        if (IsServer) battle.World.Remove(sync.Actor);
+        else if (actors.Remove(sync.Actor.ActorId))
+        {
+            sync.Dispose();
+            battle.Remove(sync.Actor);
+        }
     }
 
     // 连接超时与席位载入超时分别处理。
@@ -354,7 +381,7 @@ internal sealed class OnlineSession : IDisposable
         {
             RefreshObservers();
             foreach (var sync in actors.Values)
-                if (sync.Actor.isActiveAndEnabled) Server.Interest.SendMotion(sync);
+                if (sync.HasEntered && sync.Actor.isActiveAndEnabled) Server.Interest.SendMotion(sync);
         }
     }
 
@@ -368,7 +395,6 @@ internal sealed class OnlineSession : IDisposable
         else NetworkClient.Shutdown();
         foreach (var sync in actors.Values) sync.Dispose();
         actors.Clear();
-        Local = null;
         battle = null;
         if (Transport.active == transport) Transport.active = null;
         if (transport) UnityEngine.Object.Destroy(transport);

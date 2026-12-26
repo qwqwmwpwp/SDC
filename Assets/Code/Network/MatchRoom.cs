@@ -123,12 +123,12 @@ internal sealed class MatchRoom
     internal MatchRoom(OnlineSession session, MatchMode mode, int limit, bool late, string scene, int viewDistance)
     {
         this.session = session;
-        minimumDistance = ActorInterest.MinimumDistance(session.Profile.Role.ManifestCatalog);
+        minimumDistance = BattleRange.CombatDistance(session.Profile.Role.ManifestCatalog);
         Interest = new ActorInterest(seats, minimumDistance);
         state = new RoomState
         {
             Id = Guid.NewGuid(), Self = session.NextId(), Mode = mode, Limit = limit, AllowLate = late, Revision = 1,
-            Scene = scene, ViewDistance = ActorInterest.ClampDistance(viewDistance, minimumDistance)
+            Scene = scene, ViewDistance = BattleRange.ClampView(viewDistance, minimumDistance)
         };
         seats.Add(new Seat { Id = state.Self, Name = session.Profile.Name, Model = session.Profile.Model });
         NetworkServer.OnConnectedEvent += peer =>
@@ -264,7 +264,7 @@ internal sealed class MatchRoom
     internal void Configure(MatchMode mode, int limit, bool late, string scene, int viewDistance)
     {
         if (state.Running || limit < Online || !MatchCatalog.Available(scene)) return;
-        viewDistance = ActorInterest.ClampDistance(viewDistance, minimumDistance);
+        viewDistance = BattleRange.ClampView(viewDistance, minimumDistance);
         if (state.Mode == mode && state.Limit == limit && state.AllowLate == late &&
             state.Scene == scene && state.ViewDistance == viewDistance) return;
         state.Scene = scene;

@@ -8,17 +8,15 @@ public sealed class CharacterHealth : MonoBehaviour
 {
     [SerializeField] private CharacterCombatStats stats;
     [SerializeField] private int faction = 1;
-    private readonly float[] damageByRegion = new float[(int)HitRegion.Abdomen + 1]; // 沿用预制体的稀疏部位编号。
+    private BattleLife life;
+    internal bool IsDead => life?.Dead == true;
+    public float CurrentHealth => life?.Health ?? 0f;
+    internal Vector3 DeathDirection => life?.DeathDirection ?? default;
     private InjuryImpact strongest;
     internal InjuryImpact PendingImpact => strongest;
     internal CharacterCombatStats Stats => stats;
     internal bool IsAuthority { get; private set; } = true;
-    // 供同步端立即读取并序列化，调用方不得写入或留作历史快照。
-    internal float[] DamageByRegion => damageByRegion;
-    internal bool IsDead { get; private set; }
-    internal Vector3 DeathDirection { get; private set; }
     public int Faction => faction;
-    public float CurrentHealth { get; private set; }
     public float MaxHealth => stats.maxHealth;
     // 只在订阅变化时更新快照。连发命中不重复分配，回调内增删不改变本轮通知顺序。
     private Action changed;
@@ -30,20 +28,20 @@ public sealed class CharacterHealth : MonoBehaviour
     }
 
     // 只由出生流程在激活前指定。未配置的独立角色自行结算。
-    internal void Configure(int team, bool authority)
+    internal void Configure(BattleActor record)
     {
-        faction = team;
-        IsAuthority = authority;
+        faction = record.Faction;
+        life = record.Life;
+        IsAuthority = record.Authoritative;
     }
 
     // 副本直接采用主机已计算的总生命和七部位损伤，不再应用一次伤害倍率。
     internal void ApplySnapshot(float health, float[] damage, Vector3 direction)
     {
-        if (IsAuthority || damage == null || damage.Length != damageByRegion.Length) return;
-        CurrentHealth = health;
-        IsDead = health <= 0f;
-        DeathDirection = direction;
-        Array.Copy(damage, damageByRegion, damageByRegion.Length);
+        if (IsAuthority || damage == null || damage.Length != life.Damage.Length) return;
+        life.Health = health;
+        life.DeathDirection = direction;
+        Array.Copy(damage, life.Damage, life.Damage.Length);
         NotifyChanged();
     }
 
@@ -56,14 +54,14 @@ public sealed class CharacterHealth : MonoBehaviour
             enabled = false;
             return;
         }
-        if (!IsDead) CurrentHealth = stats.maxHealth;
+        life ??= new BattleLife(stats.maxHealth);
     }
 
     // 部位完好度与总生命独立。
     public float GetIntegrity(HitRegion region, out float capacity)
     {
         capacity = stats.Capacity(region);
-        return capacity - damageByRegion[(int)region];
+        return capacity - life.Damage[(int)region];
     }
 
     // 同一发对本角色只结算和通知一次，伤害最大的一处接触代表本次反应。
@@ -94,7 +92,7 @@ public sealed class CharacterHealth : MonoBehaviour
         }
 
         float previous = CurrentHealth;
-        CurrentHealth -= total;
+        life.Health -= total;
         // 较弱事件只影响数值，省去其局部坐标换算。
         if (total > 0f && total >= strongest.Damage)
         {
@@ -113,7 +111,7 @@ public sealed class CharacterHealth : MonoBehaviour
     {
         float value = Mathf.Max(0f, hit.BaseDamage);
         int index = (int)hit.Region;
-        damageByRegion[index] = Mathf.Min(stats.Capacity(hit.Region), damageByRegion[index] + value);
+        life.Damage[index] = Mathf.Min(stats.Capacity(hit.Region), life.Damage[index] + value);
         return stats.Damage(value, hit.Region);
     }
 
@@ -121,9 +119,11 @@ public sealed class CharacterHealth : MonoBehaviour
     internal void Die(Vector3 localDirection)
     {
         if (!IsAuthority || IsDead) return;
-        CurrentHealth = 0f;
-        IsDead = true;
-        DeathDirection = localDirection;
+        life ??= new BattleLife(0f);
+        life.Health = 0f;
+        life.Control.Dead = true;
+        life.Control.Version++;
+        life.DeathDirection = localDirection;
         strongest = default;
         NotifyChanged();
     }

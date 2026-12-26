@@ -14,9 +14,14 @@ namespace RPG4.LoadoutTemplate
         private bool executing;
         private bool publishing;
 
-        internal LoadoutCommitCoordinator(RoleLoadoutController role) => this.role = role;
+        internal LoadoutCommitCoordinator(RoleLoadoutController role, LoadoutStateVersion? previous = null)
+        {
+            this.role = role;
+            Epoch = previous?.Epoch ?? Guid.NewGuid().ToString("N");
+            Revision = previous?.RoleRevision ?? 0;
+        }
 
-        internal string Epoch { get; } = Guid.NewGuid().ToString("N");
+        internal string Epoch { get; }
         internal long Revision { get; private set; }
         internal bool IsExecuting => executing;
         internal bool IsPublishing => publishing || publications.Count != 0;

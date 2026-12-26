@@ -10,9 +10,8 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     private MotionSync sync;
     private MotionState observed;
     private BodyHistory bodies;
-    private ControlState control;
+    private ref ControlState control => ref Actor.Record.Life.Control;
     private CharacterHealth health;
-    private double stageReceived;
     private int spawnFrame = -1;
     private double spawnStep;
     private uint spawnControl;
@@ -26,15 +25,10 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     internal uint ControlVersion => control.Version;
     // 角色第一次放行才建立运动端。临时停用脚本不会撤销已入场的生命和库存。
     internal bool HasEntered => sync != null;
-    // 断线后仍留在战场的实体可以受击，但不再代表一个正在观看的连接。
-    public bool IsObserver => Session.IsServer && Session.Server.Recipient(this)?.isReady == true;
     internal BodyHistory Bodies => bodies;
     public bool Replica => sync?.Replica == true;
     internal bool PendingHandoff => sync?.PendingHandoff == true;
-    public bool FullBody => control.Full;
-    public bool AllowsDeathIntro { get; private set; } = true;
     public IFirearmRequests Requests { get; private set; }
-    public bool Blocked => control.Blocked;
     public Vector3 InteractionPosition => sync != null && (Owner != null && Replica || control.Dead)
         ? sync.Current.Position : Actor.BodyPosition;
     public Vector3 VisualOffset => sync?.VisualOffset ?? Vector3.zero;
@@ -47,7 +41,12 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
         Session = session;
         Actor = actor;
         Owner = owner;
-        if (!session.IsServer && actor.DrivesActions) Requests = new CombatNetwork(this);
+        if (actor.IsLocal && !session.IsServer)
+        {
+            var client = new CombatNetwork(this);
+            Requests = client;
+            actor.LocalShots = client;
+        }
         actor.BindSync(this);
     }
 
@@ -91,8 +90,8 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     // Mirror 发送时立即序列化部位数据，出生与受伤共用同一份格式。
     internal LifeState LifeSnapshot() => new LifeState
     {
-        Id = Actor.ActorId, Health = health.CurrentHealth, Damage = health.DamageByRegion,
-        Direction = health.DeathDirection
+        Id = Actor.ActorId, Health = Actor.Record.Life.Health, Damage = Actor.Record.Life.Damage,
+        Direction = Actor.Record.Life.DeathDirection
     };
 
     // 直接应用主机生命结果，副本不重复计算受伤。
@@ -101,7 +100,7 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     // 死亡立即交接。非致死反应由角色处理，实际获准后才广播动作。
     private void PublishHealth()
     {
-        if (health.IsDead) PublishControl();
+        if (health.IsDead) BroadcastControl(true, false);
         else Session.Server.Interest.Send(Actor.ActorId, LifeSnapshot());
     }
 
@@ -110,7 +109,7 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
         Actor.ReceiveReaction(new ReactionDemand(hit.Region, hit.Direction, hit.Lateral, hit.Strength));
 
     // 动作先于本帧的控制状态发送，保持可靠消息顺序。
-    public void AfterActions(ReactionDemand? reaction)
+    public void AfterActions(ReactionDemand? reaction, in ControlState previous)
     {
         if (reaction.HasValue)
         {
@@ -118,7 +117,9 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
             try { ActorMessages.React(this, reaction.Value); }
             catch (Exception error) { Debug.LogException(error, Actor); }
         }
-        PublishControl();
+        // 生命变化已在当帧独立交付。普通硬直只广播动作，不打断已有运动轨迹。
+        if (!control.Dead && previous.Version != control.Version)
+            BroadcastControl(previous.Full != control.Full, Owner != null && !previous.Full && control.Full);
     }
 
     // 保存这帧实际显示的插值端点，命中上报使用同一组端点。
@@ -132,48 +133,6 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     // 房主看到的远端运动比真实刚体滞后一小段。该姿态只供视图和本地命中复核使用。
     public Pose? DisplayPose => Session.IsServer && Replica
         ? new Pose(observed.Position, Quaternion.Euler(0f, observed.Yaw, 0f)) : null;
-
-    internal CombatPose DisplayedPose => Session.IsServer && Replica
-        ? new CombatPose(observed.Position, observed.Yaw, Actor.BodyProgress)
-        : new CombatPose(Actor.InteractionPosition, Actor.transform.eulerAngles.y, Actor.BodyProgress);
-
-    // 强制阶段由主机选择，客机只按本地经过的时间推进画面。
-    public BehaviorOutput ReplicatedBody()
-    {
-        float elapsed = control.Elapsed + (float)(Time.timeAsDouble - stageReceived);
-        var progress = new BodyProgress(control.Stage, control.FaceDown, control.Sequence, elapsed, control.Duration);
-        return new BehaviorOutput(new AnimationDemand(progress: progress), capsule:
-            control.Low ? CapsuleDemand.Lower : CapsuleDemand.Stand);
-    }
-
-    // 迟入者使用当前阶段的实际进度。
-    internal ControlState ControlSnapshot()
-    {
-        var state = control;
-        state.Elapsed = Actor.BodyProgress.Elapsed;
-        return state;
-    }
-
-    // 仅在权限或实际阶段变化时可靠广播。上身硬直不能切断移动快照的连续性。
-    private void PublishControl()
-    {
-        var progress = Actor.BodyProgress;
-        bool low = Actor.Capsule == CapsuleDemand.Lower ||
-            (Actor.Capsule == CapsuleDemand.Keep && control.Low);
-        bool stunned = Actor.Staggered;
-        if (control.Stage == progress.Stage && control.Sequence == progress.Sequence &&
-            control.Stagger == stunned && control.Dead == Actor.IsDead && control.Low == low) return;
-        bool previous = control.Full;
-        control = new ControlState
-        {
-            Version = control.Version + 1, Stage = progress.Stage, Sequence = progress.Sequence,
-            Stagger = stunned, Dead = Actor.IsDead, FaceDown = progress.FaceDown, Low = low,
-            Elapsed = progress.Elapsed, Duration = progress.Duration
-        };
-
-        // 死亡只采用主机最终位姿。仍存活的首次击倒才等待原控制者的末帧。
-        BroadcastControl(previous != control.Full || control.Dead, Owner != null && !previous && !control.Dead);
-    }
 
     // 断开后由主机按零输入自然制动，仍能受击和死亡。重连时沿用本局实体和所有已结算的状态。
     // 若全身已经由主机接管，只替换连接，不重置倒地或起身进度。
@@ -221,10 +180,7 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     // 晚加入直接采用当前阶段和时间，不补播此前的射击与反应。
     internal void ReceiveInitial(in MotionState motion, in LifeState life, in ControlState state, bool waiting = false)
     {
-        // 首次见到已经死亡的角色时直接建立尸体，不补播死亡起势。
-        AllowsDeathIntro = !state.Dead;
-        control = state;
-        stageReceived = Time.timeAsDouble;
+        Actor.ReceiveControl(state, initial: true);
         observed = motion;
         sync.SetReplica(!state.Dead && (waiting || !Actor.IsLocal || state.Full), motion);
         ReceiveHealth(life);
@@ -253,13 +209,7 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
             observed = baseline;
             Actor.ResetMovement(!next.Full);
         }
-        // 击倒与致死可能在同一批次到达，本地还未来得及执行倒地。
-        if (next.Dead) AllowsDeathIntro = next.Stage == BodyStage.Standing;
-        bool wasBlocked = control.Blocked;
-        control = next;
-        stageReceived = Time.timeAsDouble;
-        // 只有首次失去装备权限才撤销输入，倒地阶段刷新不能再次要求松开扳机。
-        Actor.ControlChanged(!wasBlocked && next.Blocked);
+        Actor.ReceiveControl(next);
     }
 
     // 副本保持最后核准值，操作者采集当前运动和姿态。
@@ -320,8 +270,12 @@ internal sealed class PlayerSync : ICharacterSync, IDisposable
     internal void AcceptMotion(MotionState state)
     {
         if (Actor.IsDead || control.Full || Owner == null) return;
-        if (sync.ReceiveOwner(ref state, new MotionLimits(Actor), control.Blocked) == MotionResult.Correct)
-            Owner.Send(new MovementCorrection { State = state });
+        var result = sync.ReceiveOwner(ref state, new MotionLimits(Actor), control.Blocked);
+        if (result == MotionResult.Correct) Owner.Send(new MovementCorrection { State = state });
+        if (result != MotionResult.Accept) return;
+        Actor.Record.Position = state.Position;
+        Actor.Record.Velocity = state.Velocity;
+        Actor.Record.Yaw = state.Yaw;
     }
 
     // 本人沿历史轨迹应用主机纠偏。

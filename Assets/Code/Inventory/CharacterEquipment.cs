@@ -124,6 +124,25 @@ public sealed class CharacterEquipment : MonoBehaviour
         return prefab ? prefab.GetComponent<WeaponGrips>() : null;
     }
 
+    // 实体回收前只保留未到期的武器时钟，按原战场绝对时间继续计时。
+    internal List<FirearmRuntime> CaptureCooldowns()
+    {
+        double now = Time.timeAsDouble;
+        List<FirearmRuntime> clocks = null;
+        if (CurrentWeapon?.NeedsRetention(now) == true) clocks = new List<FirearmRuntime> { CurrentWeapon };
+        foreach (var weapon in coolingWeapons.Values)
+            if (weapon.NeedsRetention(now)) (clocks ??= new List<FirearmRuntime>()).Add(weapon);
+        return clocks;
+    }
+
+    // 在 OnEnable 装备前接回时钟，当前手持槽也通过 BindFirearm 恢复。
+    internal void ResumeCooldowns(List<FirearmRuntime> clocks)
+    {
+        if (clocks == null) return;
+        foreach (var weapon in clocks)
+            if (weapon.NeedsRetention(Time.timeAsDouble)) coolingWeapons[weapon.ItemId] = weapon;
+    }
+
     // 按物品身份恢复射击冷却，首次装备时按定义创建独立的枪械实例。
     private FirearmRuntime BindFirearm(RuntimeItem item, EquipmentFragment definition)
     {

@@ -33,6 +33,7 @@ namespace RPG4.LoadoutTemplate
         private LoadoutSlotEndpoint bodyEndpoint;
         private LoadoutSlotRule fallbackRule;
         private string emptyId = "/empty";
+        internal string EmptyId => emptyId;
         internal LoadoutItemDefinition BodyDefinition => containerItemDefinition;
         internal IEnumerable<ContainerInitialContent> InitialContents => contents ?? Array.Empty<ContainerInitialContent>();
         // 储物和角色归属都来自本体槽，副本直接绑定已恢复的槽位。
@@ -83,7 +84,6 @@ namespace RPG4.LoadoutTemplate
             if (containerItemDefinition != null && containerItemDefinition.ContainerType != containerType)
                 return Fail("容器定义与初始容器类别不匹配。", out error);
             string runtimeId = autoGenerateInstanceId ? containerId + "@" + Guid.NewGuid().ToString("N") : containerId;
-            emptyId = runtimeId + "/empty";
             ItemDisplayData bodyItem;
             if (kit != null) bodyItem = kit.Items[slot.slotId];
             else if (!CreateInitialBody(runtimeId, out bodyItem, out error)) return false;
@@ -95,9 +95,16 @@ namespace RPG4.LoadoutTemplate
             }
             // 角色侧统一校验完整物品，容器有独立标签规则时才补查一次。
             if (rule != slot.rule && !rule.Accepts(bodyItem, out error)) return false;
-            endpoint = new LoadoutSlotEndpoint(runtimeId + "/slot", rule, bodyItem,
-                () => this != null && isActiveAndEnabled, () => revision++, PublishChanged);
+            endpoint = CreateBody(runtimeId + "/slot", rule, bodyItem, runtimeId + "/empty");
             return true;
+        }
+
+        // 恢复库存时只重建绑定到当前实例的回调，保留储物与空槽标识。
+        internal LoadoutSlotEndpoint CreateBody(string id, LoadoutSlotRule rule, ItemDisplayData item, string empty)
+        {
+            emptyId = empty;
+            return new LoadoutSlotEndpoint(id, rule, item,
+                () => this != null && isActiveAndEnabled, () => revision++, PublishChanged);
         }
 
         private BackpackTag ContainerTag => new BackpackTag("GameItems.Equipment.Containers." + containerType);

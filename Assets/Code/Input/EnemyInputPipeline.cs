@@ -38,6 +38,17 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     internal float SightRange => sightRange;
     internal Vector3 PatrolStep(float elapsed) => Move(elapsed);
 
+    // 保存的是下一处目标，重新绑定时从实际脚下重新规划剩余路程。
+    internal int Waypoint
+    {
+        get => waypoint;
+        set
+        {
+            waypoint = patrolPoints is { Length: > 0 } ? Mathf.Clamp(value, 0, patrolPoints.Length - 1) : 0;
+            route?.Reset();
+        }
+    }
+
     private const float EyeHeight = 1.55f;
     private EnemyRoute route;
     private Player owner;

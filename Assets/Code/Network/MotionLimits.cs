@@ -78,10 +78,14 @@ internal sealed class MotionPath
     private readonly Collider[] overlaps = new Collider[1];
 
     internal MotionPath(CapsuleCollider capsule)
+        : this(capsule, capsule ? capsule.gameObject.scene.GetPhysicsScene() : default) { }
+
+    // 远方巡逻只借用模板的胶囊尺寸，物理查询始终发生在本局场景内。
+    internal MotionPath(CapsuleCollider capsule, PhysicsScene scene)
     {
         if (!capsule) return;
         Transform root = capsule.transform;
-        scene = root.gameObject.scene.GetPhysicsScene();
+        this.scene = scene;
         int characterLayers = LayerMask.GetMask("CharacterMotor", "CharacterHurtbox", "CharacterRagdoll");
         for (int layer = 0; layer < 32; layer++)
             if ((characterLayers & (1 << layer)) == 0 && !Physics.GetIgnoreLayerCollision(root.gameObject.layer, layer))
@@ -94,6 +98,16 @@ internal sealed class MotionPath
         bottom = center - Vector3.up * line;
         top = center + Vector3.up * line;
         radius = Mathf.Max(0.001f, size - 0.035f); // 留出脚底接触和沿墙滑动的求解误差。
+    }
+
+    // 导航网格的栅格高度可能略高于真实地面，落点沿竖直方向贴回可站立的地表。
+    internal bool TryFloor(Vector3 point, out Vector3 feet)
+    {
+        feet = point;
+        if (!scene.Raycast(point + Vector3.up * .4f, Vector3.down, out var hit, .8f, mask,
+            QueryTriggerInteraction.Ignore) || hit.normal.y <= .5f) return false;
+        feet = hit.point + Vector3.up * .01f;
+        return true;
     }
 
     internal bool Clear(Vector3 start, Vector3 end)

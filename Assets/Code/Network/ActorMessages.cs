@@ -24,17 +24,6 @@ internal struct HitReaction : NetworkMessage
     public float Strength;
 }
 
-// 状态在交接时可靠发送。倒下、卧地、起身由主机判定，各端沿阶段内的实际时间推进表现。
-internal struct ControlState
-{
-    public uint Version, Sequence;
-    public BodyStage Stage;
-    public bool Stagger, Dead, FaceDown, Low;
-    public float Elapsed, Duration;
-    public bool Full => Stage != BodyStage.Standing || Dead;
-    public bool Blocked => Full || Stagger;
-}
-
 internal struct ControlChange : NetworkMessage
 {
     public uint Id;

@@ -1,12 +1,49 @@
 using System;
+using System.Collections.Generic;
+using RPG4.Backpack.Equipment;
 using RPG4.LoadoutTemplate;
 using UnityEngine;
+
+// 随战场角色记录存活。首次建库消费出战清单，之后只接回本局已提交的库存。
+internal sealed class BattleLoadout
+{
+    private LoadoutKit kit;
+    private RoleLoadoutController.SuspendedLoadout stored;
+    private List<FirearmRuntime> cooldowns;
+    private bool attached;
+
+    internal BattleLoadout(LoadoutKit kit) => this.kit = kit;
+
+    internal void Attach(uint actorId, CharacterEquipment equipment)
+    {
+        if (attached) throw new InvalidOperationException("战场库存已经绑定。");
+        if (stored != null)
+        {
+            stored.Resume(equipment.Role, actorId);
+            equipment.ResumeCooldowns(cooldowns);
+            stored = null;
+            cooldowns = null;
+        }
+        else if (!equipment.Role.InitializeAuthority(actorId, out string error, kit))
+            throw new InvalidOperationException(error);
+        kit = null;
+        attached = true;
+    }
+
+    internal void Suspend(CharacterEquipment equipment)
+    {
+        cooldowns = equipment.CaptureCooldowns();
+        stored = equipment.Role.Suspend();
+        attached = false;
+    }
+}
 
 // 单机和主机共用的角色库存，统一管理开窗、拾取范围和本次开窗内的事务。
 internal sealed class BattleInventory : ILoadoutConnection, IDisposable
 {
     private const float SearchStep = .25f;
     private readonly Player player;
+    private readonly BattleLoadout loadout;
     private readonly InventoryGround ground;
     private readonly float range;
     private InventoryGround.Pile pile;
@@ -23,23 +60,34 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
     // 本机窗口直接订阅来源。无本机窗口时通知观察者，空来源表示强制关窗。
     internal event Action<string, LootSource> GroundChanged;
 
-    internal BattleInventory(Player player, LoadoutKit kit, InventoryGround ground)
+    internal BattleInventory(Player player, InventoryGround ground, BattleLoadout loadout)
     {
         this.player = player;
         this.ground = ground;
-        Role = RequireRole(player);
-        if (!Role.InitializeAuthority(player.ActorId, out string error, kit)) throw new InvalidOperationException(error);
+        this.loadout = loadout;
+        var equipment = RequireEquipment(player);
+        Role = equipment.Role;
+        loadout.Attach(player.ActorId, equipment);
         var backpack = player.GetComponent<LocalRoleBackpack>();
         range = backpack ? backpack.InteractionDistance : 3f;
-        if (player.IsLocal && backpack) backpack.Bind(Role, this);
+    }
+
+    internal bool CanSuspend => !disposed && !IsOpen && Role.CanSuspend;
+
+    internal void Suspend()
+    {
+        if (!CanSuspend) throw new InvalidOperationException("正在交互的库存不能休眠。");
+        loadout.Suspend(player.GetComponent<CharacterEquipment>());
     }
 
     // 角色装备和背包始终引用同一份库存。
-    internal static RoleLoadoutController RequireRole(Player actor)
+    internal static RoleLoadoutController RequireRole(Player actor) => RequireEquipment(actor).Role;
+
+    private static CharacterEquipment RequireEquipment(Player actor)
     {
         var equipment = actor.GetComponent<CharacterEquipment>();
         if (!equipment || !equipment.Role) throw new InvalidOperationException("对局角色缺少装备或库存。");
-        return equipment.Role;
+        return equipment;
     }
 
     internal static bool CanAccess(Player actor, RoleLoadoutController role) =>

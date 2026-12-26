@@ -18,14 +18,7 @@ internal struct CombatShotRequest : NetworkMessage
     public Vector3 Shoulder, Muzzle, Sight, Forward;
     public float ViewDelay;
     public CombatContact[] Pellets;
-}
-
-internal struct CombatContact
-{
-    public uint Target, MotionEpoch, First, Last;
-    public float Fraction;
-    public byte Region;
-    public Vector3 Point;
+    internal readonly ShotLine Line => new ShotLine(Shoulder, Muzzle, Sight, Forward);
 }
 
 // 在分配数组前应用弹药定义的上限。未命中只占一个空目标编号，数组下标就是弹丸编号。

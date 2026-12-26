@@ -141,11 +141,10 @@ public sealed class MatchSession : MonoBehaviour
         var mode = online?.Room.Mode ?? MatchMode.Offline;
         uint id = 1;
         uint Next() => online?.NextId() ?? ++id;
-        Action<Player> bind = online == null ? null : online.BindHost;
-        battle.SpawnHuman(online?.Room.Self ?? id, mode, true, Profile.Model, localKit, bind);
+        battle.SpawnHuman(online?.Room.Self ?? id, mode, true, Profile.Model, localKit);
         localKit = null;
         online?.PrepareFirstPlayers();
-        battle.SpawnEnemies(mode, Next, bind);
+        battle.SpawnEnemies(mode, Next);
     }
 
     // 联机会话提供房间和入场通知，大厅负责切图与页面过渡。
@@ -207,7 +206,7 @@ public sealed class MatchSession : MonoBehaviour
     internal void Ready(bool value) => online?.Ready(value);
     internal void SetMenuOpen(bool open)
     {
-        if (battle) battle.SetMenuOpen(open);
+        if (Local) Local.Input.SetMenuOpen(open);
     }
 
     internal void Notify(string text) => panel.Notify(text);
@@ -247,17 +246,16 @@ public sealed class MatchSession : MonoBehaviour
             Exit("大厅缺少有效的敌人预制体");
             return;
         }
+        int combat = BattleRange.CombatDistance(Profile.Role.ManifestCatalog);
+        float view = online?.Room.ViewDistance ?? Mathf.Max(BattleRange.DefaultView, combat);
         // 编辑器直接从战场启动时它已经是活动场景，重复设为活动场景会返回 false。
         if (!battle || (SceneManager.GetActiveScene() != scene && !SceneManager.SetActiveScene(scene)) ||
-            !battle.Initialize(lobby, enemy, Profile.Sensitivity, online?.IsServer ?? true))
+            !battle.Initialize(lobby, enemy, online == null || online.IsServer, combat, online) ||
+            !battle.OpenView(lobby, Profile.Sensitivity, view))
         {
             Exit("地图缺少可用的战场入口");
             return;
         }
-        // 房间可扩大观察范围，交互精度始终按本局所有武器的最大射程和提前量确定。
-        int combatDistance = ActorInterest.MinimumDistance(Profile.Role.ManifestCatalog);
-        battle.SetDistances(combatDistance,
-            online?.Room.ViewDistance ?? Mathf.Max(ActorInterest.DefaultDistance, combatDistance));
         if (online != null)
         {
             panel.Loading("正在等待玩家与装备就绪 " + Map, Leave);
@@ -314,6 +312,7 @@ public sealed class MatchSession : MonoBehaviour
     private void LateUpdate()
     {
         Profile.Flush();
+        if (battle && Phase == RoomPhase.Playing) battle.Publish();
         online?.Sample();
     }
 

@@ -22,8 +22,8 @@ internal sealed class RoomOptions : MonoBehaviour
         var selectedMode = editing ? room.Mode : MatchMode.Coop;
         bool late = !editing || room.AllowLate;
         int capacity = editing ? room.Limit : session.MaxPlayers;
-        int minimum = ActorInterest.MinimumDistance(session.Profile.Role.ManifestCatalog);
-        int distance = editing ? room.ViewDistance : Mathf.Max(ActorInterest.DefaultDistance, minimum);
+        int minimum = BattleRange.CombatDistance(session.Profile.Role.ManifestCatalog);
+        int distance = editing ? room.ViewDistance : Mathf.Max(BattleRange.DefaultView, minimum);
         // 只在提交时应用地图，取消编辑时沿用当前房间和成员的准备状态。
         var maps = MatchCatalog.Maps;
         int index = Mathf.Max(0, Array.FindIndex(maps, entry => entry.Scene == session.MapScene));
@@ -37,7 +37,7 @@ internal sealed class RoomOptions : MonoBehaviour
             refreshLate();
         });
         limit.Bind(() => capacity + " 人", d => capacity = Mathf.Clamp(capacity + d, 2, session.MaxPlayers));
-        viewDistance.Bind(() => distance + " m", d => distance = ActorInterest.ClampDistance(distance + d * 10, minimum));
+        viewDistance.Bind(() => distance + " m", d => distance = BattleRange.ClampView(distance + d * 10, minimum));
 
         return actions.Bind(() =>
         {

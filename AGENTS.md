@@ -9,9 +9,12 @@ SDC 是 Unity 第三人称射击项目。玩家和敌人共用角色行为、运
 | 任务 | 入口 |
 | --- | --- |
 | 接续开发、定位大厅与战场、排查联机问题 | [项目概览](Docs/Project.md) |
+| 修改整备存档、背包存取、地面拾取或武器改装 | [库存与武器构建](Docs/Inventory.md) |
+| 调整角色视距、网络订阅或 AI 休眠 | [战场角色局部加载](Docs/LocalLoading.md) |
 | 设计新系统、调整职责、精简公共能力、改变手感或重试已回退方案 | 先查[设计决策](Docs/Decisions.md)中的目标和取舍 |
 | 修改行为、开火或受击 | [角色行为与帧时序](Assets/Code/Behavior/README.md) |
 | 修改步态、Animator 或录像工具 | [角色动画与回放](Docs/Animation.md) |
+| 调整过肩视角、换肩、避障、准星或命中反馈 | [战斗镜头与准星](Docs/Camera.md) |
 | 脚本与事件、资源配置、素材导入 | [代码](Assets/Code/README.md) · [预制体与数据](Assets/PrefabsAndData/README.md) · [美术素材](Assets/Art/README.md) |
 
 ## 架构与精简

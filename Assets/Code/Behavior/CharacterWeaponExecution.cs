@@ -4,19 +4,24 @@ using RPG4.Backpack.Items;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-// 只有操作者预测端发送操作。命中列表只在本次 SendShot 调用期间有效。
+// 预测端在提交前确认连接状态，并上报换弹申请或取消。
 internal interface IFirearmRequests
 {
     bool CanRequest { get; }
     void SendReload(ItemId weapon, ulong request, bool cancel);
-    void SendShot(ulong request, in WeaponShot shot, in WeaponShotOrigin origin,
-        Ray sight, Vector3 forward, IReadOnlyList<BulletImpact> hits);
+}
+
+// 联机真人只提交本帧的本地接触，入口在角色入场时确定。候选列表仅在调用期间有效。
+internal interface ILocalShotSink
+{
+    BulletImpacts Resolve(ulong request, in WeaponShot shot, in WeaponShotOrigin reference,
+        in ShotLine line, IReadOnlyList<BulletImpact> hits);
 }
 
 // 本地或远端路径提供接触结果，并在主机实际结算后通知本发操作者。
 internal interface IShotPath
 {
-    BulletImpacts Resolve(CharacterHealth health, in WeaponShotOrigin origin, in WeaponShot shot);
+    BulletImpacts Resolve(in WeaponShotOrigin origin, in WeaponShot shot);
     void ConfirmHit(ShotOutcome outcome);
 }
 
@@ -98,8 +103,8 @@ internal sealed class CharacterWeaponExecution : IShotPath
         ClearPending();
         if (!view.TryGetShotSight(originalTrigger, out sight) || !token.IsRunning ||
             !AllowsAction(action) || sight.direction.sqrMagnitude < .99f) return false;
-        // 开火前固定武器定义与姿态。AI 即使已加载模型也使用逻辑射线；操作者沿真实枪口求候选。
-        if (actor.IsAuthority && (actor.IsBot || sync is PlayerSync))
+        // 扣弹前固定逻辑枪口。AI 直接从这里射击，联机真人的候选仍来自真实模型。
+        if (actor.IsBot || actor.IsAuthority && actor.LocalShots != null)
             checkOrigin = CombatBody.ShoulderPose(action, actor.InteractionPosition, actor.transform.eulerAngles.y, sight.direction);
         WeaponShotOrigin origin;
         if (actor.IsBot) origin = checkOrigin;
@@ -126,7 +131,7 @@ internal sealed class CharacterWeaponExecution : IShotPath
         if (!AllowsAction(gun) || origin.WeaponId != gun.ItemId ||
             !gun.TryCommit(equipment.FirearmInventory, Time.timeAsDouble, continued, report, out shot, out recoveryEnd))
             return false;
-        var impacts = path.Resolve(health, origin, shot);
+        var impacts = path.Resolve(origin, shot);
         var outcome = ShotOutcome.None;
         if (actor.IsAuthority)
         {
@@ -161,7 +166,7 @@ internal sealed class CharacterWeaponExecution : IShotPath
     void IShotPath.ConfirmHit(ShotOutcome outcome) => ShotFeedback.Publish(actor, outcome);
 
     // 主客机均先按本地骨骼取得候选，离线真人保留原精确结算。AI 只读逻辑身体。
-    BulletImpacts IShotPath.Resolve(CharacterHealth shooter, in WeaponShotOrigin origin, in WeaponShot shot)
+    BulletImpacts IShotPath.Resolve(in WeaponShotOrigin origin, in WeaponShot shot)
     {
         if (actor.IsBot)
         {
@@ -177,22 +182,16 @@ internal sealed class CharacterWeaponExecution : IShotPath
             return trace.FireAI(origin, sight, shot);
         }
 
-        var host = actor.IsAuthority ? sync as PlayerSync : null;
-        var hits = actor.IsAuthority && host == null ? null : predictedHits ??= new List<BulletImpact>(shot.PelletCount);
-        var scene = shooter.gameObject.scene.GetPhysicsScene();
+        var localShots = actor.LocalShots;
+        var hits = localShots == null ? null : predictedHits ??= new List<BulletImpact>(shot.PelletCount);
+        var scene = actor.gameObject.scene.GetPhysicsScene();
         emitter ??= new WeaponEmitter();
         try
         {
-            var impacts = emitter.Trace(scene, origin, sight, shooter.transform, shooter.Faction, shot, hits, out var forward);
-            if (host != null)
-            {
-                if (hits.Count == 0) return default;
-                var request = CombatNetwork.DescribeShot(host, shot, origin, sight, forward, hits);
-                return CombatHitValidator.Validate(host, shooter, checkOrigin, request, shot, 0d);
-            }
-            if (hits != null)
-                Requests.SendShot(equipment.FirearmInventory.RequestId, shot, origin, sight, forward, hits);
-            return impacts;
+            var impacts = emitter.Trace(scene, origin, sight, actor.transform, actor.Faction, shot, hits, out var forward);
+            if (localShots == null) return impacts;
+            var line = new ShotLine(origin.Shoulder, origin.Muzzle.position, sight.direction, forward);
+            return localShots.Resolve(equipment.FirearmInventory.RequestId, shot, checkOrigin, line, hits);
         }
         finally { hits?.Clear(); }
     }

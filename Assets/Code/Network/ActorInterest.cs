@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Mirror;
-using RPG4.Backpack.Items;
 using UnityEngine;
 using Seat = MatchRoom.Seat;
 
@@ -24,9 +23,8 @@ internal readonly struct ObservationWindow
 // 主机按连接维护公开副本。订阅消失只销毁接收端副本，不撤销角色、控制权或库存。
 internal sealed class ActorInterest
 {
-    internal const int DefaultDistance = 150;
     private const int Lead = 20;
-    internal static float OuterRadius(float viewDistance) => viewDistance + 2 * Lead;
+    internal static float PrefetchRadius(float viewDistance) => viewDistance + Lead;
     private const double DistantInterval = 1d / 8d;
     private readonly IReadOnlyList<Seat> seats;
     private readonly int combatDistance;
@@ -49,28 +47,16 @@ internal sealed class ActorInterest
         this.combatDistance = combatDistance;
     }
 
-    // 任何一方都可能换枪。按本局整备目录的最长射程提前恢复精度，不等首发命中后才提频。
-    internal static int MinimumDistance(ItemManifestCatalog catalog)
-    {
-        float range = 100f;
-        if (catalog)
-            foreach (var item in catalog.Manifests)
-                if (item && item.GetFragment<WeaponDefinitionFragment>() is { } weapon)
-                    range = Mathf.Max(range, weapon.Range);
-        return Mathf.CeilToInt(range) + Lead;
-    }
-
-    internal static int ClampDistance(int distance, int minimum) =>
-        Mathf.Clamp(distance, minimum, Mathf.Max(minimum, 500));
-
     // 首批、补入和战斗中的接近共用同一条建副本路径。本人在 Attach 末尾单独建立。
     internal void Refresh(Seat seat, PlayerSync sync)
     {
-        uint id = sync.Actor.ActorId;
-        // 尚未激活时刚体未初始化，出生点是唯一基线。本人同步一经建立便持续到断开。
-        float distanceSq = seat.Sync == sync ? 0f : (Position(seat.Sync) - Position(sync)).sqrMagnitude;
+        var record = sync.Actor.Record;
+        uint id = record.Id;
+        // 只读已发布的位置，摄像机、模型插值与布娃娃不能改变订阅范围。
+        var observer = seat.Sync.Actor.Record;
+        float distanceSq = (observer.Position - record.Position).sqrMagnitude;
         bool observed = seat.Observed.TryGetValue(id, out var subscription);
-        float radius = observed ? OuterRadius(sync.Session.Room.ViewDistance) : sync.Session.Room.ViewDistance + Lead;
+        float radius = observer.ObservationRadius + (observed ? Lead : 0f);
         if (distanceSq > radius * radius)
         {
             if (observed)
@@ -104,9 +90,6 @@ internal sealed class ActorInterest
         subscription.Nearby = near;
     }
 
-    private static Vector3 Position(PlayerSync sync) =>
-        sync.HasEntered ? sync.InteractionPosition : sync.Actor.transform.position;
-
     // 按退订顺序追加。过期项批量移除，无需为每个条目维护计时器。
     internal static void Expire(Seat seat)
     {
@@ -115,6 +98,20 @@ internal sealed class ActorInterest
         int count = 0;
         while (count < list.Count && list[count].Window.End <= cutoff) count++;
         if (count > 0) list.RemoveRange(0, count);
+    }
+
+    // 观察期与已退订的回查期都结束后，才允许释放实体和射击历史。
+    internal bool Retained(uint id)
+    {
+        var cutoff = Time.unscaledTimeAsDouble - MotionSync.ShotHistoryWindow;
+        for (int i = 0; i < seats.Count; i++)
+        {
+            var seat = seats[i];
+            if (seat.Observed.ContainsKey(id)) return true;
+            foreach (var retired in seat.Departed)
+                if (retired.Id == id && retired.Window.End > cutoff) return true;
+        }
+        return false;
     }
 
     internal void Forget(uint id)
