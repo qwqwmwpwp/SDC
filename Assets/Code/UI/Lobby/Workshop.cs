@@ -57,12 +57,13 @@ internal sealed class Workshop : MonoBehaviour
         }
     }
 
-    internal void Show(LobbyCanvas ui, LocalProfile profile, bool online, Action confirm, Action back)
+    internal void Show(LobbyCanvas ui, LocalProfile profile, bool online, Action confirm, Action back,
+        bool afterBattle = false)
     {
         page = 0;
         nickname.text = profile.Name;
         model.text = profile.Assets.ModelName(profile.Model);
-        prompt.text = online ? "返回房间" : "开始单机";
+        prompt.text = afterBattle ? "返回结算" : online ? "返回房间" : "选择地图";
         proceed.SetText(prompt.text);
         proceed.Click = confirmButton.Click = confirm;
         backButton.Click = back;

@@ -7,7 +7,7 @@ using UnityEngine.SceneManagement;
 
 // 大厅常驻，协调档案、菜单与地图生命周期。只有联机才建立连接与角色同步。
 [DisallowMultipleComponent, DefaultExecutionOrder(20)]
-public sealed class MatchSession : MonoBehaviour
+public sealed partial class MatchSession : MonoBehaviour
 {
     [SerializeField] private LobbyAssets lobby;
     [SerializeField] private LobbyCanvas lobbyCanvas;
@@ -18,7 +18,7 @@ public sealed class MatchSession : MonoBehaviour
     [SerializeField, Range(10, 50)] private int motionRate = 25;
 
     private static MatchSession active;
-    private readonly Dictionary<Guid, (Guid Key, bool Deployed)> returnKeys = new();
+    private readonly HashSet<Guid> returnKeys = new();
     private MatchPanel panel;
     private Battlefield battle;
     private MatchDiscovery discovery;
@@ -40,8 +40,8 @@ public sealed class MatchSession : MonoBehaviour
     internal ushort Port => online?.Port ?? MatchCatalog.DefaultPort;
     internal string MapScene => Room.Scene ?? defaultMap;
     internal string Map => MatchCatalog.MapName(MapScene);
-    internal bool HasKey(Guid room) => returnKeys.ContainsKey(room);
-    internal bool WasDeployed(Guid room) => returnKeys.TryGetValue(room, out var ticket) && ticket.Deployed;
+    internal bool HasKey(Guid room) => Profile.PendingRound == room || returnKeys.Contains(room);
+    internal bool WasDeployed(Guid room) => Profile.PendingRound == room;
 
     // 只有浏览和广播房间时才需要局域网发现。
     internal MatchDiscovery Discovery
@@ -95,7 +95,7 @@ public sealed class MatchSession : MonoBehaviour
     // 单机与房主共用开局入口。装备确认后再锁定首批席位，房间只投影当前进度。
     private void BeginRound()
     {
-        if (Phase != RoomPhase.Waiting || battleScene != null) return;
+        if (Phase != RoomPhase.Waiting || battleScene != null || returning || Profile.RaidPending) return;
         if (!Profile.PrepareLocalKit(out localKit, out var error)) { Notify(error); return; }
         SetPhase(RoomPhase.Loading);
         LoadMap();
@@ -123,6 +123,8 @@ public sealed class MatchSession : MonoBehaviour
             }
             if (Server?.WaitingForData == true) return;
             battle.ActivateInitial();
+            returnKeys.Clear();
+            Profile.BeginRaid(roundId, localId);
             online?.ReleaseInitial();
             SetPhase(RoomPhase.Playing);
             panel.EnterGame();
@@ -155,11 +157,12 @@ public sealed class MatchSession : MonoBehaviour
         online.RoomChanged += OnRoomChanged;
         online.Entered += panel.EnterGame;
         online.Notice += Notify;
+        ConnectRaid();
     }
 
     internal void Host(MatchMode mode, ushort port, int limit, bool late, string scene, int viewDistance)
     {
-        if (IsOnline || battleScene != null) return;
+        if (IsOnline || battleScene != null || returning || Profile.RaidPending) return;
         if (!MatchCatalog.Available(scene)) { Notify("所选地图不可用"); return; }
         try
         {
@@ -178,7 +181,7 @@ public sealed class MatchSession : MonoBehaviour
 
     internal void Join(string address, ushort port)
     {
-        if (IsOnline || battleScene != null) return;
+        if (IsOnline || battleScene != null || returning) return;
         panel.Connecting();
         try
         {
@@ -198,6 +201,7 @@ public sealed class MatchSession : MonoBehaviour
     private void OnRoomChanged(bool entered)
     {
         var room = Room;
+        if (HasResult || returning) return;
         if (!online.IsServer && room.Running && room.Prepared && battleScene == null) LoadMap();
         else if (entered) panel.Waiting();
         else panel.RoomChanged();
@@ -215,7 +219,7 @@ public sealed class MatchSession : MonoBehaviour
     private void LoadMap()
     {
         battleScene = MapScene;
-        panel.Loading("正在载入 " + Map, Leave);
+        panel.Loading("正在载入 " + Map, CancelEntry);
         Scene scene = SceneManager.GetSceneByName(battleScene);
         if (scene.isLoaded) { MapReady(scene); return; }
         try
@@ -230,8 +234,17 @@ public sealed class MatchSession : MonoBehaviour
             loading = null;
             var loaded = SceneManager.GetSceneByName(battleScene);
             // 取消时地图也会短暂激活，不能让两台相机和两个声音监听器同时工作。
-            if (loaded.isLoaded) lobbyCamera.SetActive(false);
-            if (!returning) MapReady(loaded);
+            if (!loaded.isLoaded) { if (!returning) Exit("地图载入失败"); return; }
+            if (returning) { lobbyCamera.SetActive(false); return; }
+            if (HasResult)
+            {
+                // 重连时可能先收到已结算结果，地图迟到后只关相机，等待离房时卸载。
+                var map = Battlefield.Find(loaded);
+                if (map && map.ViewCamera) map.ViewCamera.gameObject.SetActive(false);
+                return;
+            }
+            lobbyCamera.SetActive(false);
+            MapReady(loaded);
         };
     }
 
@@ -253,34 +266,46 @@ public sealed class MatchSession : MonoBehaviour
             !battle.Initialize(lobby, enemy, online == null || online.IsServer, combat, online) ||
             !battle.OpenView(lobby, Profile.Sensitivity, view))
         {
-            Exit("地图缺少可用的战场入口");
+            Exit("地图缺少战场入口或有效撤离点");
             return;
         }
+        BindRaid();
         if (online != null)
         {
-            panel.Loading("正在等待玩家与装备就绪 " + Map, Leave);
+            panel.Loading("正在等待玩家与装备就绪 " + Map, CancelEntry);
             online.MapReady(battle);
         }
         AdvanceRound();
     }
 
-    internal void Leave() => Exit(null);
+    // 取消连接和载图只用于尚未放行的入口。过期按钮不能中止已启用的战场。
+    internal void CancelEntry()
+    {
+        if (!HasResult && (!Local || !Local.isActiveAndEnabled)) Exit(null);
+    }
 
     // 先释放网络与角色，再撤场。载入操作不可取消，需等原操作完成后卸载同一张地图。
     private void Exit(string reason)
     {
         if (returning) return;
         returning = true;
-        bool online = IsOnline;
-        StopSession();
-        StartCoroutine(ReturnToLobby(online, reason));
+        if (HasResult && !panel.Visible) panel.Report();
+        StartCoroutine(ReturnToLobby(reason));
     }
 
-    private IEnumerator ReturnToLobby(bool online, string reason)
+    private IEnumerator ReturnToLobby(string reason)
     {
+        bool wasOnline = IsOnline;
+        if (Server != null && Phase is RoomPhase.Loading or RoomPhase.Synchronizing)
+        {
+            // 先发未放行回执，给可靠通道留出发送时间；取消期间不再推进首批。
+            online.NotifyClosure();
+            yield return new WaitForSecondsRealtime(.25f);
+        }
+        StopSession();
         if (battleScene != null)
         {
-            panel.Loading("正在返回大厅…");
+            if (!HasResult) panel.Loading("正在返回大厅…");
             if (loading != null) yield return loading;
             SceneManager.SetActiveScene(gameObject.scene);
             var scene = SceneManager.GetSceneByName(battleScene);
@@ -291,7 +316,9 @@ public sealed class MatchSession : MonoBehaviour
             lobbyCamera.SetActive(true);
         }
         returning = false;
-        if (online) panel.Browse();
+        if (HasResult) panel.EndBattle();
+        else if (Profile.RaidPending) panel.Recovery();
+        else if (wasOnline) panel.Browse();
         else panel.Home();
         if (!string.IsNullOrEmpty(reason)) Notify(reason);
     }
@@ -299,12 +326,16 @@ public sealed class MatchSession : MonoBehaviour
     // 页面操作可能同步关闭会话。取最新的连接和战场再推进。
     private void Update()
     {
+        if (returning) { if (HasResult) panel.Tick(); return; }
+        if (EndRoundIfReady()) return;
         if (online?.DisconnectReason is string reason)
         {
-            Exit(reason);
+            Exit(HasResult ? null : reason);
             return;
         }
         panel.Tick();
+        if (returning) return;
+        RaidInput();
         online?.Tick();
         AdvanceRound();
     }
@@ -312,13 +343,13 @@ public sealed class MatchSession : MonoBehaviour
     private void LateUpdate()
     {
         Profile.Flush();
-        if (battle && Phase == RoomPhase.Playing) battle.Publish();
-        online?.Sample();
     }
 
     // 先停止入站操作与网络订阅，再销毁游戏实体。席位凭据随大厅保留。
     private void StopSession()
     {
+        closedByHost = false;
+        watching = canWatch = false;
         if (discovery) discovery.Close();
         online?.Dispose();
         online = null;

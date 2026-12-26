@@ -5,6 +5,7 @@
 | 改动 | 入口 |
 | --- | --- |
 | 大厅、房间、切图与同步 | [UI/Lobby](UI/Lobby/) 组织页面，[Match](Match/) 负责对局与战场装配，[Network](Network/) 管理连接、房间和同步 |
+| 搜索、撤离与结算 | [InventoryGround](Inventory/InventoryGround.cs) 管物资来源，[ExtractionQueue](Match/ExtractionQueue.cs) 管名额和凭证，[BattleRound](Match/BattleRound.cs) 判定个人结果。[联机传输](Network/OnlineSession.Raid.cs)和[本机结算页](Match/MatchSession.Raid.cs)读取同一份战果 |
 | [局部加载](../../Docs/LocalLoading.md) | [BattleWorld](Match/BattleWorld.cs) 调度 AI 和实例，[ActorInterest](Network/ActorInterest.cs) 管理各席位的订阅，[BattleClient](Match/BattleClient.cs) 管理本机视图 |
 | 角色与输入 | [Player](Player.cs) 装配并调度角色，接入新功能先看[角色模块协作](#角色模块协作)和[输入源接入与替换](Behavior/README.md#输入源接入与替换) |
 | 战斗镜头与准星 | [镜头调参](../../Docs/Camera.md#调整镜头)与[命中反馈](../../Docs/Camera.md#准星与命中反馈)分开排查。枪管阻挡和伤害复核见[开火与换弹](Behavior/README.md#开火与换弹) |
@@ -33,6 +34,11 @@
 
 - 类型用 PascalCase，可挂载组件与文件同名。类型和方法上方用一句中文说明职责。源码文件接近或超过 500 行时，检查是否混入可独立变化的职责。拆分以减少依赖和重复为准，避免为凑行数增加转发。
 - 编辑器工具放对应功能的 `Editor` 目录。需要挂到运行对象的[回放采样时钟](Animation/AnimationStudyFrameClock.cs)放在目录外，用 `UNITY_EDITOR` 限定。跨目录移动先查 `.asmdef` 的归属和引用方向。
-- 从输入追到最终写入，合并重复判断和纯转发。先保留迁移数据，再移除旧入口、旧分支和失效标定，接入新实现后查残留引用。
 - 可独立变化的参数分开维护。共享标定在编辑期生成，运行时只维护角色自身状态。缓存要有失效与释放时机。
 - 评估精简效果或统计规模时，以实施前的工作区为基线，计入新增、删除和未跟踪文件。运行时与编辑器源码分开统计，资源和生成数据单列。区分调用次数、内存估算与实测耗时。
+
+## 删除与替换
+
+1. **划定范围。** 从入口追到最终写入，查清共用方和退出后仍要保留的状态。删除序列化字段或资源前，按字段名和 GUID 查预制体、变体、场景覆盖及旧档读取，先保留迁移所需数据。
+2. **解除引用后删除。** 先断开调用、订阅和资源绑定，再删除被替代的分支、重复状态及失效配置。删除 Unity 资产时一并移除对应 `.meta`，移动或改名则随资产保留。核对旧入口和残留引用后再接入新实现。
+3. **沿原路径复核。** 检查初始化、运行、退出和再次进入，确认同一结果只由一处写入。例如替换战场调度时，既要移除大厅的旧调用，也要保留没有本地 `BattleWorld` 的客机运动采样。

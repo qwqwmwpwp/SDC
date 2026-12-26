@@ -100,6 +100,7 @@ internal sealed class RoomBrowser : MonoBehaviour
     {
         if (!room.Compatible) return "版本不同";
         if (!MatchCatalog.Available(room.Scene)) return "缺少地图";
+        if (session.Profile.RaidPending) return session.Profile.PendingRound == room.Id ? null : "请先处理上一局";
         if (room.Count >= room.Limit) return "已满员";
         if (room.Running && !room.AllowLate && !session.HasKey(room.Id)) return "仅限重连";
         return null;

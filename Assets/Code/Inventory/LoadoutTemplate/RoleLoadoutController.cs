@@ -83,7 +83,17 @@ namespace RPG4.LoadoutTemplate
     public sealed partial class RoleLoadoutController : MonoBehaviour
     {
         internal event Action Unavailable;
-        internal event Action RulesChanged;
+        public event Action RulesChanged;
+
+        // 预占不改变格子版本。只把编号交给正在查看私人库存的本人，不向观察者公开物品。
+        public ulong[] CaptureReservations()
+        {
+            if (consumableReservations.Count == 0) return null;
+            var values = new ulong[consumableReservations.Count];
+            int i = 0;
+            foreach (var id in consumableReservations.Keys) values[i++] = id.Value;
+            return values;
+        }
         [SerializeField] private RoleSlotConfiguration[] slots = Array.Empty<RoleSlotConfiguration>();
         private readonly Dictionary<LoadoutSlotId, LoadoutSlotEndpoint> endpoints = new Dictionary<LoadoutSlotId, LoadoutSlotEndpoint>();
         private bool initialized;

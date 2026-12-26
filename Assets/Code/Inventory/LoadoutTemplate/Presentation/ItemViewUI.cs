@@ -80,12 +80,13 @@ namespace RPG4.LoadoutTemplate
             }
             RectTransform.sizeDelta = pixelSize;
             if (countLabel != null) countLabel.text = LoadoutArt.Amount(value);
-            // 首次绑定可能早于 Awake，先保留预制体的文字本色。旋转到单列时只写配件类别。
+            // 首次绑定可能早于 Awake，先保留预制体的文字本色。单列物品使用短标签。
             if (nameLabel != null)
             {
                 normalNameColor ??= nameLabel.color;
                 var tag = value?.ItemType ?? BackpackTag.Empty;
-                var (category, tint) = tag.MatchesTag(Rail) ? ("镜座", railLabelColor)
+                var (category, tint) = tag.Name == RoleLoadoutController.ExtractionPassType ? ("凭证", LoadoutArt.Amber)
+                    : tag.MatchesTag(Rail) ? ("镜座", railLabelColor)
                     : tag.MatchesTag(Optic) ? ("瞄具", opticLabelColor)
                     : (tag.MatchesTag(Muzzle) ? "枪口" : "", normalNameColor.Value);
                 nameLabel.text = value != null && value.Size.x >= 2 ? value.Name : category;

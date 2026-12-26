@@ -22,7 +22,7 @@ namespace RPG4.LoadoutTemplate
             new ConditionalWeakTable<object, EndpointIdentity>();
 
         private LoadoutRuleSnapshot(ContainerSnapshot source, IEnumerable<ItemDisplayData> items,
-            HashSet<BackpackContainerData> visited, object endpointIdentity = null)
+            HashSet<BackpackContainerData> visited, object endpointIdentity = null, ulong[] reserved = null)
         {
             Id = source.Id; Revision = source.Revision; Kind = source.Kind;
             EndpointToken = IdentityOf(endpointIdentity ?? source.EventSource ?? source);
@@ -32,7 +32,7 @@ namespace RPG4.LoadoutTemplate
             RejectContainers = source.RejectContainers; Rule = source.Rule == null ? null : source.Rule.CaptureRule();
             ValidCells = source.ValidCells ?? Array.Empty<Vector2Int>();
             var captured = new List<LoadoutRuleItem>();
-            foreach (ItemDisplayData item in items) captured.Add(LoadoutRuleItem.Capture(item, visited));
+            foreach (ItemDisplayData item in items) captured.Add(LoadoutRuleItem.Capture(item, visited, reserved));
             Items = captured.AsReadOnly();
             DependencySignature = BuildSignature();
         }
@@ -54,8 +54,8 @@ namespace RPG4.LoadoutTemplate
         public IReadOnlyList<LoadoutRuleItem> Items { get; }
         internal string DependencySignature { get; }
 
-        public static LoadoutRuleSnapshot Capture(ContainerSnapshot source) => source == null ? null
-            : new LoadoutRuleSnapshot(source, source.Items, new HashSet<BackpackContainerData>());
+        public static LoadoutRuleSnapshot Capture(ContainerSnapshot source, ulong[] reserved = null) => source == null ? null
+            : new LoadoutRuleSnapshot(source, source.Items, new HashSet<BackpackContainerData>(), reserved: reserved);
 
         internal static LoadoutRuleSnapshot Capture(ContainerSnapshot source, IEnumerable<ItemDisplayData> items) =>
             new LoadoutRuleSnapshot(source, items, new HashSet<BackpackContainerData>());
@@ -139,13 +139,15 @@ namespace RPG4.LoadoutTemplate
 
     public sealed class LoadoutRuleItem
     {
-        private LoadoutRuleItem(ItemDisplayData item, HashSet<BackpackContainerData> visited)
+        private LoadoutRuleItem(ItemDisplayData item, HashSet<BackpackContainerData> visited, ulong[] remote)
         {
             Id = item.Id; DefinitionId = item.DefinitionId; Count = item.Count; Origin = item.Origin;
             OriginalSize = item.OriginalSize; Rotated = item.Rotated; ContainerType = item.ContainerType;
             ItemType = item.ItemType; EquipmentType = item.EquipmentType;
             RuntimeValid = item.RuntimeItem == null;
-            bool reserved = LoadoutRuntimeItems.IsReserved(item.RuntimeItem);
+            // 远端编号仅用于本人本次窗口预览，不能写入本机档案和主机共用的预占表。
+            bool reserved = LoadoutRuntimeItems.IsReserved(item.RuntimeItem) ||
+                remote != null && Array.IndexOf(remote, item.RuntimeItemId) >= 0;
             var dependency = new StringBuilder();
             var runtimeIds = new List<ulong>();
             if (item.RuntimeItem != null)
@@ -188,7 +190,7 @@ namespace RPG4.LoadoutTemplate
                     LoadoutRuleSnapshot.Append(dependency, item.Storage.Items.Count);
                     foreach (ItemDisplayData child in item.Storage.Items)
                     {
-                        LoadoutRuleItem captured = Capture(child, visited);
+                        LoadoutRuleItem captured = Capture(child, visited, remote);
                         contents.Add(captured);
                         reserved |= captured != null && captured.Reserved;
                         storageValid &= captured != null && captured.StorageValid;
@@ -236,8 +238,8 @@ namespace RPG4.LoadoutTemplate
         internal string RuntimeSignature { get; }
         internal string StorageSignature { get; }
         internal string DependencySignature { get; }
-        internal static LoadoutRuleItem Capture(ItemDisplayData item, HashSet<BackpackContainerData> visited) =>
-            item == null ? null : new LoadoutRuleItem(item, visited);
+        internal static LoadoutRuleItem Capture(ItemDisplayData item, HashSet<BackpackContainerData> visited, ulong[] remote = null) =>
+            item == null ? null : new LoadoutRuleItem(item, visited, remote);
         internal LoadoutRuleItem At(Vector2Int origin, bool? rotated = null) =>
             new LoadoutRuleItem(this, origin, rotated ?? Rotated);
         private string BuildSignature()

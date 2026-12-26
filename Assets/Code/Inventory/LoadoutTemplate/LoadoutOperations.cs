@@ -47,8 +47,11 @@ namespace RPG4.LoadoutTemplate
                 return Fail(LoadoutResultCode.ItemReserved, "物品或容器内的消耗品正被使用动作占用。", out failure);
             if (intent.IsSwap && (previous == null || previous.Origin != intent.TargetItemOrigin || SameId(previous.Id, moving.Id)))
                 return Fail(LoadoutResultCode.ItemUnavailable, "交换目标已改变。", out failure);
-            if (target.WithdrawalOnly && !same) return Fail(LoadoutResultCode.AccessDenied, "暂不允许向战利品源放入或交换物品。", out failure);
+            if (target.WithdrawalOnly) return Fail(LoadoutResultCode.AccessDenied, "此处只能拾取，丢弃请切换到附近地面。", out failure);
             if (!same && source.WithdrawalOnly && intent.IsSwap) return Fail(LoadoutResultCode.AccessDenied, "拾取战利品需要空目标，不能交换。", out failure);
+            if (target.IsGround && moving.ContainerType is ContainerKind.SafeBox or ContainerKind.Pocket ||
+                source.IsGround && previous?.ContainerType is ContainerKind.SafeBox or ContainerKind.Pocket)
+                return Fail(LoadoutResultCode.AccessDenied, "口袋和保险箱本体不能丢弃。", out failure);
             if (target.IsWarehouse && !CanEnterWarehouse(source, moving.Id, out failure)) return false;
             if (source.IsWarehouse && previous != null && !CanEnterWarehouse(target, previous.Id, out failure)) return false;
             // 地面本体只能和角色装备槽交接，不能把它再次丢到同一堆，或拿散物换整包。

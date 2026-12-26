@@ -51,14 +51,6 @@ public sealed class LocalRoleBackpack : MonoBehaviour
     // 在角色帧结束时合并更新当前窗口的物品显示。
     private void LateUpdate() => window?.Refresh();
 
-    // 向当前本机会话提交拾取来源与交互距离。
-    public bool OpenLoot(LootSource source, Transform anchor, out string error)
-    {
-        if (window != null) return window.OpenLoot(source, transform, anchor, interactionDistance, out error);
-        error = "本地背包不可用。";
-        return false;
-    }
-
     // 停用时终止本次交互并释放本地事件。
     private void OnDisable()
     {

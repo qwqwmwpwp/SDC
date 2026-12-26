@@ -34,6 +34,7 @@ MonoBehaviour:
   - GameItems.Attachments.Muzzle.Basic
   - GameItems.Attachments.Optic.LowMagnification
   - GameItems.Attachments.Optic.Mount.Basic
+  - GameItems.Consumables.ExtractionPass
   - GameItems.Consumables.Potions.Red.Small
   - GameItems.Craftables.FireFernFruit
   - GameItems.Equipment.Armors

@@ -1,5 +1,6 @@
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace RPG4.LoadoutTemplate
@@ -7,7 +8,7 @@ namespace RPG4.LoadoutTemplate
     /// <summary>根据窗口快照显示容器本体、有效格和物品。</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(RectTransform))]
-    public sealed class ContainerUI : MonoBehaviour
+    public sealed class ContainerUI : MonoBehaviour, IPointerClickHandler
     {
         [Header("容器身份")]
         [SerializeField] private ContainerKind containerType = ContainerKind.ChestRig;
@@ -38,6 +39,8 @@ namespace RPG4.LoadoutTemplate
         private ContainerDisplayProjection projection = ContainerDisplayProjection.Empty;
         private Color? normalHeaderColor;
         private LoadoutWindowSession session;
+        private string groundInstructions;
+        private bool canCycle;
 
         public ContainerKind ContainerType => containerType;
         internal string StorageTitle { get; set; }
@@ -157,6 +160,24 @@ namespace RPG4.LoadoutTemplate
                 : TitleFor(state.Kind);
             capacity.text = $"{projection.OccupiedCount} / {state.ValidCells.Count}";
             groundHint.SetActive(loot && !state.WithdrawalOnly);
+        }
+
+        // 复用第一栏标题中央的地面提示，名称、容量和容器类型仍由本栏数据决定。
+        internal void ShowNavigation(LootPage page)
+        {
+            canCycle = page.Count > 1;
+            var hint = groundHint.GetComponent<TMP_Text>();
+            if (!hint) return;
+            groundInstructions ??= hint.text;
+            hint.text = canCycle ? $"[Q]  {page.Label}  {page.Index + 1}/{page.Count}  [E]" : groundInstructions;
+            groundHint.SetActive(canCycle || page.Count == 1 && Snapshot?.Rules.IsGroundGrid == true);
+        }
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (!canCycle || eventData.pointerPressRaycast.gameObject != headerBackground.gameObject) return;
+            if (eventData.button is PointerEventData.InputButton.Left or PointerEventData.InputButton.Right)
+                GetComponentInParent<LoadoutWindowUI>()?.CycleLoot(eventData.button == PointerEventData.InputButton.Left);
         }
 
         /// <summary>恢复当前快照中的位置；已被新快照移除的物品不会重新生成。</summary>

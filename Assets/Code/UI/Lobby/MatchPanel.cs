@@ -79,7 +79,7 @@ internal sealed class MatchPanel : IDisposable
 
     internal void Connecting()
     {
-        Open(ui.connect, cancel: session.Leave);
+        Open(ui.connect, cancel: session.CancelEntry);
         ui.connect.Show(null, null, back);
     }
 
@@ -91,6 +91,7 @@ internal sealed class MatchPanel : IDisposable
 
     private void Configure(bool editing)
     {
+        if (session.Profile.RaidPending) { Recovery(); return; }
         Open(ui.create, cancel: editing ? Waiting : Home);
         confirm = ui.create.Show(session, ui, editing, back);
     }
@@ -111,7 +112,7 @@ internal sealed class MatchPanel : IDisposable
     {
         bool host = session.Server != null;
         Confirm(host ? "解散房间" : "离开房间", host ? "其他玩家将返回联机大厅。" : "确定退出当前房间？",
-            session.Leave, Waiting);
+            session.CancelEntry, Waiting);
     }
 
     private void Kick(RoomMember member)
@@ -127,11 +128,71 @@ internal sealed class MatchPanel : IDisposable
 
     private void Equipment()
     {
+        if (session.Profile.RaidPending) { Recovery(); return; }
         bool online = session.IsOnline;
         // 即使上一条准备还在途中，也按可靠通道顺序撤销它。
         if (online && session.Server == null) session.Ready(false);
-        Open(ui.workshop, online ? ReturnToRoom : session.Solo, online ? ReturnToRoom : Home);
-        ui.workshop.Show(ui, session.Profile, online, confirm, back);
+        Open(ui.workshop, online ? ReturnToRoom : ChooseMap, online ? ReturnToRoom : Home);
+        ShowWorkshop(online, false);
+    }
+
+    // 上一次窗口已经关闭。只在绑定新窗口之前领取，避免旧窗口继续操作被替换的整备库存。
+    private void ShowWorkshop(bool online, bool afterBattle)
+    {
+        var profile = session.Profile;
+        var note = profile.PendingItems > 0 ? profile.ClaimItems() : null;
+        ui.workshop.Show(ui, profile, online, confirm, back, afterBattle);
+        if (!string.IsNullOrEmpty(note)) Notify(note);
+    }
+
+    private void ChooseMap()
+    {
+        Open(ui.pause, session.Solo, Equipment);
+        ui.pause.Show("单机行动    ·    阵亡或超时仅保留保险箱    ·    Esc 返回整备",
+            confirm, () => { session.CycleMap(); ChooseMap(); }, "选择地图", "切换地图", "进入" + session.Map);
+    }
+
+    // 掉线后优先允许接回原角色。显式结束恢复流程才解锁出战前的整备。
+    internal void Recovery()
+    {
+        Open(ui.confirm, Browse, ConfirmRecovery);
+        ui.confirm.Show("可以重连原房间。若主机已关闭，可恢复出战前装备，放弃本局未结算的收获。",
+            confirm, back, "等待重连", "恢复整备", "查找房间");
+    }
+
+    private void ConfirmRecovery() => Confirm("恢复整备", "放弃等待原对局的结算结果？此操作无法撤销。",
+        () => { session.Profile.AbortRaid(); Home(); }, Recovery);
+
+    internal void Report()
+    {
+        Open(ui.pause, AfterBattle, session.DismissResult);
+        ui.pause.Show(session.ResultDetail, confirm, session.CanWatch ? session.Watch : session.CanReturn ? back : null,
+            session.ResultTitle, session.CanWatch ? "观战队友" : session.IsOnline ? "离开房间" : "返回首页", "返回整备");
+    }
+
+    internal void RefreshReport()
+    {
+        if (page == ui.pause && session.HasResult) Report();
+    }
+
+    internal bool EnterObservation()
+    {
+        if (page != ui.pause || !session.HasResult) return false;
+        EnterGame();
+        return true;
+    }
+
+    internal void EndBattle()
+    {
+        if (page != ui.workshop) Report();
+        else Notify("本局已结束，可以在结算页返回首页。");
+    }
+
+    // 保持当前地图模拟，整备动作不向房间发准备消息。
+    private void AfterBattle()
+    {
+        Open(ui.workshop, Report, Report);
+        ShowWorkshop(false, true);
     }
 
     private void ReturnToRoom()
@@ -151,17 +212,14 @@ internal sealed class MatchPanel : IDisposable
     {
         Open(ui.pause, EnterGame, EnterGame);
         string info = !session.IsOnline ? "单机游戏" : ModeName(session.Room.Mode) + "    ·    对局仍在进行";
-        string leave = session.Server != null ? "结束房间" : "退出对局";
-        ui.pause.Show(info, EnterGame, () =>
-            Confirm(leave, session.Server != null ? "确定结束所有玩家的对局？" :
-                session.IsOnline ? "离线角色仍可能受伤。重连可接回未被替换的角色。" : "确定结束本次单机对局？", session.Leave, Pause),
-            cancelText: leave);
+        ui.pause.Show(info, EnterGame, () => Confirm("放弃行动", "放弃后只保留保险箱及箱内物品，确定离场？",
+            () => session.SendAction(RaidAction.Abandon), Pause), "游戏菜单", "放弃行动", "继续游戏");
     }
 
     private void Confirm(string titleText, string message, Action yes, Action no)
     {
         Open(ui.confirm, yes, no);
-        ui.confirm.Show(message, yes, no, titleText);
+        ui.confirm.Show(message, yes, no, titleText, "取消", "确认");
     }
 
     internal static string ModeName(MatchMode mode) => mode switch
@@ -181,6 +239,7 @@ internal sealed class MatchPanel : IDisposable
         {
             if (k != null && (k.escapeKey.wasPressedThisFrame || k.f6Key.wasPressedThisFrame))
             {
+                if (session.EndObservation()) return;
                 if (session.BattleUI && session.BattleUI.TryCloseBackpack(k.escapeKey.wasPressedThisFrame)) return;
                 Pause();
             }

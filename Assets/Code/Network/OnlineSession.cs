@@ -7,17 +7,18 @@ using Seat = MatchRoom.Seat;
 using UnityEngine;
 
 // 一次主机或客机连接独享的状态。房间在载图期间保留，断线只解除席位与同步对象的关联。
-internal sealed class OnlineSession : IDisposable, IBattleReplication
+internal sealed partial class OnlineSession : IDisposable, IBattleReplication
 {
-    internal const int Protocol = 9;
+    internal const int Protocol = 11;
     private const double SyncTimeout = 30d;
     internal const double JoinTimeout = 12d;
     private readonly Dictionary<uint, PlayerSync> actors = new();
-    private readonly Dictionary<Guid, (Guid Key, bool Deployed)> returnKeys;
+    private readonly HashSet<Guid> returnKeys;
+    private Guid offeredRoom;
+    private byte[] preparedEquipment;
     private readonly bool background;
     private readonly double sampleInterval;
     private readonly KcpTransport transport;
-    private Guid seatKey;
     private uint nextId;
     private double nextSample, joinDeadline;
     private Battlefield battle;
@@ -28,7 +29,8 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
     internal ushort Port => transport.Port;
     internal MatchRoom Server { get; private set; }
     internal RoomState Room { get; private set; }
-    internal PlayerSync Local => Find(Room.Self);
+    // 观战者再次看到自己的尸体时，它也是普通公开副本。
+    internal PlayerSync Local => settledClient ? null : Find(Room.Self);
     internal string DisconnectReason { get; private set; }
     internal bool CanPlay => IsServer ? Room.Phase == RoomPhase.Playing : released;
     internal event Action StartRequested;
@@ -37,7 +39,7 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
     internal event Action<string> Notice;
 
     // 会话独占传输层，退出时还原后台运行设置。
-    internal OnlineSession(GameObject host, LocalProfile profile, Dictionary<Guid, (Guid Key, bool Deployed)> keys,
+    internal OnlineSession(GameObject host, LocalProfile profile, HashSet<Guid> keys,
         bool server, ushort port, int motionRate)
     {
         Profile = profile;
@@ -62,6 +64,7 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
         ActorMessages.RegisterServer(Server);
         InventoryNetwork.RegisterServer(Server);
         CombatNetwork.RegisterServer(Server);
+        RegisterRaidServer();
         discovery.Advertise(this, transport);
     }
 
@@ -72,7 +75,7 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
         NetworkClient.OnConnectedEvent += Connected;
         NetworkClient.OnDisconnectedEvent += () => DisconnectReason ??= "连接已断开";
         NetworkClient.OnErrorEvent += (error, _) => DisconnectReason ??= "连接失败  " + error;
-        NetworkClient.RegisterHandler<JoinDenied>(m => DisconnectReason = m.Reason);
+        NetworkClient.RegisterHandler<JoinDenied>(Denied);
         NetworkClient.RegisterHandler<RoomOffer>(RequestSeat);
         NetworkClient.RegisterHandler<RoomState>(SetRoom);
         NetworkClient.RegisterHandler<RoomNotice>(m => Notify(m.Text));
@@ -82,6 +85,7 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
         ActorMessages.RegisterClient(this);
         InventoryNetwork.RegisterClient(this);
         CombatNetwork.RegisterClient(this);
+        RegisterRaidClient();
         NetworkClient.Connect(address);
     }
 
@@ -98,25 +102,69 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
         NetworkClient.Send(new JoinMatch { Version = Protocol });
     }
 
-    // 用房间标识找回原席位，新房间生成独立凭据。
+    // 档案标识用于阻止同一人重复出战。恢复控制还需要原来的出战编号。
     private void RequestSeat(RoomOffer offer)
     {
-        seatKey = returnKeys.TryGetValue(offer.Room, out var ticket) ? ticket.Key : Guid.NewGuid();
-        NetworkClient.Send(new JoinSeat { Key = seatKey, Name = Profile.Name, Model = Profile.Model });
+        offeredRoom = offer.Room;
+        if (Profile.RaidPending && Profile.PendingRound != offer.Room)
+        {
+            DisconnectReason = "上一局尚未结算，请先重连或处理未完成的出战";
+            return;
+        }
+        if (Profile.Aborted(offer.Room))
+        {
+            DisconnectReason = "已放弃恢复本局，不能重复入场";
+            return;
+        }
+        NetworkClient.Send(new JoinSeat
+        {
+            Key = Profile.PlayerKey, Name = Profile.Name, Model = Profile.Model,
+            Resume = Profile.PendingActor
+        });
     }
 
-    // 入座就保留凭据，避免房主已开局而本机尚未收到载图通知就断线。进场记录只供列表提示。
+    // 等候区已有房号；补入失败或原席位被回收时也可能尚未收到 RoomState。
+    private void Denied(JoinDenied message)
+    {
+        if (!released && !settledClient && message.Unreleased != 0 && message.Room == offeredRoom &&
+            (Room.Id == Guid.Empty || Room.Id == message.Room && Room.Self == message.Unreleased))
+        {
+            Profile.CancelEntry(message.Room, message.Unreleased);
+            returnKeys.Remove(message.Room);
+        }
+        DisconnectReason = message.Reason;
+    }
+
+    // 收到载图通知就锁住这次出战。此时断线仍可恢复主机保留的清单，普通房间成员不锁档。
     internal void SetRoom(RoomState state)
     {
+        if (ended) return;
         bool entered = !IsServer && Room.Self == 0;
         Room = state;
         if (!IsServer)
         {
-            returnKeys[state.Id] = (seatKey, state.Running && state.Prepared);
+            returnKeys.Add(state.Id);
             if (!MatchCatalog.Available(state.Scene))
             {
                 DisconnectReason = "本机缺少房间指定的地图";
                 return;
+            }
+            if (state.Running && state.Prepared && !settledClient)
+            {
+                // 主机可能先锁定首批，随后才收到取消准备。此时本机可能已经打开整备并修改库存。
+                if (!Profile.RaidPending && (preparedEquipment == null ||
+                    !Profile.TryGetEquipment(out var current, out _) || !ReferenceEquals(preparedEquipment, current)))
+                {
+                    DisconnectReason = "准备状态或装备已变更，请重新加入房间整备";
+                    return;
+                }
+                Profile.BeginRaid(state.Id, state.Self);
+                if (Profile.PendingRound != state.Id || Profile.PendingActor != state.Self)
+                {
+                    DisconnectReason = "原出战编号不匹配，已保留本机装备";
+                    return;
+                }
+                preparedEquipment = null;
             }
         }
         RoomChanged?.Invoke(entered);
@@ -128,6 +176,7 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
         if (IsServer || Room.Self == 0 || battle || Room.Running && Room.Prepared) return;
         byte[] data = null;
         if (value && !Profile.TryGetEquipment(out data, out string error)) { Notify(error); return; }
+        preparedEquipment = data;
         NetworkClient.Send(new PrepareSeat { Revision = Room.Revision, Model = Profile.Model, Equipment = data });
     }
 
@@ -211,28 +260,38 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
     // 迟入者只接收已放行实体和本人，不提前暴露其他尚未确认的补入者。
     private void Attach(Seat seat)
     {
-        if (!seat.Initial) PreparePlayer(seat);
+        if (!seat.Initial)
+        {
+            if (!Server.ContinueOrRevoke(seat)) return;
+            PreparePlayer(seat);
+        }
         seat.Step = Entry.Syncing;
         if (!seat.Initial) battle.World.PrepareObservation();
         seat.EntryDeadline = Time.realtimeSinceStartupAsDouble + SyncTimeout;
         RefreshNearby(seat);
-        Server.Interest.Refresh(seat, seat.Sync);
+        Server.Interest.Refresh(seat, seat.Sync, seat.Sync.Actor.Record.Position);
         NetworkServer.SetClientReady(seat.Peer);
     }
 
     private void RefreshNearby(Seat seat)
     {
         ActorInterest.Expire(seat);
+        if (!ObservationCenter(seat, out var center))
+        {
+            Server.Interest.Stop(seat);
+            return;
+        }
         foreach (var sync in actors.Values)
             if (sync != seat.Sync && (seat.Initial || sync.HasEntered))
-                Server.Interest.Refresh(seat, sync);
+                Server.Interest.Refresh(seat, sync, center);
     }
 
     private void RefreshObservers()
     {
         var seats = Server.Seats;
         for (int i = 0; i < seats.Count; ++i)
-            if (seats[i].Receiving && seats[i].Peer?.isReady == true) RefreshNearby(seats[i]);
+            if ((seats[i].Receiving || seats[i].Step == Entry.Settled) && seats[i].Peer?.isReady == true)
+                RefreshNearby(seats[i]);
     }
 
     // 新角色保持停用，双方从同一出生位置启动。正在模拟的角色才有运动、生命和控制快照。
@@ -273,7 +332,7 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
     // 可靠通道保证本人快照排在其余初始包后。只有完整私有库存应用成功才确认。
     internal void InventoryReady(Player actor)
     {
-        if (IsServer || released || Local?.Actor != actor || !NetworkClient.isConnected) return;
+        if (IsServer || released || settledClient || Local?.Actor != actor || !NetworkClient.isConnected) return;
         NetworkClient.Send(new InventoryConfirmed { Room = Room.Id, Revision = Room.Revision, Actor = actor.ActorId });
     }
 
@@ -289,6 +348,7 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
 
         var sync = seat.Sync;
         bool reconnect = sync.HasEntered;
+        if (!reconnect && !Server.ContinueOrRevoke(seat)) return;
         if (!reconnect) battle.ActivateLate(sync.Actor);
         battle.World.PrepareObservation();
         // 迟入者在激活时重新选点。按最终位置向双方补齐附近副本，再放行本人。
@@ -309,7 +369,7 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
     }
 
     // 放行后库存归本局实体，断线不再重建清单。
-    private static void Release(Seat seat)
+    private void Release(Seat seat)
     {
         seat.Step = Entry.Playing;
         seat.Kit = null;
@@ -317,13 +377,19 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
         {
             Actor = seat.Id, Initial = seat.Initial, Position = seat.Sync.Actor.transform.position
         });
+        if (seat.Exclusions != null) SendExclusion(seat.Id, seat.Exclusions);
         seat.Initial = false;
     }
 
     // 首批一起激活，补入者只启用本人，重连沿用已有实体。
     private void Enter(EnterBattle message)
     {
-        if (released || Local == null || Local.Actor.ActorId != message.Actor) return;
+        if (released || settledClient || Local == null || Local.Actor.ActorId != message.Actor) return;
+        if (Profile.PendingRound != Room.Id || Profile.PendingActor != message.Actor)
+        {
+            DisconnectReason = "当前档案与入场记录不匹配";
+            return;
+        }
         if (message.Initial) battle.ActivateInitial();
         else if (!Local.HasEntered)
         {
@@ -352,7 +418,7 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
     // 回收离场者的同步与场景实体。
     internal void Remove(PlayerSync sync)
     {
-        if (sync == null || sync == Local) return;
+        if (sync == null || IsServer && sync == Local) return;
         if (IsServer) battle.World.Remove(sync.Actor);
         else if (actors.Remove(sync.Actor.ActorId))
         {
@@ -376,7 +442,10 @@ internal sealed class OnlineSession : IDisposable, IBattleReplication
         double now = Time.unscaledTimeAsDouble;
         if (now < nextSample) return;
         nextSample = Math.Max(now, nextSample + sampleInterval);
-        if (!IsServer) ActorMessages.Upload(Local);
+        if (!IsServer)
+        {
+            if (Local != null) ActorMessages.Upload(Local);
+        }
         else if (Server.HasObservers)
         {
             RefreshObservers();

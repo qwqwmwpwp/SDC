@@ -29,7 +29,7 @@
 | [ShoulderCameraRig.LateUpdate](../Camera/ShoulderCameraRig.cs)（−4） | 刷新[准星、受阻和命中标记](../../../Docs/Camera.md#准星与命中反馈)。晚入场、菜单接管或死亡等未求值的帧在此补刷镜头。同一帧只推进一次换肩、开镜和后坐恢复。 |
 | [CharacterPlanPhase](CharacterPlanPhase.cs)（+1） | 所有角色完成上述提交后，`FinishFrame` 用合并输入和待处理冲击规划下一轮。死亡、强制控制或未完成提交时跳过普通规划。 |
 | 背包（+5）与武器 HUD（+10） | 读取提交后的库存与[战斗状态](CharacterCombatStatus.cs)。 |
-| [MatchSession.LateUpdate](../Match/MatchSession.cs)（+20） | 单机或主机先发布活动角色状态，再检查 AI 是否需要唤醒或回收。联机随后按采样节拍上传本机运动或向订阅者发送更新。 |
+| [Battlefield.LateUpdate](../Match/Battlefield.cs)（+20） | 单机或主机发布角色状态、处理 AI 遗物，再由 [BattleRound](../Match/BattleRound.cs) 判定个人结果。同帧致死优先于撤离。对局继续时再调度 AI。联机各端经 `FramePublished` 采样，客机无需本地战场权威记录。 |
 
 **简化巡逻例外。** [战场](../../../Docs/LocalLoading.md#巡逻与休眠)给出巡逻方向后，`Player.Update` 复用移动行为，有模型时继续提交动画。帧末更新观察点后跳过武器提交和下一轮规划。出现待交接冲击或武器操作时退出简化路径。
 
@@ -58,7 +58,7 @@
 | 普通受击，低于 30 | 保留移动、抵肩、待发射击及换弹进度。交接时仅传[局部反应](BodyProgress.cs)，不占行为槽位。 |
 | [硬直](InjuryBehavior.cs)，达到 30 且低于 40 | 当帧撤销尚未提交的武器操作，交接时占上身 0.25 秒，下身仍可移动。击倒可抢占，普通武器动作不能抢占。再次硬直延长截止时间。 |
 | [击倒](KnockdownBehavior.cs)，达到 40 | 当帧撤销待提交操作，接管全身时清除硬直和局部反应。运动目标归零，由固定步制动。卧地至少 1.2 秒，站姿空间足够才起身。期间再受非致死伤害不重播倒下。 |
-| 致死 | 立即撤销武器操作，记录速度与支撑，停用移动胶囊。下次更新由 [DeathBehavior](DeathBehavior.cs) 接管。有模型时按[死亡起势](../Animation/FullBody/DeathAnimation.cs)的释放条件交出骨骼。 |
+| 致死 | 立即撤销武器操作，记录速度与支撑，停用移动胶囊。个人结算无需等待下次更新的 [DeathBehavior](DeathBehavior.cs) 或[死亡起势](../Animation/FullBody/DeathAnimation.cs)交出骨骼。[InterceptLethal](CharacterHealth.cs) 仅预留致死拦截入口，当前没有队友救援。 |
 
 [局部反应强度](BodyProgress.cs)为 `min(1, √(单发扣血量 / 30))`。这里的 30 是独立的动作幅度标尺。调整硬直门槛或将 `staggerSeconds` 设为零都不会改变这条曲线。选片与混合见[局部受击](../../../Docs/Animation.md#局部受击)，取舍见[受击与死亡](../../../Docs/Decisions.md#受击与死亡)。
 

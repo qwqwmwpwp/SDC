@@ -35,7 +35,11 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
             Role = authority.Role;
             inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(
                 LoadoutChannels.Committed, Role, this, OnCommit);
-            if (!Actor.IsLocal && !Actor.IsBot) authority.GroundChanged += SendGround;
+            if (!Actor.IsLocal && !Actor.IsBot)
+            {
+                authority.GroundChanged += SendGround;
+                Role.RulesChanged += authority.PublishGround;
+            }
             return;
         }
 
@@ -153,6 +157,15 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
             NetworkClient.Send(new InventoryTransferRequest(Actor.ActorId, session, intent));
     }
 
+    public void CycleLoot(string session, string source, bool forward)
+    {
+        if (CanSend && session == clientWindow)
+            NetworkClient.Send(new InventoryCycleRequest
+            {
+                Actor = Actor.ActorId, Session = session, Source = source, Forward = forward
+            });
+    }
+
     // 原操作者离线后，新连接从自己的首个请求重新计数。
     internal void OwnerLeft()
     {
@@ -188,12 +201,13 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
     }
 
     // 只向当前操作者公开附近地面物品。
-    private void SendGround(string session, LootSource source)
+    private void SendGround(string session, LootSource source, LootPage page)
     {
         sync.Owner?.Send(new InventoryGroundMessage
         {
             Actor = Actor.ActorId, Session = session, Closed = source == null,
-            Ground = source == null ? default : GroundLootValue.Capture(source)
+            Ground = source == null ? default : GroundLootValue.Capture(source), Page = page,
+            Reserved = source == null ? null : Role.CaptureReservations()
         });
     }
 
@@ -202,7 +216,7 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
     {
         if (clientWindow != message.Session || window == null) return;
         if (message.Closed) CloseWindow();
-        else window.SetGround(clientWindow, Role.RestoreGround(message.Ground));
+        else window.SetGround(clientWindow, Role.RestoreGround(message.Ground), message.Page, message.Reserved);
     }
 
     // 交给窗口按请求编号完成操作。
@@ -215,7 +229,11 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
         if (disposed) return;
         disposed = true;
         inventoryChanges.Dispose();
-        if (Authority != null) Authority.GroundChanged -= SendGround;
+        if (Authority != null)
+        {
+            Authority.GroundChanged -= SendGround;
+            Role.RulesChanged -= Authority.PublishGround;
+        }
         else CloseWindow();
     }
 }

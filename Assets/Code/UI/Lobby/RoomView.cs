@@ -94,8 +94,17 @@ internal sealed class RoomView : MonoBehaviour
             row.player.text = own ? member.Name + "   · 我" : member.Name;
             row.model.text = assets.ModelName(member.Model);
             row.role.text = index == 0 ? "房主" : "玩家";
-            row.status.text = member.Playing ? "游戏中" : !member.Ready ? "未准备" : room.Running ? "载入中" : "已准备";
-            row.status.color = member.Ready ? LobbyCanvas.Gold : LobbyCanvas.Muted;
+            row.status.text = member.Status switch
+            {
+                MemberStatus.Ready => "已准备",
+                MemberStatus.Loading => "载入中",
+                MemberStatus.Playing => "游戏中",
+                MemberStatus.Settled => "已结算",
+                MemberStatus.Watching => "观战中",
+                _ => "未准备"
+            };
+            row.status.color = member.Status is MemberStatus.Waiting or MemberStatus.Settled
+                ? LobbyCanvas.Muted : LobbyCanvas.Gold;
         }
     }
 }

@@ -17,6 +17,7 @@ namespace RPG4.LoadoutTemplate
         [Tooltip("仅独立背包示例使用。战场和整备在启用前绑定各自的对象。")]
         [SerializeField] private string ownerKey = "local-player";
         private EventSubscription states;
+        private LootPage page;
         private object route;
         private bool isOpen, cursorCaptured;
         public bool IsOpen => isOpen;
@@ -61,9 +62,23 @@ namespace RPG4.LoadoutTemplate
         // 将本地按键转换为窗口意图。
         private void Update()
         {
-            if (IsLobby || Keyboard.current?.tabKey.wasPressedThisFrame != true || LocalCursor.HasOtherPointer(cursorCaptured)) return;
-            if (isOpen) Close();
-            else OpenBackpack();
+            var keys = Keyboard.current;
+            if (IsLobby || keys == null || LocalCursor.HasOtherPointer(cursorCaptured)) return;
+            if (keys.tabKey.wasPressedThisFrame)
+            {
+                if (isOpen) Close();
+                else OpenBackpack();
+            }
+            else if (keys.qKey.wasPressedThisFrame) CycleLoot(false);
+            else if (keys.eKey.wasPressedThisFrame) CycleLoot(true);
+        }
+
+        // 交接仍在进行时不换页，等待原请求回执。翻页本身要等主机复核距离后才替换显示。
+        internal void CycleLoot(bool forward)
+        {
+            if (!IsLootOpen || page.Count < 2 || ConsumesEscape || LocalCursor.HasOtherPointer(cursorCaptured)) return;
+            GetComponent<LoadoutDragController>()?.HidePointer();
+            EventBus.Global.Publish(LoadoutChannels.CycleLoot, bindings.Session, (page.Id, forward));
         }
 
         public void OpenBackpack() => RequestOpen(true);
@@ -105,7 +120,8 @@ namespace RPG4.LoadoutTemplate
             if (hadLoot && (!update.HasLoot || !ReferenceEquals(bindings.Session, update.Session))) lootBindings?.Clear();
             if (isOpen != open || hadLoot != update.HasLoot) Display(open, update.HasLoot);
             bindings.Apply(update);
-            if (update.Loot != null) lootBindings.Bind(update.Loot, update.Session);
+            if (update.Loot != null) lootBindings.Bind(update.Loot, update.Session, update.Page);
+            page = update.Page;
         }
 
         // 窗口承担指针输入、面板显隐及光标恢复。

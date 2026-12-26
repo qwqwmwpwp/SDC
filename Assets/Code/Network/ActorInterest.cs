@@ -48,15 +48,14 @@ internal sealed class ActorInterest
     }
 
     // 首批、补入和战斗中的接近共用同一条建副本路径。本人在 Attach 末尾单独建立。
-    internal void Refresh(Seat seat, PlayerSync sync)
+    internal void Refresh(Seat seat, PlayerSync sync, Vector3 center)
     {
         var record = sync.Actor.Record;
         uint id = record.Id;
         // 只读已发布的位置，摄像机、模型插值与布娃娃不能改变订阅范围。
-        var observer = seat.Sync.Actor.Record;
-        float distanceSq = (observer.Position - record.Position).sqrMagnitude;
+        float distanceSq = (center - record.Position).sqrMagnitude;
         bool observed = seat.Observed.TryGetValue(id, out var subscription);
-        float radius = observer.ObservationRadius + (observed ? Lead : 0f);
+        float radius = PrefetchRadius(sync.Session.Room.ViewDistance) + (observed ? Lead : 0f);
         if (distanceSq > radius * radius)
         {
             if (observed)
@@ -117,6 +116,15 @@ internal sealed class ActorInterest
     internal void Forget(uint id)
     {
         for (int i = 0; i < seats.Count; ++i) Forget(seats[i], id);
+    }
+
+    // 结束操作或退出观战时一次清空公开副本，不沿用上一位观察对象的射击历史。
+    internal void Stop(Seat seat)
+    {
+        if (seat.Observed.Count == 0) return;
+        foreach (uint id in seat.Observed.Keys) seat.Peer.Send(new LeaveActor { Id = id });
+        seat.Observed.Clear();
+        seat.Departed.Clear();
     }
 
     private static void Forget(Seat seat, uint id)

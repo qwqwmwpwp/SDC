@@ -10,13 +10,15 @@ internal sealed class BattleActor
     internal readonly bool Authoritative;
     internal readonly BattleLife Life;
     internal readonly BattleLoadout Loadout;
+    internal bool LootResolved;
     internal Vector3 Position, Velocity;
     internal float Yaw;
     internal int Waypoint;
     internal float WalkSpeed;
     internal PatrolJourney Journey;
     internal float ObservationRadius;
-    internal bool Observing => ObservationRadius > 0f;
+    internal float SpectatorRadius;
+    internal float RequiredView => Mathf.Max(ObservationRadius, SpectatorRadius);
 
     internal BattleActor(uint id, int bot, int faction, byte model, Vector3 position, float yaw,
         float health, bool authority, LoadoutKit kit = null)

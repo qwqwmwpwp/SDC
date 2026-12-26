@@ -66,7 +66,7 @@ namespace RPG4.LoadoutTemplate
     /// <summary>界面端点投影，包含同一时刻捕获的显示值与规则值。</summary>
     public sealed class ContainerDisplaySnapshot
     {
-        private ContainerDisplaySnapshot(ContainerSnapshot source)
+        private ContainerDisplaySnapshot(ContainerSnapshot source, ulong[] reserved)
         {
             Id = source.Id;
             Kind = source.Kind;
@@ -82,7 +82,7 @@ namespace RPG4.LoadoutTemplate
             Items = items.AsReadOnly();
             ValidCells = source.ValidCells == null ? null
                 : Array.AsReadOnly(new List<Vector2Int>(source.ValidCells).ToArray());
-            Rules = LoadoutRuleSnapshot.Capture(source);
+            Rules = LoadoutRuleSnapshot.Capture(source, reserved);
         }
 
         public string Id { get; }
@@ -101,7 +101,7 @@ namespace RPG4.LoadoutTemplate
         public bool HasSameState(ContainerDisplaySnapshot other) => other != null
             && ReferenceEquals(EventSource, other.EventSource) && Rules.DependencySignature == other.Rules.DependencySignature;
 
-        public static ContainerDisplaySnapshot Capture(ContainerSnapshot source) =>
-            source == null ? null : new ContainerDisplaySnapshot(source);
+        public static ContainerDisplaySnapshot Capture(ContainerSnapshot source, ulong[] reserved = null) =>
+            source == null ? null : new ContainerDisplaySnapshot(source, reserved);
     }
 }

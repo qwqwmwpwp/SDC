@@ -40,6 +40,7 @@ internal sealed class BattleWorld
     private readonly Battlefield map;
     private readonly IBattleReplication replication;
     private readonly InventoryGround ground = new();
+    internal BattleRound Round { get; }
     private readonly List<BattleActor> humans = new();
     private readonly List<BattleActor> bots = new();
     private readonly float combatRadius;
@@ -53,6 +54,7 @@ internal sealed class BattleWorld
         IBattleReplication replication)
     {
         this.map = map;
+        Round = new BattleRound(map, ground);
         this.replication = replication;
         scene = map.gameObject.scene.GetPhysicsScene();
         if (enemy)
@@ -70,6 +72,7 @@ internal sealed class BattleWorld
 
     internal void AddHuman(uint id, MatchMode mode, bool local, byte model, LoadoutKit kit, Vector3 feet, float yaw)
     {
+        Round.Register(id, kit);
         int faction = mode is MatchMode.Versus or MatchMode.Mixed ? (int)id + 2 : 1;
         var state = new BattleActor(id, -1, faction, model, feet, yaw, map.MaxHealth(false), true, kit);
         humans.Add(state);
@@ -90,6 +93,8 @@ internal sealed class BattleWorld
     internal void Start()
     {
         double now = Time.timeAsDouble;
+        ground.Populate(map.loot, map.Template);
+        Round.Start(now);
         foreach (var bot in bots) bot.Journey?.StartAt(now);
     }
 
@@ -111,13 +116,26 @@ internal sealed class BattleWorld
         map.Remove(actor);
     }
 
+    // 掉落只尝试移交一次，失败资料由地面保留。复建尸体或下次调度不重新执行已提交的交易。
+    internal void ResolveLoot(Player actor)
+    {
+        if (actor.Record.LootResolved) return;
+        actor.Record.LootResolved = true;
+        try
+        {
+            if (!ground.DropCorpse(actor, out string reason))
+                Debug.LogError($"角色 {actor.ActorId} 的战利品未交付：{reason}", map);
+        }
+        catch (System.Exception error) { Debug.LogException(error, map); }
+    }
+
     private bool Plan(BattleActor state, double now) =>
         PatrolJourney.TryCreate(state.Position, state.Yaw, state.Waypoint, map.Route(state.BotIndex),
             state.WalkSpeed, now, capsule, scene, out state.Journey);
 
     private enum Tier { Dormant, Patrol, Full }
 
-    // 每个观察者只申报自己的需求。断线活人仍可受击，死亡视角只要求显示。
+    // 断线活人仍可受击。即使本人没有视图，跟随他的观察者也能看到范围内的巡逻兵。
     private Tier Demand(Vector3 feet, bool active)
     {
         float combat = combatRadius + (active ? Margin : 0f);
@@ -127,8 +145,8 @@ internal sealed class BattleWorld
         {
             float distance = (person.Position - feet).sqrMagnitude;
             if (!person.Life.Dead && distance <= combat * combat) return Tier.Full;
-            float radius = person.ObservationRadius + margin;
-            if (person.Observing && distance <= radius * radius) result = Tier.Patrol;
+            float view = person.RequiredView;
+            if (view > 0 && distance <= (view + margin) * (view + margin)) result = Tier.Patrol;
         }
         return result;
     }
@@ -138,7 +156,7 @@ internal sealed class BattleWorld
     {
         foreach (var person in humans)
         {
-            float radius = Mathf.Max(person.Life.Dead ? 0f : combatRadius, person.ObservationRadius);
+            float radius = Mathf.Max(person.Life.Dead ? 0f : combatRadius, person.RequiredView);
             if (radius > 0f && bounds.SqrDistance(person.Position) <= (radius + Margin) * (radius + Margin))
                 return true;
         }

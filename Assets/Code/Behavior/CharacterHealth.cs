@@ -87,7 +87,9 @@ public sealed class CharacterHealth : MonoBehaviour
 
         if (total >= CurrentHealth)
         {
-            Die(transform.InverseTransformDirection(representative.Direction));
+            var direction = transform.InverseTransformDirection(representative.Direction);
+            if (InterceptLethal?.Invoke(direction) == true) return ShotOutcome.Hit;
+            Die(direction);
             return ShotOutcome.Kill;
         }
 
@@ -114,6 +116,9 @@ public sealed class CharacterHealth : MonoBehaviour
         life.Damage[index] = Mathf.Min(stats.Capacity(hit.Region), life.Damage[index] + value);
         return stats.Damage(value, hit.Region);
     }
+
+    // 未来濒死规则可接管致死伤害；未接入时仍然即时死亡。普通击倒不经过这里。
+    internal Func<Vector3, bool> InterceptLethal { private get; set; }
 
     // 首次死亡固定方向并撤销普通受击，回调中再次调用或停用角色也不会丢失死亡。
     internal void Die(Vector3 localDirection)

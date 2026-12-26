@@ -30,6 +30,12 @@ internal static class InventoryNetwork
             if (request.Open) inventory.Open(null, request.Session);
             else inventory.Close(request.Session);
         });
+        NetworkServer.ReplaceHandler<InventoryCycleRequest>((peer, request) =>
+        {
+            if (!ValidId(request.Source)) return;
+            Window(peer, request.Actor, request.Session)?.Authority.CycleLoot(
+                request.Session, request.Source, request.Forward);
+        });
         NetworkServer.ReplaceHandler<InventoryTransferRequest>((peer, request) =>
         {
             var entry = Window(peer, request.Actor, request.Session);

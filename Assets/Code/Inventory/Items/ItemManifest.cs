@@ -130,12 +130,13 @@ namespace RPG4.Backpack.Items
         public bool TryRestoreRuntimeItem(RuntimeItemSnapshot snapshot, ItemManifestCatalog catalog, out RuntimeItem item, out string error) =>
             TryRestoreRuntimeItem(snapshot, catalog, null, null, out item, out error);
 
-        // 整备批次共用原始编号集合。房主接收出战装备时另行发号，所有节点都从本机清单生成数值。
+        // 入场由主机重发编号并生成数值，领取结算时只换编号，保留战斗中已经确认的数值。
         internal bool TryRestoreRuntimeItem(RuntimeItemSnapshot snapshot, ItemManifestCatalog catalog,
-            HashSet<ulong> batchIds, ItemIdGenerator reissue, out RuntimeItem item, out string error)
+            HashSet<ulong> batchIds, Func<ItemId, ItemId> reissue, out RuntimeItem item, out string error,
+            bool preserveValues = false)
         {
             int count = 0;
-            if (!TryRestoreTree(snapshot, catalog, 0, batchIds ?? new HashSet<ulong>(), reissue,
+            if (!TryRestoreTree(snapshot, catalog, 0, batchIds ?? new HashSet<ulong>(), reissue, preserveValues,
                 ref count, out item, out error)) return false;
             // 必须先恢复完整树，再校验父子结构与槽；失败时不返回部分结果。
             try
@@ -158,7 +159,8 @@ namespace RPG4.Backpack.Items
         }
 
         private bool TryRestoreTree(RuntimeItemSnapshot snapshot, ItemManifestCatalog catalog, int depth,
-            HashSet<ulong> ids, ItemIdGenerator reissue, ref int count, out RuntimeItem item, out string error)
+            HashSet<ulong> ids, Func<ItemId, ItemId> reissue, bool preserveValues, ref int count,
+            out RuntimeItem item, out string error)
         {
             item = null;
             if (depth > RuntimeItemSnapshot.MaxDepth || ++count > RuntimeItemSnapshot.MaxTreeItems
@@ -177,7 +179,7 @@ namespace RPG4.Backpack.Items
                 ValidateConfiguration();
                 var id = snapshot.ItemId;
                 List<ItemFragment> restored;
-                if (reissue == null) restored = CloneFragments(false, null);
+                if (reissue == null || preserveValues) restored = CloneFragments(false, null);
                 else
                 {
                     // 根清单来自显示定义，子清单已按类型由目录解析。只使用目录清单的随机结果。
@@ -190,8 +192,8 @@ namespace RPG4.Backpack.Items
                     if (!RuntimeItemSnapshotCodec.TryCaptureNumbers(generated, out var rolled, out error)) return false;
                     numbers = rolled;
                     restored = source == this ? generated : CloneFragments(false, null);
-                    id = reissue.Next();
                 }
+                if (reissue != null) id = reissue(id);
                 item = new RuntimeItem(id, itemType, restored, snapshot.StackCount, false);
             }
             catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException)
@@ -209,7 +211,7 @@ namespace RPG4.Backpack.Items
                 return false;
             }
 
-            if (!TryRestoreItemState(item, snapshot, catalog, depth, ids, reissue, ref count, out error))
+            if (!TryRestoreItemState(item, snapshot, catalog, depth, ids, reissue, preserveValues, ref count, out error))
             { item = null; return false; }
 
             error = null;
@@ -218,7 +220,7 @@ namespace RPG4.Backpack.Items
 
         // 按快照版本恢复枪械、弹匣以及装配树。
         private static bool TryRestoreItemState(RuntimeItem item, RuntimeItemSnapshot snapshot, ItemManifestCatalog catalog,
-            int depth, HashSet<ulong> ids, ItemIdGenerator reissue, ref int count, out string error)
+            int depth, HashSet<ulong> ids, Func<ItemId, ItemId> reissue, bool preserveValues, ref int count, out string error)
         {
             error = null;
             if (snapshot.Version != 1 && snapshot.Version != 2 && snapshot.Version != RuntimeItemSnapshot.CurrentVersion)
@@ -251,14 +253,15 @@ namespace RPG4.Backpack.Items
                     error = "枪械快照耐久非法或膛内弹种不兼容。";
                     return false;
                 }
-                item.WeaponState.ApplyRuntime(state.Durability, state.ChamberAmmo, reissue == null ? state.ShotSequence : 0);
+                item.WeaponState.ApplyRuntime(state.Durability, state.ChamberAmmo,
+                    reissue == null || preserveValues ? state.ShotSequence : 0);
             }
             foreach (InstalledItemSnapshot installed in snapshot.InstalledChildren)
             {
                 if (item.Assembly.GetSlot(installed.SlotId) == null) { error = "快照包含无法映射的装配槽。"; return false; }
                 if (!catalog || !catalog.TryGet(installed.Item.ItemType, out var manifest))
                 { error = "子物品缺少目录或清单。"; return false; }
-                if (!manifest.TryRestoreTree(installed.Item, catalog, depth + 1, ids, reissue,
+                if (!manifest.TryRestoreTree(installed.Item, catalog, depth + 1, ids, reissue, preserveValues,
                     ref count, out var child, out error)) return false;
                 item.Assembly.SetChild(installed.SlotId, child);
             }

@@ -887,6 +887,136 @@ MonoBehaviour:
     - {fileID: 741000064}
   cameraRig: {fileID: 710102}
   battleUI: {fileID: 752219101}
+  duration: 600
+  rivalSpawns:
+  - {x: 18, y: 0.01, z: -8}
+  - {x: -17, y: 0.01, z: -11}
+  - {x: -15, y: 0.01, z: 15}
+  - {x: 12, y: 0.01, z: 20}
+  - {x: 2, y: 0.01, z: -22}
+  - {x: 25, y: 0.01, z: 4}
+  - {x: -25, y: 0.01, z: 1}
+  exits:
+  - label: "西门"
+    position: {x: -19, y: 0.01, z: 3}
+    radius: 2.8
+    opensAfter: 0
+    wait: 4
+    pass: 0
+    capacity: 0
+    interval: 0
+  - label: "南哨"
+    position: {x: -4, y: 0.01, z: -16}
+    radius: 2.6
+    opensAfter: 0
+    wait: 4
+    pass: 1
+    capacity: 0
+    interval: 0
+  - label: "北站"
+    position: {x: 0, y: 0.01, z: 20}
+    radius: 3
+    opensAfter: 0
+    wait: 5
+    pass: 2
+    boarding: 5
+    capacity: 2
+    interval: 12
+  - label: "东门"
+    position: {x: 19, y: 0.01, z: 12}
+    radius: 3
+    opensAfter: 15
+    wait: 5
+    pass: 0
+    capacity: 2
+    interval: 12
+  loot:
+  - position: {x: 1, y: 0.01, z: 1.7}
+    label: "补给架"
+    items:
+    - definition: {fileID: 11400000, guid: 24150e1572cd41c19785d34f79f73958, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+    - definition: {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+    - definition: {fileID: 11400000, guid: 0880fceb0174441291deef694a9151f5, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+  - position: {x: -6, y: 0.01, z: -5}
+    label: "通行物资"
+    items:
+    - definition: {fileID: 11400000, guid: 8f4771852f054defbfc1dd11b9132e36, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+    - definition: {fileID: 11400000, guid: c7add37cb49e4bec99f59d75c70fd69c, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+    - definition: {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+      count: 1
+      chance: 0.75
+      magazine: {fileID: 0}
+  - position: {x: -9, y: 0.01, z: 3}
+    label: "配件箱"
+    items:
+    - definition: {fileID: 11400000, guid: 825d65d52c4840c4a87150e1c09dc6bb, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+    - definition: {fileID: 11400000, guid: 05840fb2ae12474ba79cc1dd4ad05030, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+    - definition: {fileID: 11400000, guid: 5f8bbf9999fb497ebc14bbcb774866f9, type: 2}
+      count: 1
+      chance: 0.65
+      magazine: {fileID: 0}
+  - position: {x: -13, y: 0.01, z: 11}
+    label: "补给架"
+    items:
+    - definition: {fileID: 11400000, guid: 24150e1572cd41c19785d34f79f73958, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+    - definition: {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+    - definition: {fileID: 11400000, guid: 0880fceb0174441291deef694a9151f5, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+  - position: {x: 10, y: 0.01, z: -12}
+    label: "通行物资"
+    items:
+    - definition: {fileID: 11400000, guid: 8f4771852f054defbfc1dd11b9132e36, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+    - definition: {fileID: 11400000, guid: c7add37cb49e4bec99f59d75c70fd69c, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+    - definition: {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+      count: 1
+      chance: 0.75
+      magazine: {fileID: 0}
+  - position: {x: 4, y: 0.01, z: 15}
+    label: "备用弹药"
+    items:
+    - definition: {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
+    - definition: {fileID: 11400000, guid: c7add37cb49e4bec99f59d75c70fd69c, type: 2}
+      count: 1
+      chance: 1
+      magazine: {fileID: 0}
 --- !u!1 &771501010
 GameObject:
   m_ObjectHideFlags: 0

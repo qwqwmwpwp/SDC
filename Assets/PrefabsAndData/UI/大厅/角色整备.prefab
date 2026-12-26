@@ -1040,7 +1040,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u5f00\u59cb\u5355\u673a"
+  m_text: "选择地图"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: f12b676d56524a258bf2c7b19fee6454, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: f12b676d56524a258bf2c7b19fee6454, type: 2}
@@ -2445,7 +2445,7 @@ GameObject:
   - component: {fileID: 1100}
   - component: {fileID: 1101}
   m_Layer: 5
-  m_Name: "\u5f00\u59cb\u5355\u673a"
+  m_Name: "整备操作"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -2588,7 +2588,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u5f00\u59cb\u5355\u673a"
+  m_text: "选择地图"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: f12b676d56524a258bf2c7b19fee6454, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: f12b676d56524a258bf2c7b19fee6454, type: 2}

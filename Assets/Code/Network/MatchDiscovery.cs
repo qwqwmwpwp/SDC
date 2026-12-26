@@ -107,7 +107,7 @@ internal sealed class MatchDiscovery : NetworkDiscoveryBase<FindRoom, RoomListin
         {
             Id = room.Id, Version = OnlineSession.Protocol, Count = room.Members.Length, Limit = room.Limit,
             Host = host.Profile.Name, Scene = room.Scene, Map = MatchCatalog.MapName(room.Scene),
-            Port = host.Port, Mode = room.Mode, Phase = room.Phase, AllowLate = room.AllowLate
+            Port = host.Port, Mode = room.Mode, Phase = room.Phase, AllowLate = room.AllowLate && host.Accepting
         };
     }
 

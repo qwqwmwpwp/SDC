@@ -6,22 +6,40 @@
 
 | 阶段 | 负责对象与数据 |
 | --- | --- |
-| 启动 | [MatchSession](../Assets/Code/Match/MatchSession.cs) 载入本机档案，组织切图和[菜单](../Assets/Code/UI/Lobby/MatchPanel.cs)。大厅阶段不加载战斗地图。 |
+| 启动 | [MatchSession](../Assets/Code/Match/MatchSession.cs) 载入本机档案，组织切图和[菜单](../Assets/Code/UI/Lobby/MatchPanel.cs)。从大厅启动时按需加载战场。 |
 | 角色整备 | 在大厅切换默认角色或照小兔，整理[随身装备](Inventory.md#存档与出战)。仓库枪可直接[改装](Inventory.md#武器构建)，带入战场前须取到身上。 |
 | 组队 | [MatchRoom](../Assets/Code/Network/MatchRoom.cs) 管理席位、地图和准备状态。房间配置变更会撤销准备。主客机的 [OnlineSession.Protocol](../Assets/Code/Network/OnlineSession.cs) 必须一致。 |
 | 开局 | 大厅常驻，各端叠加载入地图。主机等首批在线成员载图完成，先分配真人出生点和观察范围，再登记 AI。首批在线客机都确认本人库存后才激活角色、启动巡逻计时并放行。 |
 | 战斗 | [BattleWorld](../Assets/Code/Match/BattleWorld.cs) 管理单机或主机的战场记录与 AI，[OnlineSession](../Assets/Code/Network/OnlineSession.cs) 按连接同步，[BattleClient](../Assets/Code/Match/BattleClient.cs) 管理本机玩家、镜头、界面和模型。三者的交接见[局部加载](LocalLoading.md)。 |
-| 退场 | 停止会话、释放角色并卸载地图。载入中取消会等该次加载完成再卸载。单机回首页，联机回房间列表。 |
+| 个人结算 | [战局](../Assets/Code/Match/BattleRound.cs)判定撤离、阵亡、放弃或超时。玩家可从[结算页](../Assets/Code/Match/MatchSession.Raid.cs)返回整备。房主继续托管，客机可以离房。 |
+| 整局结束 | 所有参战玩家都有结果后停止对局。主机短暂等待在线玩家确认战果，再通知关房并卸载地图。保留当前结算页或整备操作，联机下一局重新建房。 |
 
-[构建列表](../ProjectSettings/EditorBuildSettings.asset)首项是大厅。单机默认进入[训练场](../Assets/Scenes/SampleScene.unity)，房主还可选[工厂](../Assets/Scenes/Factory_Buildings.unity)。新增地图时同步更新构建列表和 [MatchCatalog.Maps](../Assets/Code/Match/MatchCatalog.cs)，按[战场装配](../Assets/PrefabsAndData/README.md#战场装配)核对出生点、巡逻路线、镜头和 HUD。
+[构建列表](../ProjectSettings/EditorBuildSettings.asset)首项是大厅。单机玩家在整备后选图，联机由房主在房间设置中选择[训练场](../Assets/Scenes/SampleScene.unity)或[工厂](../Assets/Scenes/Factory_Buildings.unity)。新增地图时同步更新构建列表和 [MatchCatalog.Maps](../Assets/Code/Match/MatchCatalog.cs)，按[战场装配](../Assets/PrefabsAndData/README.md#战场装配)核对点位、镜头和 HUD。
+
+## 搜索与撤离
+
+靠近物资按 Tab 搜索，用 Q、E [切换附近来源](Inventory.md#仓库与地面)。撤离时在区域内连续停留，离区后重新排队、重新计时。以下以训练场为例。
+
+| 撤离点 | 如何撤离 |
+| --- | --- |
+| 西门 | 随时进入，停留 4 秒。 |
+| 南哨 | 入区自动预占个人凭证，停留 4 秒成功后扣除。中断释放预占。 |
+| 北站 | 一人按 F 消耗公共凭证开启本批。交票后 5 秒内可加入，第 10 秒发车。按入区顺序取前 2 人，提交者离开不返还凭证。 |
+| 东门 | 开局 15 秒后首批开始，停留 5 秒，发车后间隔 12 秒再开下一批。每批 2 人，按入区顺序分配。 |
+
+**候补与截止。** 有人离开或阵亡，满足本批停留时间的候补者依次递补，发车时间不变。局时归零后停止补入和递补，已获名额且正在倒计时的人可完成本次撤离，离区即失败。其余未撤离者超时。物品去向见[个人结算与恢复](Inventory.md#个人结算与恢复)。
+
+**观战。** 已进入战场且仍连接的玩家结算后，有存活队友时可从结算页观战。Tab 切换队友，Esc 返回结算。队友离场时自动换人，无目标时结束观战。仅重连补领战果的玩家不加载地图。
 
 ## 按现象定位
 
 | 现象 | 排查顺序 |
 | --- | --- |
 | 看不到房间或进不去 | [局域网发现](../Assets/Code/Network/MatchDiscovery.cs) → [列表的版本、地图与席位判断](../Assets/Code/UI/Lobby/RoomBrowser.cs) → `MatchRoom.Admit`。用直连区分发现和入座问题。 |
-| 已准备但仍在等待 | 查 `Seat.Ready` → `MapLoadedMessage` → [OnlineSession.Attach](../Assets/Code/Network/OnlineSession.cs) → `InventoryConfirmed` → `EnterBattle`。Mirror 就绪只开放增量同步。载图和库存确认分别计时，查 [Seat.EntryDeadline](../Assets/Code/Network/MatchRoom.cs)。 |
-| 重连后找不到原角色 | 先查本机大厅的 [returnKeys](../Assets/Code/Match/MatchSession.cs)，再查主机是否已回收原席位。凭据仅存于内存，重启客户端后同一档案也无法找回原角色。保留哪些状态见[掉线处理](Decisions.md#大厅与战场)。 |
+| 已准备但仍在等待 | 看 [Seat.Step](../Assets/Code/Network/MatchRoom.cs) 停在载图还是同步。沿 [Loaded → Attach → Confirmed → Release](../Assets/Code/Network/OnlineSession.cs) 查本人库存回执和 `EnterBattle`。Mirror 就绪只开放增量同步。 |
+| 取消开局后整备仍锁定 | 载图操作需等完成后卸载。查[撤销入场](../Assets/Code/Network/OnlineSession.cs)或[关房通知](../Assets/Code/Network/OnlineSession.Raid.cs)的局号和未放行角色号是否匹配。普通掉线仍保留出战记录。 |
+| 重连后找不到原角色 | 核对 [PendingRound、PendingActor](../Assets/Code/UI/Lobby/LocalProfile.cs) 和主机的离线席位或已结算记录。`returnKeys` 仅供列表判断。重启客户端会丢失内存中的重连凭据。 |
+| 有人还在撤离，自己却看到关闭 | [队列](../Assets/Code/Match/ExtractionQueue.cs)分别判断新到者和本批成员。[HUD](../Assets/Code/UI/RaidHud.cs) 只推算显示时间。训练场东门末班第 593 秒开始，第 598 秒发车，第 594 秒才到已赶不上。 |
 | 读档失败或装备没带进对局 | 按[存档与出战](Inventory.md#存档与出战)区分临时装备、仓库、随身清单和旁观者看到的穿戴。 |
 | 背包预览与实机不同 | 核对[三栏背包](../Assets/PrefabsAndData/README.md#背包界面)在整备和战斗界面中的覆盖，图标错位查[素材与切片](../Assets/Art/README.md#背包素材)。 |
 | 右栏空白、拖放失败或没收到回执 | 先查[窗口地址与输入](Inventory.md#背包交互)，再查[仓库页、地面来源与回执](Inventory.md#仓库与地面)。 |
@@ -39,10 +57,11 @@
 
 ## 验证范围
 
-以下是既往检查的覆盖范围。各专题列出复验场景。
+下表按改动当时的检查记录列出。早期联机和背包实测未覆盖后来的搜打撤流程。
 
 | 范围 | 已有证据 | 尚待验证 |
 | --- | --- | --- |
+| 搜索、撤离与结算 | 对局改造后静态核对调用和配置，10 个程序集通过 Editor 配置的 C# 离线编译 | Unity 导入与 Play Mode、同帧致死和撤离、末班递补、房主取消载入或退回整备、客机重连补领、[物品恢复](Inventory.md#复验场景)与双端关房 |
 | 大厅与联机 | 本机副本检查过单机往返、取消载入、双端换图、慢端等待、补入和重连 | 跨机器网络和多人负载 |
 | 局部加载 | 本机无图形模式，训练场单机与 KCP 双端。客机与 AI 交火时，远处的房主端未加载这两者的模型。另查过击倒与控制交还、巡逻休眠与唤醒、生命与库存恢复、重连、房主死亡后补入及尸体重现 | 画面、性能收益与 Player 构建 |
 | 背包与改装 | 副本 Play Mode 用两款角色在 1920 × 1080 和 1366 × 768 检查过健康页、跨栏拖放、旋转与取消、拖动中关窗再开、快捷拾取和仓库存取。地面物资为临时样本 | [整包落地与跨页改装](Inventory.md#复验场景)、多人存取与 Player 构建 |

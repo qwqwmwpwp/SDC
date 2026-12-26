@@ -10,13 +10,14 @@ namespace RPG4.LoadoutTemplate
     {
         private readonly RoleLoadoutController role;
         private readonly object route;
-        private EventSubscription windowIntent, stateQuery, dropIntent;
+        private EventSubscription windowIntent, stateQuery, dropIntent, cycleIntent;
         private bool disposed;
         private LoadoutWindowSession windowSession;
         private readonly ILoadoutConnection connection;
         private LoadoutTransferSession standalone;
-        private LocalLootSession lootSession;
         private LootSource lootSource;
+        private LootPage page;
+        private ulong[] remoteReservations;
         private bool inventoryDirty, lootDirty;
         private readonly Dictionary<object, (string id, int revision, int contents, bool ready)> displayed = new();
         public bool IsWindowOpen => windowSession != null;
@@ -77,6 +78,9 @@ namespace RPG4.LoadoutTemplate
             if (connection == null) standalone = new LoadoutTransferSession(role, opened.Id);
             dropIntent = EventBus.Global.SubscribeExclusive<LoadoutDropIntent>(LoadoutChannels.OperationRequested,
                 opened, this, intent => SubmitDrop(opened, intent));
+            if (connection != null)
+                cycleIntent = EventBus.Global.SubscribeExclusive<(string id, bool forward)>(LoadoutChannels.CycleLoot,
+                    opened, this, intent => connection.CycleLoot(opened.Id, intent.id, intent.forward));
             role.Changed += MarkInventoryDirty;
             role.RulesChanged += MarkRulesDirty;
             WindowOpened?.Invoke();
@@ -92,12 +96,13 @@ namespace RPG4.LoadoutTemplate
             closing.Close();
             windowSession = null;
             dropIntent.Dispose();
+            cycleIntent.Dispose();
+            page = default;
+            remoteReservations = null;
             standalone = null;
             role.Changed -= MarkInventoryDirty;
             role.RulesChanged -= MarkRulesDirty;
             BindSource(null);
-            lootSession?.Dispose();
-            lootSession = null;
             displayed.Clear();
             inventoryDirty = lootDirty = false;
             connection?.Close(closing.Id);
@@ -107,36 +112,10 @@ namespace RPG4.LoadoutTemplate
         public void OpenWarehouse(LootSource page)
         {
             if (disposed || connection != null || page == null || !page.IsActive) return;
-            if (lootSession != null) EndWindow();
             bool first = windowSession == null;
             if (first && BeginWindow() == null) return;
             BindSource(page);
             PublishWindow(first); // 翻页沿用个人装备与容器，仅更新仓库和待刷新的端点。
-        }
-
-        // 绑定新的拾取源，旧来源的请求不得进入新会话。
-        public bool OpenLoot(LootSource source, Transform actor, Transform anchor, float distance, out string error)
-        {
-            if (disposed) { error = "本地背包已停用。"; return false; }
-            if (connection != null) { error = "对局内的拾取来源由主机按距离分配。"; return false; }
-            if (!LocalLootSession.CanOpen(source, role, actor, anchor, distance, out error)) return false;
-            EndWindow();
-            var opened = BeginWindow();
-            if (opened == null)
-            {
-                error = "拾取窗口已关闭。";
-                return false;
-            }
-            if (!LocalLootSession.TryOpen(source, role, actor, anchor, distance, opened, out lootSession, out error))
-            {
-                SetWindowOpen(false);
-                return false;
-            }
-            BindSource(source);
-            SendFullState();
-            if (opened.IsActive) return true;
-            error = "拾取窗口已关闭。";
-            return false;
         }
 
         // 合并同一事务通知的多个容器刷新请求。
@@ -153,16 +132,10 @@ namespace RPG4.LoadoutTemplate
         // 标记外部物资分区需要重新投影。
         private void MarkLootDirty() => lootDirty = true;
 
-        // 越界时退出拾取并保留个人背包，帧末推送已完成的库存变化。
+        // 帧末合并各端点变化，战场越界和来源切换由对局连接通知。
         public void Refresh()
         {
             if (windowSession == null) return;
-            if (lootSession != null && !lootSession.IsAccessible)
-            {
-                EndWindow();
-                SetWindowOpen(true);
-                return;
-            }
             if (inventoryDirty || lootDirty) PublishWindow(false);
         }
 
@@ -182,7 +155,7 @@ namespace RPG4.LoadoutTemplate
                     ContainerSnapshot grid = ChangedSnapshot(slot.slotId.HasStorage() ? slot.containerController : null, full);
                     if (body == null && grid == null) continue;
                     changes ??= new List<LoadoutRoleBinding>();
-                    changes.Add(new LoadoutRoleBinding(slot.slotId, body, grid));
+                    changes.Add(new LoadoutRoleBinding(slot.slotId, body, grid, remoteReservations));
                 }
             }
             bool refreshLoot = full || lootDirty;
@@ -195,7 +168,7 @@ namespace RPG4.LoadoutTemplate
             inventoryDirty = lootDirty = false;
             if (refreshLoot || changes != null)
                 EventBus.Global.Publish(LoadoutChannels.WindowChanged, route,
-                    new LoadoutWindowState(windowSession, changes, lootSource != null, sections));
+                    new LoadoutWindowState(windowSession, changes, lootSource != null, sections, page));
         }
 
         // 先按显示版本筛选端点，仅为首次展示或发生变化的槽位复制内容。
@@ -211,18 +184,26 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 网络拾取和背包共用窗口。旧会话的迟到更新不能重新打开已经关闭的窗口。
-        public void SetGround(string session, LootSource source)
+        public void SetGround(string session, LootSource source, LootPage navigation, ulong[] reserved = null)
         {
-            if (windowSession != null && windowSession.Id == session) BindSource(source);
+            if (connection == null || windowSession == null || windowSession.Id != session) return;
+            if (reserved != null || remoteReservations != null)
+            {
+                remoteReservations = reserved;
+                MarkRulesDirty();
+            }
+            page = navigation;
+            lootDirty = true;
+            BindSource(source);
         }
 
-        // 仓库翻页、切换拾取来源和关窗共用同一处订阅交接。
+        // 只订阅本地仓库。地面变化统一经战场连接复核，窗口不再另行读取上一来源。
         private void BindSource(LootSource source)
         {
             if (ReferenceEquals(lootSource, source)) return;
-            if (lootSource != null) lootSource.Changed -= MarkLootDirty;
+            if (connection == null && lootSource != null) lootSource.Changed -= MarkLootDirty;
             lootSource = source;
-            if (source != null) source.Changed += MarkLootDirty;
+            if (connection == null && source != null) source.Changed += MarkLootDirty;
             // 等同批个人库存、地面和回执都到达再投影，避免中间帧显示同一物品两份。
             lootDirty = true;
         }
@@ -239,11 +220,6 @@ namespace RPG4.LoadoutTemplate
             if (connection != null)
             {
                 connection.Submit(session.Id, intent);
-                return;
-            }
-            if (lootSession != null && !lootSession.IsAccessible)
-            {
-                Complete(session.Id, intent.RequestId, LoadoutResultCode.SessionExpired, "战利品会话已失效。");
                 return;
             }
             var outcome = standalone.Submit(intent, lootSource);

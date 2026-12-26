@@ -8,11 +8,16 @@ internal sealed class LobbyDialog : MonoBehaviour
     [SerializeField] private TMP_Text heading, message;
     [SerializeField] private LobbyButton accept, cancel;
 
-    internal void Show(string text, Action yes, Action no, string title = null, string cancelText = null)
+    internal void Show(string text, Action yes, Action no, string title = null, string cancelText = null,
+        string acceptText = null)
     {
         if (title != null) heading.text = title;
         if (text != null) message.text = text;
-        if (accept) accept.Click = yes;
+        if (accept)
+        {
+            accept.Click = yes;
+            if (acceptText != null) accept.SetText(acceptText);
+        }
         cancel.Click = no;
         cancel.gameObject.SetActive(no != null);
         if (cancelText != null) cancel.SetText(cancelText);

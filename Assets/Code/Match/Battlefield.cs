@@ -8,7 +8,7 @@ using UnityEngine.SceneManagement;
 internal enum MatchMode : byte { Offline, Coop, Versus, Mixed }
 internal enum RoomPhase : byte { Waiting, Loading, Synchronizing, Playing }
 
-// 地图只保存出生位置和巡逻路线。角色资源由对局提供，实例与地面库存随战场释放。
+// 地图提供静态点位。每局运行状态和地面库存由 BattleWorld 独占。
 [DisallowMultipleComponent, DefaultExecutionOrder(20)]
 public sealed class Battlefield : MonoBehaviour
 {
@@ -23,6 +23,11 @@ public sealed class Battlefield : MonoBehaviour
     [SerializeField] private EnemySpawn[] enemySpawns = Array.Empty<EnemySpawn>();
     [SerializeField] private ShoulderCameraRig cameraRig;
     [SerializeField] internal BattleUI battleUI;
+    [Header("对局  ·  时间单位为秒，坐标为世界坐标")]
+    [SerializeField, Min(1)] internal int duration = 900;
+    [SerializeField] private Vector3[] rivalSpawns = Array.Empty<Vector3>();
+    [SerializeField] internal ExtractionPoint[] exits = Array.Empty<ExtractionPoint>();
+    [SerializeField] internal LootSpawn[] loot = Array.Empty<LootSpawn>();
 
     // 仅查找指定场景的独立根节点，避免取到正在退出的上一张地图。
     internal static Battlefield Find(Scene scene)
@@ -38,7 +43,13 @@ public sealed class Battlefield : MonoBehaviour
     private Player human, enemy;
     private Transform staging;
     private BattleClient client;
+    private bool running;
+    internal event Action FramePublished;
     internal BattleWorld World { get; private set; }
+    internal RoleLoadoutController Template => human.GetComponent<CharacterEquipment>().Role;
+    internal BattleClient Client => client;
+    internal Camera ViewCamera => cameraRig.OutputCamera;
+    internal float ViewRadius { get; private set; }
     internal Player Local => client?.Local;
     internal Transform[] Route(int index) => enemySpawns[index].patrolPoints;
     internal float MaxHealth(bool bot) => (bot ? enemy : human).GetComponent<CharacterHealth>().MaxHealth;
@@ -48,7 +59,8 @@ public sealed class Battlefield : MonoBehaviour
     internal bool Initialize(LobbyAssets models, Player enemyPrefab, bool authority,
         float combat, IBattleReplication replication)
     {
-        if (!isActiveAndEnabled || authority && (!playerSpawn || Array.Exists(enemySpawns, s => !s.origin)))
+        if (!isActiveAndEnabled || exits.Length == 0 || Array.Exists(exits, p => p == null || p.radius <= 0 || p.wait <= 0)
+            || authority && (!playerSpawn || Array.Exists(enemySpawns, s => !s.origin)))
             return false;
         human = models.Runtime;
         enemy = enemyPrefab;
@@ -62,15 +74,39 @@ public sealed class Battlefield : MonoBehaviour
     internal bool OpenView(LobbyAssets catalog, float sensitivity, float radius)
     {
         if (!cameraRig || !battleUI || !battleUI.IsConfigured) return false;
+        ViewRadius = radius;
         cameraRig.SensitivityScale = sensitivity;
         client = new BattleClient(cameraRig, battleUI, catalog, staging, actors, radius);
         return true;
     }
 
     // 从出生点附近向外寻找有地面、站得下且没有其他角色占用的位置。
-    private Vector3 FindSpawn(bool initial)
+    private Vector3 FindSpawn(bool initial, bool rival, Player joining = null)
     {
         Physics.SyncTransforms();
+        // 敌对玩家在候选点中优先选远离存活者的位置。补入时重新核验占用和地面。
+        if (rival)
+        {
+            float best = -1;
+            Vector3 result = default;
+            // 锚点被用完后也沿各锚点外围找空位，避免多出的对手出生在房主旁边。
+            for (int offset = 0; offset <= 4; offset++)
+            foreach (var anchor in rivalSpawns)
+            {
+                var origin = offset == 0 ? anchor : anchor + Quaternion.Euler(0, offset * 90, 0) * Vector3.forward * 2.8f;
+                if (!Physics.Raycast(origin + Vector3.up, Vector3.down, out var hit, 2f, CharacterPhysics.GameplayMask,
+                    QueryTriggerInteraction.Ignore) || hit.normal.y < .7f) continue;
+                Vector3 p = hit.point + Vector3.up * .01f;
+                if (Physics.CheckCapsule(p + Vector3.up * .38f, p + Vector3.up * 1.5f, .35f,
+                    CharacterPhysics.GameplayMask, QueryTriggerInteraction.Ignore)) continue;
+                float nearest = float.MaxValue;
+                foreach (var actor in actors)
+                    if (actor && actor != joining && !actor.IsDead)
+                        nearest = Mathf.Min(nearest, (actor.Record.Position - p).sqrMagnitude);
+                if (nearest > best && nearest > 1f) { best = nearest; result = p; }
+            }
+            if (best > 0f) return result;
+        }
         for (int ring = 1; ring <= 5; ++ring)
         for (int step = 0; step < ring * 8; ++step)
         {
@@ -98,7 +134,7 @@ public sealed class Battlefield : MonoBehaviour
     // 首批远端一起预留位置，补入者等装备确认后再按场上实际占用选点。
     internal void SpawnHuman(uint id, MatchMode mode, bool local, byte model, LoadoutKit kit, bool initial = true)
     {
-        var position = initial && !local ? FindSpawn(initial: true) : playerSpawn.position;
+        var position = initial && !local ? FindSpawn(true, mode is MatchMode.Versus or MatchMode.Mixed) : playerSpawn.position;
         World.AddHuman(id, mode, local, model, kit, position, playerSpawn.eulerAngles.y);
     }
 
@@ -148,6 +184,7 @@ public sealed class Battlefield : MonoBehaviour
     {
         if (actor.gameObject.activeSelf) return;
         actor.gameObject.SetActive(true);
+        if (!actor.IsBot) World?.Round.Enter(actor);
         if (actor.IsBot && actor.IsAuthority) actor.ResumePatrol();
         client?.Activate(actor);
     }
@@ -156,11 +193,12 @@ public sealed class Battlefield : MonoBehaviour
     {
         World?.Start();
         foreach (var actor in actors) Activate(actor);
+        running = true;
     }
 
     internal void ActivateLate(Player actor)
     {
-        actor.Record.Position = actor.transform.position = FindSpawn(initial: false);
+        actor.Record.Position = actor.transform.position = FindSpawn(false, actor.Record.Faction != 1, actor);
         Activate(actor);
     }
 
@@ -172,11 +210,20 @@ public sealed class Battlefield : MonoBehaviour
             if (actor) actor.Inventory?.CheckAccess();
     }
 
-    internal void Publish()
+    // 与 Player 和 CharacterPlanPhase 同属战场场景，按 -5、1、20 的顺序提交。
+    // 客机补入或重连无需本地 World，仍要在本机运动提交后采样。
+    private void LateUpdate()
     {
-        if (World == null) return;
-        foreach (var actor in actors) actor.PublishState();
-        World.Advance();
+        if (World != null)
+        {
+            if (!running || World.Round.Finished) return;
+            foreach (var actor in actors) actor.PublishState();
+            foreach (var actor in actors)
+                if (actor.IsBot && actor.IsDead && !actor.Record.LootResolved) World.ResolveLoot(actor);
+            World.Round.Advance();
+            if (!World.Round.Finished) World.Advance();
+        }
+        FramePublished?.Invoke();
     }
 
     internal void Remove(Player actor)
@@ -200,6 +247,9 @@ public sealed class Battlefield : MonoBehaviour
 
     internal void Release()
     {
+        running = false;
+        FramePublished = null;
+        World?.Round.Clear();
         client?.Close();
         foreach (var actor in actors)
             if (actor) Despawn(actor);
@@ -215,6 +265,14 @@ public sealed class Battlefield : MonoBehaviour
     private void OnDrawGizmos()
     {
         if (Application.isPlaying) return;
+        Gizmos.color = Color.green;
+        foreach (var exit in exits)
+            if (exit != null) Gizmos.DrawWireSphere(exit.position, exit.radius);
+        Gizmos.color = Color.yellow;
+        foreach (var point in loot)
+            if (point != null) Gizmos.DrawWireCube(point.position, Vector3.one * .5f);
+        Gizmos.color = Color.magenta;
+        foreach (var point in rivalSpawns) Gizmos.DrawWireSphere(point, .4f);
         Gizmos.color = Color.cyan;
         if (playerSpawn) DrawSpawn(playerSpawn);
         foreach (var spawn in enemySpawns)

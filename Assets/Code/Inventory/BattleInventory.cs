@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using RPG4.Backpack.Equipment;
+using RPG4.Backpack.Items;
 using RPG4.LoadoutTemplate;
 using UnityEngine;
 
@@ -47,6 +48,10 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
     private readonly InventoryGround ground;
     private readonly float range;
     private InventoryGround.Pile pile;
+    private readonly List<InventoryGround.Pile> nearby = new();
+    private readonly List<InventoryGround.Pile> previous = new();
+    private int lastRevision;
+    private bool selected;
     private Vector3 lastSearchPosition;
     private LoadoutTransferSession transfers;
     private LocalLoadoutWindow window;
@@ -55,10 +60,25 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
 
     internal readonly RoleLoadoutController Role;
     internal bool IsOpen => active != null;
+    internal bool HasNearbyLoot => !disposed && ground.HasLoot(player.InteractionPosition, range);
     public bool CanOpen => !disposed && CanAccess(player, Role);
 
-    // 本机窗口直接订阅来源。无本机窗口时通知观察者，空来源表示强制关窗。
-    internal event Action<string, LootSource> GroundChanged;
+    // 本机和远端都经此库存复核。远端由联机会话发送当前页，空来源表示强制关窗。
+    internal event Action<string, LootSource, LootPage> GroundChanged;
+
+    // 按角色已有的槽位和内格顺序查找，保险箱最后使用，预占与最终扣除由撤离流程控制。
+    internal static bool TryFindPass(RoleLoadoutController role, out ItemId id)
+    {
+        id = ItemId.None;
+        if (!role || !role.EnsureInitialized(out _)) return false;
+        foreach (var item in role.EnumerateOwnedRootItems())
+            if (item.ItemType.Name == RoleLoadoutController.ExtractionPassType)
+            {
+                id = item.ItemId;
+                return true;
+            }
+        return false;
+    }
 
     internal BattleInventory(Player player, InventoryGround ground, BattleLoadout loadout)
     {
@@ -115,11 +135,9 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
             transfers = new LoadoutTransferSession(Role, session);
         }
         window = localWindow;
-        var previous = pile;
-        CheckAccess();
+        CheckAccess(force: true);
         // 本机由开窗事件撤销武器输入。远端不创建窗口，开关包同帧到达也要立即中断换弹。
         if (opening && active == session && !player.IsLocal) player.CancelWeaponInput();
-        if (pile != null && pile == previous) PublishGround();
     }
 
     public void Close(string session)
@@ -135,7 +153,11 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
         window = null;
         active = null;
         transfers = null;
-        ReleaseGround();
+        if (pile != null) pile.Source.Changed -= OnLootChanged;
+        pile = null;
+        selected = false;
+        foreach (var item in nearby) ground.Release(item);
+        nearby.Clear();
         closing?.Close(session);
     }
 
@@ -155,45 +177,89 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
         return transfers.Submit(intent, pile.Source);
     }
 
-    // 范围重叠时每移动四分之一米重选一次，越界立即切换。
-    internal void CheckAccess()
+    // 每移动四分之一米或附近来源增减时重查。提交前仍逐次检查所选点是否已越界。
+    internal void CheckAccess(bool force = false)
     {
         if (!IsOpen) return;
         if (!CanOpen)
         {
             string session = active;
             CloseWindow();
-            GroundChanged?.Invoke(session, null);
+            GroundChanged?.Invoke(session, null, default);
             return;
         }
         var position = player.InteractionPosition;
-        if (pile != null && InReach(position) && (position - lastSearchPosition).sqrMagnitude < SearchStep * SearchStep)
+        if (!force && pile != null && lastRevision == ground.Revision && InReach(position) &&
+            (position - lastSearchPosition).sqrMagnitude < SearchStep * SearchStep)
             return;
         lastSearchPosition = position;
-        var nearest = ground.Acquire(position, range, pile);
-        if (nearest == pile) return;
-        ReleaseGround();
-        pile = nearest;
-        if (window == null) pile.Source.Changed += PublishGround;
-        PublishGround();
+        int oldIndex = nearby.IndexOf(pile);
+        previous.AddRange(nearby);
+        ground.FindNearby(position, range, nearby);
+        foreach (var item in previous) ground.Release(item);
+        int oldCount = previous.Count;
+        previous.Clear();
+        lastRevision = ground.Revision;
+
+        int index = nearby.IndexOf(pile);
+        if (index < 0) selected = false;
+        if (!selected) index = 0;
+        // 取空只读来源后，仍可继续整理随身物品并拖到可写地面。
+        if (pile != null && pile.Source.AccessPolicy == LootAccessPolicy.WithdrawalOnly && pile.Source.IsEmpty)
+        {
+            index = nearby.FindIndex(item => item.Source.AccessPolicy == LootAccessPolicy.ReadWrite);
+            selected = true;
+        }
+        if (force || oldCount != nearby.Count || oldIndex != index || nearby[index] != pile)
+            Select(nearby[index]);
     }
 
     private bool InReach(Vector3 position) => (position - pile.Position).sqrMagnitude <= range * range;
+
+    // 以原页为基准翻页。移动、被抢先取空或重开窗口时旧请求不会落到新来源上。
+    public void CycleLoot(string session, string source, bool forward)
+    {
+        if (active == null || session != active) return;
+        CheckAccess();
+        if (pile == null || source != pile.Source.Id || nearby.Count < 2) return;
+        int index = (nearby.IndexOf(pile) + (forward ? 1 : nearby.Count - 1)) % nearby.Count;
+        if ((nearby[index].Position - player.InteractionPosition).sqrMagnitude > range * range)
+        {
+            CheckAccess(force: true);
+            return;
+        }
+        selected = true;
+        Select(nearby[index]);
+    }
+
+    private void Select(InventoryGround.Pile next)
+    {
+        if (next != pile)
+        {
+            if (pile != null) pile.Source.Changed -= OnLootChanged;
+            pile = next;
+            pile.Source.Changed += OnLootChanged;
+        }
+        PublishGround();
+    }
+
+    private void OnLootChanged()
+    {
+        if (pile == null) return;
+        if (pile.Source.IsEmpty || !InReach(player.InteractionPosition)) CheckAccess(force: true);
+        else PublishGround();
+    }
 
     // 其他玩家整理共享格子时也会收到变更，发布前再核对本人的访问范围。
     internal void PublishGround()
     {
         if (pile == null || !CanOpen || !InReach(player.InteractionPosition)) return;
-        if (window != null) window.SetGround(active, pile.Source);
-        else GroundChanged?.Invoke(active, pile.Source);
-    }
-
-    private void ReleaseGround()
-    {
-        if (pile == null) return;
-        pile.Source.Changed -= PublishGround;
-        ground.Release(pile);
-        pile = null;
+        var page = new LootPage
+        {
+            Id = pile.Source.Id, Label = pile.Label, Index = nearby.IndexOf(pile), Count = nearby.Count
+        };
+        if (window != null) window.SetGround(active, pile.Source, page);
+        else GroundChanged?.Invoke(active, pile.Source, page);
     }
 
     public void Dispose()

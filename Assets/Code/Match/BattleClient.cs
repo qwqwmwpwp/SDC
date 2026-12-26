@@ -9,6 +9,8 @@ internal sealed class BattleClient
     private readonly ActorVisibility visibility;
     private readonly List<Player> actors;
     private readonly float radius;
+    private Player target;
+    private uint watchId;
     internal Player Local { get; private set; }
 
     internal BattleClient(ShoulderCameraRig camera, BattleUI ui, LobbyAssets catalog,
@@ -25,13 +27,13 @@ internal sealed class BattleClient
     {
         if (actor.IsLocal)
         {
-            Local = actor;
+            Local = target = actor;
             actor.Record.ObservationRadius = radius;
             visibility.BindLocal(actor);
             if (backpack && actor.Inventory != null) backpack.Bind(actor.Inventory.Role, actor.Inventory);
             Refresh();
         }
-        else if (Local) visibility.Refresh(actor, Local.InteractionPosition, radius);
+        else if (target) visibility.Refresh(actor, target.InteractionPosition, radius);
     }
 
     internal void Activate(Player actor)
@@ -42,25 +44,70 @@ internal sealed class BattleClient
             ui.Bind(actor);
             Refresh();
         }
-        else if (Local) visibility.Refresh(actor, Local.InteractionPosition, radius);
+        else if (target) visibility.Refresh(actor, target.InteractionPosition, radius);
     }
 
     internal void Refresh()
     {
-        if (!Local) return;
-        var center = Local.InteractionPosition;
+        if (!Local && watchId != 0 && (!target || target.ActorId != watchId))
+        {
+            foreach (var actor in actors)
+                if (actor && actor.ActorId == watchId && actor.isActiveAndEnabled)
+                {
+                    target = actor;
+                    camera.Bind(target);
+                    break;
+                }
+        }
+        if (!target) return;
+        var center = target.InteractionPosition;
         foreach (var actor in actors)
             if (actor && actor != Local) visibility.Refresh(actor, center, radius);
     }
 
-    internal void Forget(Player actor) => visibility.Forget(actor);
+    internal void Forget(Player actor)
+    {
+        if (actor == Local) Close();
+        else if (actor == target)
+        {
+            target = null;
+            camera.Bind(null);
+        }
+        visibility.Forget(actor);
+    }
+
+    // 订阅可能晚于观战命令，等副本实际到达再交给镜头，绝不更改其控制权或私有背包。
+    internal void Watch(uint id)
+    {
+        if (Local || id == watchId) return;
+        watchId = id;
+        target = null;
+        camera.Bind(null);
+        camera.SetOutputActive(id != 0);
+        Refresh();
+    }
 
     internal void Close()
     {
-        if (!Local) return;
-        Local.Record.ObservationRadius = 0f;
-        if (camera) camera.Bind(null);
+        if (Local)
+        {
+            Local.Input.SetMenuOpen(true);
+            Local.Record.ObservationRadius = 0f;
+        }
+        if (camera)
+        {
+            camera.Bind(null);
+            camera.SetOutputActive(false);
+        }
         if (ui) ui.Bind(null);
+        foreach (var actor in actors)
+            if (actor && !actor.IsLocal)
+            {
+                visibility.Forget(actor);
+                actor.DetachModel();
+            }
+        watchId = 0;
+        target = null;
         Local = null;
     }
 }

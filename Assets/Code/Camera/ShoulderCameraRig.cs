@@ -49,6 +49,11 @@ public sealed class ShoulderCameraRig : MonoBehaviour
     private CinemachineBrain.UpdateMethod previousUpdate;
     private CinemachineBrain.BrainUpdateMethod previousBlend;
     internal Camera OutputCamera => brain && brain.isActiveAndEnabled ? brain.OutputCamera : null;
+    // 输出相机和监听器挂在同一节点。房主退回整备时仍保留地图与模拟。
+    internal void SetOutputActive(bool active)
+    {
+        if (brain) brain.gameObject.SetActive(active);
+    }
     internal float SensitivityScale { get; set; } = 1f;
 
     // 场景相机先等待本机角色生成，远端角色不会接管观察目标。
@@ -95,7 +100,7 @@ public sealed class ShoulderCameraRig : MonoBehaviour
         ownsView = true;
         LocalCursor.SetViewActive(true);
         fade.Bind(player, OutputCamera, characterFadeShader);
-        if (reticle) reticle.Bind(player);
+        if (reticle) reticle.Bind(player.IsLocal ? player : null);
     }
 
     // 采集阶段只预测角度和水平前向，不改变读者正在使用的镜头。
@@ -126,9 +131,10 @@ public sealed class ShoulderCameraRig : MonoBehaviour
             return;
         }
 
+        if (!player.IsLocal) yaw = player.transform.eulerAngles.y;
         RefreshView(player.UsesAimCamera);
         // 本帧姿态与开火均已提交，枪管受阻沿用本发检查结果。
-        if (reticle)
+        if (reticle && player.IsLocal)
             reticle.Refresh(player.UsesAimCamera && player.CanUseWeapon && player.Input.AllowsWeapon,
                 player.Combat?.IsMuzzleBlocked() == true);
     }

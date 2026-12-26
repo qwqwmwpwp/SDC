@@ -49,28 +49,48 @@ namespace RPG4.LoadoutTemplate
             Sections = sections.AsReadOnly();
         }
 
-        // 地面只为散物占格。网络快照仍逐件传输，空包也有独立的 Storage。
+        // 地面只为散物占格。整包落地时单独追加本体和内格。
         public static LootSource CreateGround() =>
-            CreateGround("ground@" + Guid.NewGuid().ToString("N"), 0, Array.Empty<ItemDisplayData>());
+            CreateGrid(SourceKind.Ground, "ground@" + Guid.NewGuid().ToString("N"), 0, Array.Empty<ItemDisplayData>(), 6);
 
-        internal static LootSource CreateGround(string id, int revision, IEnumerable<ItemDisplayData> items)
+        internal static LootSource CreateReplica(string id, int revision, bool withdrawalOnly) =>
+            withdrawalOnly ? new LootSource(SourceKind.Loot, LootAccessPolicy.WithdrawalOnly, id, revision)
+                : new LootSource(SourceKind.Ground, LootAccessPolicy.ReadWrite, id, revision);
+
+        // 场景物资与尸体散装装备共用装箱布局。容器本体另列成区。
+        internal bool TryAddPacked(LootSectionKind kind, List<ItemDisplayData> items, out string error)
         {
-            var loose = new List<ItemDisplayData>();
-            var containers = new List<ItemDisplayData>();
+            if (EquipmentRectanglePacking.TryPack(items, out var size, out var packed, out error))
+                return packed.Count == 0 || TryAddGrid(kind, size, packed, out error);
+
+            // 精确装箱耗尽预算时按原顺序逐件分区。来源尚未激活，整批成功前不能取走任何物品。
+            string reason = error;
             foreach (var item in items)
             {
-                if (item == null) throw new InvalidOperationException("地面物品不能为空。");
-                if (item.Storage == null) loose.Add(item);
-                else containers.Add(item);
+                var entry = item.Place(Vector2Int.zero, item.OriginalSize.x > BackpackContainerData.MaxColumns);
+                if (entry.Size.x > BackpackContainerData.MaxColumns || entry.Size.x < 1 || entry.Size.y < 1 ||
+                    (long)entry.Size.x * entry.Size.y > 1024)
+                {
+                    error = $"{reason} 单件 {entry.Id} 仍超出网格限制。";
+                    return false;
+                }
+                if (!TryAddGrid(kind, entry.Size, new[] { entry }, out error)) return false;
             }
-            var source = CreateGrid(SourceKind.Ground, id, revision, loose, 6);
-            foreach (var item in containers)
-            {
-                if (!source.TryPrepareSection(item, out var section, out var error))
-                    throw new InvalidOperationException(error);
-                source.SetGroundSection(null, section);
-            }
-            return source;
+            Debug.LogWarning($"战利品已按单件分区：{reason}");
+            error = null;
+            return true;
+        }
+
+        private bool TryAddGrid(LootSectionKind kind, Vector2Int size, IReadOnlyList<ItemDisplayData> packed,
+            out string error)
+        {
+            var cells = new List<Vector2Int>(size.x * size.y);
+            for (int y = 0; y < size.y; y++)
+            for (int x = 0; x < size.x; x++) cells.Add(new Vector2Int(x, y));
+            if (!BackpackContainerData.TryCreate(Id + "/grid/" + sections.Count, ContainerKind.None, null, cells,
+                packed, out var grid, out error)) return false;
+            Add(kind, grid);
+            return true;
         }
 
         internal static LootSource CreateWarehouse(IEnumerable<ItemDisplayData> items, int rows) =>
@@ -90,11 +110,12 @@ namespace RPG4.LoadoutTemplate
             return source;
         }
 
-        // 先准备一对新端点，保留物品原来的储物实例。用实例号区分同一掉落点的多个同类背包。
-        internal bool TryPrepareSection(ItemDisplayData item, out LootSection section, out string error)
+        // 本体端点用来源和实例号寻址。原储物编号保留给拾取后的角色内格。
+        internal bool TryPrepareSection(ItemDisplayData item, out LootSection section, out string error,
+            LootSectionKind kind = LootSectionKind.GroundStorage)
         {
             section = null;
-            if (!IsGround || item.Storage == null || item.Count != 1 || item.ContainerType == ContainerKind.None ||
+            if (IsWarehouse || item.Storage == null || item.Count != 1 || item.ContainerType == ContainerKind.None ||
                 item.Storage.Kind != item.ContainerType || !item.Storage.RejectContainers || string.IsNullOrWhiteSpace(item.Id))
             {
                 error = "地面容器缺少有效的储物实例。";
@@ -107,13 +128,13 @@ namespace RPG4.LoadoutTemplate
                 error = "地面容器编号重复。";
                 return false;
             }
-            section = new LootSection(LootSectionKind.GroundStorage, grid, body);
+            section = new LootSection(kind, grid, body);
             error = null;
             return true;
         }
 
         // 落地追加、拾取移除、交换原位替换。事务对外发布前，本体和内格一起交接。
-        internal void SetGroundSection(LootEndpoint previousBody, LootSection replacement)
+        internal void SetStorageSection(LootEndpoint previousBody, LootSection replacement)
         {
             int index = sections.Count;
             if (previousBody != null)
@@ -144,14 +165,15 @@ namespace RPG4.LoadoutTemplate
         public event Action Changed;
         internal void Add(LootSectionKind kind, BackpackContainerData data, ItemDisplayData body = null)
         {
-            if (AccessPolicy == LootAccessPolicy.ReadWrite && (kind != LootSectionKind.FixedGrid || body != null))
-                throw new ArgumentException("可写战利品源只允许固定网格。");
+            if (body != null)
+            {
+                if (!TryPrepareSection(body, out var part, out string error, kind)) throw new ArgumentException(error);
+                SetStorageSection(null, part);
+                return;
+            }
             var grid = new LootEndpoint(this, data);
-            LootEndpoint bodyEndpoint = body == null ? null : new LootEndpoint(this, body);
-            if (bodyEndpoint != null) grid.ParentBody = bodyEndpoint;
-            sections.Add(new LootSection(kind, grid, bodyEndpoint));
+            sections.Add(new LootSection(kind, grid));
             endpoints.Add(grid.Id, grid);
-            if (bodyEndpoint != null) endpoints.Add(bodyEndpoint.Id, bodyEndpoint);
         }
         internal void Activate() { IsActive = true; PreparedOwner = null; PreparedSlots.Clear(); PreparedStorages.Clear(); }
         public bool TryGetEndpoint(string id, out ILoadoutEndpoint endpoint)
@@ -178,6 +200,7 @@ namespace RPG4.LoadoutTemplate
         private readonly bool isBody;
         private readonly object address = new object();
         internal ItemDisplayData Body => body;
+        internal BackpackContainerData Data => data;
         internal LootEndpoint(LootSource owner, BackpackContainerData data, string id = null)
         { this.owner = owner; this.data = data; Id = id ?? data.Id; }
         internal LootEndpoint(LootSource owner, ItemDisplayData body, string id = null)
@@ -220,10 +243,11 @@ namespace RPG4.LoadoutTemplate
         {
             if (isBody)
             {
-                if (owner.IsGround) owner.SetGroundSection(this, (LootSection)prepared);
+                // 尸体只允许取走，必须连同内格端点一起注销，后续同步不能再读到已被捡走的背包。
+                owner.SetStorageSection(this, (LootSection)prepared);
                 body = null;
             }
-            else if (prepared is LootSection section) owner.SetGroundSection(null, section);
+            else if (prepared is LootSection section) owner.SetStorageSection(null, section);
             else data.Commit((BackpackContainerData.PreparedContents)prepared);
             owner.Bump();
         }
@@ -253,12 +277,7 @@ namespace RPG4.LoadoutTemplate
                     else if (item.Storage != null) candidate.PreparedStorages.Add(item.Storage, item.Storage.Revision);
                 }
             }
-            if (!EquipmentRectanglePacking.TryPack(equipment, out Vector2Int size, out List<ItemDisplayData> packed, out error)) return false;
-            var cells = new List<Vector2Int>();
-            for (int y = 0; y < size.y; y++) for (int x = 0; x < size.x; x++) cells.Add(new Vector2Int(x, y));
-            if (!BackpackContainerData.TryCreate(candidate.Id + "/equipment", ContainerKind.None, null, cells, packed,
-                out BackpackContainerData grid, out error)) return false;
-            candidate.Add(LootSectionKind.Equipment, grid);
+            if (!candidate.TryAddPacked(LootSectionKind.Equipment, equipment, out error)) return false;
             foreach (LoadoutSlotId id in LoadoutSlots.All)
             {
                 var layout = id.Layout();

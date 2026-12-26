@@ -10,8 +10,15 @@ internal sealed class BattleUI : MonoBehaviour
     [SerializeField] private LoadoutWindowUI backpack;
     [SerializeField] private LoadoutCharacterPreview preview;
     [SerializeField] private CharacterHealthPanel healthPanel;
+    [SerializeField] private RaidHud raid;
 
-    internal bool IsConfigured => isActiveAndEnabled && healthHud && weaponHud && backpack && preview && healthPanel;
+    internal bool IsConfigured => isActiveAndEnabled && healthHud && weaponHud && backpack && preview &&
+        healthPanel && raid != null && raid.Configured;
+
+    internal void StartRaid(Battlefield field) => raid.Bind(field);
+    internal void UpdateRaid(RaidStatus status) => raid.Receive(status);
+    internal void HideRaid() => raid.Hide();
+    private void LateUpdate() => raid?.Draw();
 
     internal void Bind(Player owner)
     {

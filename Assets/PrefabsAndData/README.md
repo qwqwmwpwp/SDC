@@ -41,14 +41,20 @@
 
 | 字段 | 装配方式 |
 | --- | --- |
-| `playerSpawn` | 标记单机玩家或房主的出生位姿。首批远端玩家在附近预留位置，补入者确认库存后按实际占用选点。附近找不到空位时回到出生点。重连沿用已入场角色 |
+| `playerSpawn`、`rivalSpawns` | 单机和房主使用主出生点，合作队友在附近选位。对战和混合模式的对手优先在敌对锚点及外围找远离存活者的空位，无解再回主出生点附近。补入者确认库存后选点，重连沿用原角色 |
 | `enemySpawns` | 每项的 `origin` 指定出生位姿，`patrolPoints` 按巡逻顺序排列。纯对抗可留空数组，不生成 AI，但主机初始化仍会检查已有条目的 `origin`，缺失会阻止载入 |
+| `duration`、`exits` | 局时按秒配置，训练场 600 秒，工厂 900 秒。至少配置一个[撤离点](../Code/Match/RaidState.cs)，每项的半径和等待时间都须为正。用世界坐标标记脚下位置，垂直距离须小于 1.8 米 |
+| `loot` | 每个[物资点](../Code/Inventory/InventoryGround.cs)填世界坐标、名称与条目。每条指定已登记的物品定义、数量和独立生成概率。枪械可填兼容弹匣。容器每件单独投放，不能投放口袋或保险箱。生成规则见 [MapLoot](../Code/Inventory/LoadoutTemplate/MapLoot.cs) |
 | `cameraRig` | 指向本图[战斗镜头](战斗镜头.prefab)实例中 `Camera Target` 上的 `ShoulderCameraRig`。主相机、虚拟相机、准星和渐隐 Shader 随预制体配置，见[镜头调参](../../Docs/Camera.md#调整镜头) |
 | `battleUI` | 指向本图[战斗界面](UI/战斗界面.prefab)的 [BattleUI](../Code/UI/BattleUI.cs)，由它绑定生命与武器 HUD、背包、角色预览和健康面板。准星与枪口受阻标志由战斗镜头管理 |
 
 **远距巡逻。** 要让存活的敌人[进入休眠](../../Docs/LocalLoading.md#巡逻与休眠)，敌人模板的 `inputPipelines` 只配一个 `EnemyInputPipeline`。检查起点脚下支撑和胶囊空间。有路点且步速大于零时，起点与各路点要能在 0.45 米内采到 NavMesh，整条路线可达且通畅。[路线校验](../Code/Input/PatrolJourney.cs)失败时保留活动实例。无路点或步速为零时可原地等待。
 
-**本机装配。** 激活前绑定身份和输入，联机时另接同步端。检查 `BattleUI` 的五项引用及启用状态，缺失会阻止本机视图打开。[ActorVisibility](../Code/Match/ActorVisibility.cs) 同步装配本人模型，异步加载视距内的其他模型。载入期间使用[轮廓材质](Characters/载入轮廓.mat)，存活角色首次提交动画后才一起切换外形和受击区。
+**撤离点配置。** `opensAfter` 是开局至首次开放的秒数，`wait` 是连续停留时间，`capacity` 是每批名额，0 表示不限人数。`interval` 从本批发车起算。设置名额、间隔或公共凭证都会启用批次。`pass` 可选无凭证、个人或公共。公共凭证另用 `boarding` 设置交票后的上车时间。凭证查[定义](Inventory/Definitions/ExtractionPass.asset)和[清单](Inventory/Manifests/撤离凭证.asset)，实际班次见[训练场示例](../../Docs/Project.md#搜索与撤离)。
+
+**本机装配。** 检查 `BattleUI` 已启用，除生命、武器、背包、预览和健康面板外，[raid](../Code/UI/RaidHud.cs) 的 `root`、`action`、`clock`、`routes`、`hint`、`marker` 也须绑定。缺项会阻止本机视图打开。两端按场景数组下标对应撤离点和物资标记，修改顺序时同步更新地图。
+
+[ActorVisibility](../Code/Match/ActorVisibility.cs) 同步装配本人模型，异步加载视距内的其他模型。载入期间使用[轮廓材质](Characters/载入轮廓.mat)，存活角色首次提交动画后才一起切换外形和受击区。
 
 ## 角色配置
 

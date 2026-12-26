@@ -73,6 +73,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 5f8bbf9999fb497ebc14bbcb774866f9, type: 2}
   - {fileID: 11400000, guid: 825d65d52c4840c4a87150e1c09dc6bb, type: 2}
   - {fileID: 11400000, guid: 05840fb2ae12474ba79cc1dd4ad05030, type: 2}
+  - {fileID: 11400000, guid: c7add37cb49e4bec99f59d75c70fd69c, type: 2}
   slots:
   - slotId: 0
     containerController: {fileID: 501003}

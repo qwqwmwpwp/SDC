@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace RPG4.LoadoutTemplate
 {
@@ -13,6 +14,7 @@ namespace RPG4.LoadoutTemplate
         [Tooltip("额外分区使用的干净容器预制体资产，不能引用已经绑定数据的场景视图。")]
         [SerializeField] private ContainerUI containerPrefab;
         private readonly List<ContainerUI> pool = new List<ContainerUI>();
+        private string currentSource;
 
         private void Awake() => Clear();
 
@@ -28,7 +30,7 @@ namespace RPG4.LoadoutTemplate
             return firstView.ValidateDisplayConfiguration(out error) && containerPrefab.ValidateDisplayConfiguration(out error);
         }
 
-        internal void Bind(IReadOnlyList<LootSectionSnapshot> sections, LoadoutWindowSession session)
+        internal void Bind(IReadOnlyList<LootSectionSnapshot> sections, LoadoutWindowSession session, LootPage page)
         {
             if (session == null || !session.IsActive || sections == null) { Clear(); return; }
             EnsureFirstView();
@@ -41,12 +43,20 @@ namespace RPG4.LoadoutTemplate
                 view.transform.SetSiblingIndex(visibleCount - 1);
                 view.gameObject.SetActive(true);
                 view.BindDisplay(session, section.Grid, section.Body, true);
+                if (view == firstView) view.ShowNavigation(page);
             }
             for (int i = visibleCount; i < pool.Count; i++) Hide(pool[i]);
+            if (page.Id != currentSource && content.GetComponentInParent<ScrollRect>() is { } scroll)
+            {
+                scroll.StopMovement();
+                scroll.verticalNormalizedPosition = 1f;
+            }
+            currentSource = page.Id;
         }
 
         internal void Clear()
         {
+            currentSource = null;
             EnsureFirstView();
             foreach (ContainerUI view in pool) Hide(view);
         }

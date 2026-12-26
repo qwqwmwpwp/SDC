@@ -1037,7 +1037,7 @@ GameObject:
   - component: {fileID: 1045}
   - component: {fileID: 1046}
   m_Layer: 5
-  m_Name: "\u9000\u51fa\u5bf9\u5c40"
+  m_Name: "行动选项"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -1180,7 +1180,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u9000\u51fa\u5bf9\u5c40"
+  m_text: "放弃行动"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: f12b676d56524a258bf2c7b19fee6454, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: f12b676d56524a258bf2c7b19fee6454, type: 2}

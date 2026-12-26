@@ -48,6 +48,15 @@ internal struct InventoryGroundMessage : NetworkMessage
     public string Session;
     public bool Closed;
     public GroundLootValue Ground;
+    public LootPage Page;
+    public ulong[] Reserved;
+}
+
+internal struct InventoryCycleRequest : NetworkMessage
+{
+    public uint Actor;
+    public string Session, Source;
+    public bool Forward;
 }
 
 internal struct InventoryReceipt : NetworkMessage

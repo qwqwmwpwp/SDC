@@ -10,6 +10,14 @@ namespace RPG4.LoadoutTemplate
         void Open(LocalLoadoutWindow window, string session);
         void Close(string session);
         void Submit(string session, LoadoutDropIntent intent);
+        void CycleLoot(string session, string source, bool forward);
+    }
+
+    // 主机只公开当前页和可选来源数量。翻页带回旧来源编号，不能按客户端提供的坐标访问物资。
+    public struct LootPage
+    {
+        public string Id, Label;
+        public int Index, Count;
     }
 
     // 本机用会话引用定向分发拖放事件，网络只传编号。展示端不持有窗口控制器。
@@ -27,11 +35,11 @@ namespace RPG4.LoadoutTemplate
         public readonly LoadoutSlotId SlotId;
         public readonly ContainerDisplaySnapshot Item, Storage;
         // 将数据端的临时快照转成只读显示投影。
-        internal LoadoutRoleBinding(LoadoutSlotId slot, ContainerSnapshot item, ContainerSnapshot storage)
+        internal LoadoutRoleBinding(LoadoutSlotId slot, ContainerSnapshot item, ContainerSnapshot storage, ulong[] reserved)
         {
             SlotId = slot;
-            Item = ContainerDisplaySnapshot.Capture(item);
-            Storage = ContainerDisplaySnapshot.Capture(storage);
+            Item = ContainerDisplaySnapshot.Capture(item, reserved);
+            Storage = ContainerDisplaySnapshot.Capture(storage, reserved);
         }
     }
 
@@ -42,15 +50,17 @@ namespace RPG4.LoadoutTemplate
         public readonly IReadOnlyList<LoadoutRoleBinding> Slots;
         public readonly bool HasLoot;
         public readonly IReadOnlyList<LootSectionSnapshot> Loot;
+        public readonly LootPage Page;
 
         // 固定本批显示更新，供窗口在消息回调中应用。
         internal LoadoutWindowState(LoadoutWindowSession session, List<LoadoutRoleBinding> slots,
-            bool hasLoot, List<LootSectionSnapshot> loot)
+            bool hasLoot, List<LootSectionSnapshot> loot, LootPage page)
         {
             Session = session;
             Slots = slots?.AsReadOnly();
             HasLoot = hasLoot;
             Loot = loot?.AsReadOnly();
+            Page = page;
         }
     }
 }
