@@ -65,8 +65,8 @@ namespace RPG4.LoadoutTemplate
                 if (!addresses.Add(endpoint.Id)) throw new InvalidDataException("槽位编号重复。");
                 if (item != null)
                 {
-                    if (item.ContainerType != id.Layout().Container || !ids.Add(item.Id))
-                        throw new InvalidDataException("装备槽与物品不匹配或物品身份重复。");
+                    if (!ids.Add(item.Id))
+                        throw new InvalidDataException("物品身份重复。");
                     var snapshot = endpoint.Snapshot;
                     if (!LoadoutOperations.Validate(snapshot, snapshot.Items, out string reason))
                         throw new InvalidDataException(reason);

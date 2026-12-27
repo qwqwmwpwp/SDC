@@ -44,37 +44,34 @@ namespace RPG4.Backpack.Equipment
             Item = item;
         }
 
-        // 允许短时合批，但既要符合发送节拍，也不能在主机时钟上持续透支射速。
-        private bool OnSchedule(IFirearmInventory inventory, double now, in ReportedRound report)
-        {
-            if (!inventory.IsAuthority || !(report.SentAt >= 0 && report.SentAt < double.PositiveInfinity) ||
-                report.SentAt + 0.015 < nextSendTime ||
-                !FirearmAmmoRules.TryPreviewShot(Item, inventory.Catalog, 0, out var preview) ||
-                report.Sequence != preview.Sequence || report.PelletCount != preview.Parameters.Ammo.PelletCount)
-                return false;
-            return now + Math.Min(0.35, 2d * preview.Parameters.Interval) >= NextShotTime;
-        }
-
         // 一次事务固定弹药、弹序和冷却。同步通知中的换枪不能让这发再次提交。
-        public bool TryCommit(IFirearmInventory inventory, double now, bool sustained, ReportedRound? report,
+        public bool TryCommit(IFirearmInventory inventory, double now, ReportedRound? report,
             out WeaponShot shot, out double recoveryEnd)
         {
             shot = default;
             recoveryEnd = 0;
-            if (committing || (report.HasValue ? !OnSchedule(inventory, now, report.Value) : now < NextShotTime))
-                return false;
+            if (committing) return false;
+            ShotRequirements? requirements = null;
+            if (report is ReportedRound remote)
+            {
+                // 先筛掉无效的发送时间。依赖弹药与配件的条件留给库存，在扣弹前一次核对。
+                if (!inventory.IsAuthority || !(remote.SentAt >= 0 && remote.SentAt < double.PositiveInfinity) ||
+                    remote.SentAt + 0.015 < nextSendTime) return false;
+                requirements = new ShotRequirements(remote.Sequence, remote.PelletCount, now, NextShotTime);
+            }
+            else if (now < NextShotTime) return false;
             var id = ItemId;
             committing = true;
             try
             {
-                if (!inventory.TryStartShot(id, out ConsumedRound round)) return false;
+                if (!inventory.TryStartShot(id, out ConsumedRound round, requirements)) return false;
                 var parameters = round.Parameters;
                 double time = Math.Max(now, NextShotTime);
                 NextShotTime = time + parameters.Interval;
                 if (report.HasValue)
                     nextSendTime = Math.Max(nextSendTime, report.Value.SentAt) + parameters.Interval;
                 recoveryEnd = time + round.ShotDuration;
-                shot = new WeaponShot(id, round.Sequence, time, sustained, parameters.Ammo.AmmoType, round.AmmoItemType,
+                shot = new WeaponShot(id, round.Sequence, time, parameters.Ammo.AmmoType, round.AmmoItemType,
                     parameters.Damage, round.Range, parameters.Spread, parameters.Ammo.PelletCount, round.RecoilPitch, round.RecoilYaw);
                 return true;
             }

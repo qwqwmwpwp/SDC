@@ -7,11 +7,11 @@ namespace RPG4.Backpack.Equipment
     public readonly struct WeaponShot
     {
         // 固定库存事务成功时的枪号、弹种以及本发的战斗参数。
-        public WeaponShot(ItemId weaponId, ulong sequence, double time, bool sustained,
+        public WeaponShot(ItemId weaponId, ulong sequence, double time,
             BackpackTag ammoType, BackpackTag ammoItemType, float damage, float range,
             float spreadDegrees, int pelletCount, float recoilPitch, float recoilYaw)
         {
-            WeaponId = weaponId; Sequence = sequence; Time = time; Sustained = sustained;
+            WeaponId = weaponId; Sequence = sequence; Time = time;
             AmmoType = ammoType; AmmoItemType = ammoItemType; Damage = damage; Range = range;
             SpreadDegrees = spreadDegrees; PelletCount = pelletCount;
             RecoilPitch = recoilPitch; RecoilYaw = recoilYaw;
@@ -19,7 +19,6 @@ namespace RPG4.Backpack.Equipment
         public ItemId WeaponId { get; }
         public ulong Sequence { get; }
         public double Time { get; }
-        public bool Sustained { get; }
         public BackpackTag AmmoType { get; }
         public BackpackTag AmmoItemType { get; }
         public float Damage { get; }

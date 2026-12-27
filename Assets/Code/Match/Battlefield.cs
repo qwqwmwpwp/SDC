@@ -43,7 +43,7 @@ public sealed class Battlefield : MonoBehaviour
     private Player human, enemy;
     private Transform staging;
     private BattleClient client;
-    private bool running;
+    private bool running, rivals;
     internal event Action FramePublished;
     internal BattleWorld World { get; private set; }
     internal LoadoutCatalog Catalog => human.GetComponent<CharacterEquipment>().Loadout.Catalog;
@@ -55,15 +55,23 @@ public sealed class Battlefield : MonoBehaviour
     internal float MaxHealth(bool bot) => (bot ? enemy : human).GetComponent<CharacterHealth>().MaxHealth;
     internal Player FindActive(uint id) => active.TryGetValue(id, out var actor) ? actor : null;
 
-    // 地图只提供场景对象与出生配置。战场运行和本机观察分别接入，不从 Local 推断权威。
-    internal bool Initialize(LobbyAssets models, Player enemyPrefab, bool authority,
-        float combat, IBattleReplication replication)
+    // 开局锁定阵营和出生规则。仅生成 AI 的权威端需要敌人模板与出生点。
+    internal bool Initialize(LobbyAssets models, EnemyInputPipeline enemyPrefab, MatchMode mode, bool authority,
+        float combat, IBattleReplication replication, out string error)
     {
+        error = null;
         if (!isActiveAndEnabled || exits.Length == 0 || Array.Exists(exits, p => p == null || p.radius <= 0 || p.wait <= 0)
-            || authority && (!playerSpawn || Array.Exists(enemySpawns, s => !s.origin)))
+            || authority && !playerSpawn)
             return false;
+        rivals = mode is MatchMode.Versus or MatchMode.Mixed;
+        enemy = null;
+        if (authority && mode != MatchMode.Versus)
+        {
+            if (!enemyPrefab || !enemyPrefab.TryGetComponent(out enemy)) error = "大厅缺少有效的敌人预制体";
+            else if (Array.Exists(enemySpawns, s => !s.origin)) error = "地图缺少有效的敌人出生点";
+            if (error != null) return false;
+        }
         human = models.Runtime;
-        enemy = enemyPrefab;
         staging = new GameObject("待入场角色").transform;
         staging.gameObject.SetActive(false);
         staging.SetParent(transform, true);
@@ -80,12 +88,23 @@ public sealed class Battlefield : MonoBehaviour
         return true;
     }
 
-    // 从出生点附近向外寻找有地面、站得下且没有其他角色占用的位置。
-    private Vector3 FindSpawn(bool initial, bool rival, Player joining = null)
+    // 合作与敌对出生点共用坡度和净空判定。
+    private static bool TryStandAt(Vector3 origin, out Vector3 point)
+    {
+        point = default;
+        if (!Physics.Raycast(origin + Vector3.up, Vector3.down, out var floor, 2f, CharacterPhysics.GameplayMask,
+            QueryTriggerInteraction.Ignore) || floor.normal.y < .7f) return false;
+        point = floor.point + Vector3.up * .01f;
+        return !Physics.CheckCapsule(point + Vector3.up * .38f, point + Vector3.up * 1.5f, .35f,
+            CharacterPhysics.GameplayMask, QueryTriggerInteraction.Ignore);
+    }
+
+    // 首批计入已预留的位置。补入选点在参战登记前完成，本人和其他等待者均不占位。
+    private Vector3 FindSpawn()
     {
         Physics.SyncTransforms();
         // 敌对玩家在候选点中优先选远离存活者的位置。补入时重新核验占用和地面。
-        if (rival)
+        if (rivals)
         {
             float best = -1;
             Vector3 result = default;
@@ -94,14 +113,10 @@ public sealed class Battlefield : MonoBehaviour
             foreach (var anchor in rivalSpawns)
             {
                 var origin = offset == 0 ? anchor : anchor + Quaternion.Euler(0, offset * 90, 0) * Vector3.forward * 2.8f;
-                if (!Physics.Raycast(origin + Vector3.up, Vector3.down, out var hit, 2f, CharacterPhysics.GameplayMask,
-                    QueryTriggerInteraction.Ignore) || hit.normal.y < .7f) continue;
-                Vector3 p = hit.point + Vector3.up * .01f;
-                if (Physics.CheckCapsule(p + Vector3.up * .38f, p + Vector3.up * 1.5f, .35f,
-                    CharacterPhysics.GameplayMask, QueryTriggerInteraction.Ignore)) continue;
+                if (!TryStandAt(origin, out var p)) continue;
                 float nearest = float.MaxValue;
                 foreach (var actor in actors)
-                    if (actor && actor != joining && !actor.IsDead)
+                    if (actor && World.Round.CountsForCombat(actor.Record))
                         nearest = Mathf.Min(nearest, (actor.Record.Position - p).sqrMagnitude);
                 if (nearest > best && nearest > 1f) { best = nearest; result = p; }
             }
@@ -111,13 +126,8 @@ public sealed class Battlefield : MonoBehaviour
         for (int step = 0; step < ring * 8; ++step)
         {
             var offset = Quaternion.Euler(0f, 45f * step / ring, 0f) * playerSpawn.right;
-            var point = playerSpawn.position + offset * (1.6f * ring);
-            if (!Physics.Raycast(point + Vector3.up, Vector3.down, out var floor, 2f, CharacterPhysics.GameplayMask,
-                QueryTriggerInteraction.Ignore) || floor.normal.y < 0.7f) continue;
-            point = floor.point + Vector3.up * 0.01f;
-            if (initial && Reserved(point)) continue;
-            if (!Physics.CheckCapsule(point + Vector3.up * 0.38f, point + Vector3.up * 1.5f, 0.35f,
-                CharacterPhysics.GameplayMask, QueryTriggerInteraction.Ignore)) return point;
+            if (TryStandAt(playerSpawn.position + offset * (1.6f * ring), out var point) &&
+                (running || !Reserved(point))) return point;
         }
         return playerSpawn.position;
     }
@@ -132,15 +142,15 @@ public sealed class Battlefield : MonoBehaviour
     }
 
     // 首批远端一起预留位置，补入者等装备确认后再按场上实际占用选点。
-    internal void SpawnHuman(uint id, MatchMode mode, bool local, byte model, LoadoutKit kit, bool initial = true)
+    internal void SpawnHuman(uint id, bool local, byte model, LoadoutKit kit, bool initial = true)
     {
-        var position = initial && !local ? FindSpawn(true, mode is MatchMode.Versus or MatchMode.Mixed) : playerSpawn.position;
-        World.AddHuman(id, mode, local, model, kit, position, playerSpawn.eulerAngles.y);
+        var position = initial && !local ? FindSpawn() : playerSpawn.position;
+        World.AddHuman(id, rivals ? (int)id + 2 : 1, local, model, kit, position, playerSpawn.eulerAngles.y);
     }
 
-    internal void SpawnEnemies(MatchMode mode, Func<uint> nextId)
+    internal void SpawnEnemies(Func<uint> nextId)
     {
-        if (mode == MatchMode.Versus) return;
+        if (!enemy) return;
         for (int i = 0; i < enemySpawns.Length; ++i)
         {
             var origin = enemySpawns[i].origin;
@@ -198,7 +208,7 @@ public sealed class Battlefield : MonoBehaviour
 
     internal void ActivateLate(Player actor)
     {
-        actor.Record.Position = actor.transform.position = FindSpawn(false, actor.Record.Faction != 1, actor);
+        actor.Record.Position = actor.transform.position = FindSpawn();
         Activate(actor);
     }
 

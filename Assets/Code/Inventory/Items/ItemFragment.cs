@@ -21,6 +21,17 @@ namespace RPG4.Backpack.Items
         /// <summary>深拷贝出一个独立的片段实例。</summary>
         public abstract ItemFragment DeepCopy();
 
+        // 顶层片段和嵌套数值项都必须独立复制，配置校验由外层按完整路径执行。
+        internal ItemFragment CopyChecked(string path)
+        {
+            var copy = DeepCopy();
+            if (copy == null) throw new InvalidOperationException($"{path} 的 DeepCopy 返回了 null。");
+            if (ReferenceEquals(this, copy)) throw new InvalidOperationException($"{path} 的 DeepCopy 返回了源实例。");
+            if (copy.GetType() != GetType())
+                throw new InvalidOperationException($"{path} 的 DeepCopy 类型不一致：{GetType().Name} -> {copy.GetType().Name}。");
+            return copy;
+        }
+
         /// <summary>校验片段配置，路径用于生成可诊断的错误信息。</summary>
         internal virtual void ValidateConfiguration(string path)
         {

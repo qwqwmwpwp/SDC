@@ -65,6 +65,27 @@ namespace RPG4.Backpack.Items
         }
     }
 
+    // 按本次提交的实际弹药和配件核对单发要求。只读枪械给出的时钟值，不推进冷却。
+    public readonly struct ShotRequirements
+    {
+        private readonly ulong sequence;
+        private readonly int pellets;
+        private readonly double now, nextShotTime;
+
+        public ShotRequirements(ulong sequence, int pellets, double now, double nextShotTime)
+        {
+            this.sequence = sequence;
+            this.pellets = pellets;
+            this.now = now;
+            this.nextShotTime = nextShotTime;
+        }
+
+        // 短时合批最多提前两个实际射击间隔，且不得超过 0.35 秒。
+        internal bool Accepts(in ConsumedRound round) =>
+            round.Sequence == sequence && round.Parameters.Ammo.PelletCount == pellets &&
+            now + Math.Min(0.35, 2d * round.Parameters.Interval) >= nextShotTime;
+    }
+
     // 保存一次库存扣弹所对应的弹种、参数与序号，供动作和表现使用。
     public readonly struct ConsumedRound
     {

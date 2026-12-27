@@ -79,7 +79,8 @@ namespace RPG4.LoadoutTemplate
         public object EventSource { get; } = new object();
         public (string id, int revision, int contents, bool ready) DisplayVersion =>
             (Id, Revision, Item?.Storage?.Revision ?? 0, IsAvailable);
-        public ContainerSnapshot Snapshot => new ContainerSnapshot(Id, Item?.ContainerType ?? ContainerKind.None,
+        // 空槽和交换后的候选物都服从槽位本身的类别。
+        public ContainerSnapshot Snapshot => new ContainerSnapshot(Id, SlotId.Layout().Container,
             Item?.Definition.Icon, Item == null ? Array.Empty<InventoryEntry>() : new[] { Item }, eventSource: EventSource,
             revision: Revision, isSlot: true, rule: Rule, rejectContainers: false, isReady: IsAvailable, reserved: CaptureReservations());
 

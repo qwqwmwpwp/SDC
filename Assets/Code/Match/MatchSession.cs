@@ -140,13 +140,12 @@ public sealed partial class MatchSession : MonoBehaviour
     // 先为主机与首批玩家分配出生位置，再准备地图中的敌人。
     private void PrepareActors()
     {
-        var mode = online?.Room.Mode ?? MatchMode.Offline;
         uint id = 1;
         uint Next() => online?.NextId() ?? ++id;
-        battle.SpawnHuman(online?.Room.Self ?? id, mode, true, Profile.Model, localKit);
+        battle.SpawnHuman(online?.Room.Self ?? id, true, Profile.Model, localKit);
         localKit = null;
         online?.PrepareFirstPlayers();
-        battle.SpawnEnemies(mode, Next);
+        battle.SpawnEnemies(Next);
     }
 
     // 联机会话提供房间和入场通知，大厅负责切图与页面过渡。
@@ -252,21 +251,16 @@ public sealed partial class MatchSession : MonoBehaviour
     private void MapReady(Scene scene)
     {
         battle = Battlefield.Find(scene);
-        Player enemy = null;
-        bool needsAI = online == null || online.IsServer && online.Room.Mode != MatchMode.Versus;
-        if (needsAI && (!enemyPrefab || !enemyPrefab.TryGetComponent(out enemy)))
-        {
-            Exit("大厅缺少有效的敌人预制体");
-            return;
-        }
+        string error = null;
+        var mode = online?.Room.Mode ?? MatchMode.Offline;
         int combat = BattleRange.CombatDistance(Profile.Role.ManifestCatalog);
         float view = online?.Room.ViewDistance ?? Mathf.Max(BattleRange.DefaultView, combat);
         // 编辑器直接从战场启动时它已经是活动场景，重复设为活动场景会返回 false。
         if (!battle || (SceneManager.GetActiveScene() != scene && !SceneManager.SetActiveScene(scene)) ||
-            !battle.Initialize(lobby, enemy, online == null || online.IsServer, combat, online) ||
+            !battle.Initialize(lobby, enemyPrefab, mode, online == null || online.IsServer, combat, online, out error) ||
             !battle.OpenView(lobby, Profile.Sensitivity, view))
         {
-            Exit("地图缺少战场入口或有效撤离点");
+            Exit(error ?? "地图缺少战场入口、有效撤离点或本机视图");
             return;
         }
         BindRaid();
@@ -278,10 +272,11 @@ public sealed partial class MatchSession : MonoBehaviour
         AdvanceRound();
     }
 
-    // 取消连接和载图只用于尚未放行的入口。过期按钮不能中止已启用的战场。
+    // 重连时本人副本可在放行前激活。只退出本次连接，原出战记录仍等主机确认。
     internal void CancelEntry()
     {
-        if (!HasResult && (!Local || !Local.isActiveAndEnabled)) Exit(null);
+        bool released = online?.CanPlay ?? (offlinePhase == RoomPhase.Playing);
+        if (!HasResult && !released) Exit(null);
     }
 
     // 先释放网络与角色，再撤场。载入操作不可取消，需等原操作完成后卸载同一张地图。

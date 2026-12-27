@@ -21,8 +21,6 @@ internal sealed class GunsmithStage : IDisposable
     private readonly ItemAssemblyModelView assembly;
     private readonly UniversalRenderPipeline.SingleCameraRequest request = new();
     private readonly Vector3 frame;
-    private RuntimeItem shown;
-    private int structureRevision;
     private float yaw, pitch, zoom = 1f;
     private bool dirty;
 
@@ -85,6 +83,7 @@ internal sealed class GunsmithStage : IDisposable
             rim.color = new Color(.61f, .82f, 1f);
             rim.range = 2.2f;
             rim.intensity = 1.45f;
+            stage.SetActive(false);
             Show(entry.RuntimeItem);
         }
         catch
@@ -118,14 +117,8 @@ internal sealed class GunsmithStage : IDisposable
 
     internal void Show(RuntimeItem root)
     {
-        if (root?.WeaponState == null) throw new ArgumentException("预览需要完整的枪械根物品。", nameof(root));
-        if (ReferenceEquals(root, shown) && structureRevision == root.StructureRevision) return;
-        // 让新生成的子视图完成生命周期注册，即使本帧内又被另一个候选替换，也能正常解绑。
-        stage.SetActive(true);
-        try { weapon.ApplyItemState(root); }
-        finally { stage.SetActive(false); }
-        shown = root;
-        structureRevision = root.StructureRevision;
+        if (assembly.IsBoundTo(root)) return;
+        weapon.Bind(root);
         dirty = true;
     }
 
@@ -207,7 +200,6 @@ internal sealed class GunsmithStage : IDisposable
 
     public void Dispose()
     {
-        shown = null;
         if (weapon) weapon.Unbind();
         if (stage)
         {

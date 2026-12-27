@@ -108,7 +108,7 @@ internal sealed class CharacterCombat
 
     internal bool SubmitRemote<T>(FirearmRuntime gun, in WeaponShotOrigin origin, T path, in ReportedRound report)
         where T : struct, IShotPath =>
-        CanReceive() && execution.Submit(gun, origin, path, report, false, out _, out _);
+        CanReceive() && execution.Submit(gun, origin, path, report, out _, out _);
 
     internal bool BeginRemoteReload(FirearmRuntime gun, ulong id, Action<ItemId, ulong, bool> reply) =>
         CanReceive() && execution.AllowsAction(gun) && attack.BeginRemoteReload(gun, id, reply);

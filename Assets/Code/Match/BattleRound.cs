@@ -84,6 +84,10 @@ internal sealed class BattleRound
     internal bool IsPlaying(uint actor) =>
         players.TryGetValue(actor, out var member) && member.Playing;
 
+    // 首批预留位置时尚未开局。开局后只计算已参战的活人（含断线者）和存活 AI。
+    internal bool CountsForCombat(BattleActor actor) =>
+        !actor.Life.Dead && (!started || actor.BotIndex >= 0 || IsPlaying(actor.Id));
+
     internal uint Watching(uint actor) =>
         players.TryGetValue(actor, out var member) ? member.Watching : 0;
 

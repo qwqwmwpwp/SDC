@@ -105,8 +105,7 @@ namespace RPG4.LoadoutTemplate
             LootSectionKind kind = LootSectionKind.GroundStorage)
         {
             section = null;
-            if (IsWarehouse || item.Storage == null || item.Count != 1 || item.ContainerType == ContainerKind.None ||
-                item.Storage.Kind != item.ContainerType || !item.Storage.RejectContainers || string.IsNullOrWhiteSpace(item.Id))
+            if (IsWarehouse || item.ContainerType == ContainerKind.None || !item.HasMatchingStorage || string.IsNullOrWhiteSpace(item.Id))
             {
                 error = "地面容器缺少有效的储物实例。";
                 return false;

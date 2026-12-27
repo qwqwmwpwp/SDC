@@ -37,12 +37,14 @@ namespace RPG4.Backpack.Items
             if (fragmentTemplates == null) throw new ArgumentNullException(nameof(fragmentTemplates));
 
             List<ItemFragment> copies = new List<ItemFragment>();
-            int index = 0;
             foreach (ItemFragment fragment in fragmentTemplates)
             {
-                string path = $"Fragments[{index}]";
-                copies.Add(CopyFragment(fragment, path));
-                index++;
+                string path = $"Fragments[{copies.Count}]";
+                if (fragment == null) throw new InvalidOperationException($"{path} 为空。");
+                fragment.ValidateConfiguration(path);
+                var copy = fragment.CopyChecked(path);
+                copy.ValidateConfiguration(path);
+                copies.Add(copy);
             }
 
             itemType = newItemType;
@@ -75,7 +77,7 @@ namespace RPG4.Backpack.Items
 
             ValidateConfiguration();
             ValidateInitialStackCount(initialStackCount);
-            return new RuntimeItem(id, itemType, CloneFragments(true, randomSource), initialStackCount);
+            return new RuntimeItem(id, itemType, CloneFragments(randomSource), initialStackCount);
         }
 
         /// <summary>创建无标识的运行时实例，失败时返回 false 并给出原因而不抛异常。</summary>
@@ -179,7 +181,7 @@ namespace RPG4.Backpack.Items
                 ValidateConfiguration();
                 var id = snapshot.ItemId;
                 List<ItemFragment> restored;
-                if (reissue == null || preserveValues) restored = CloneFragments(false, null);
+                if (reissue == null || preserveValues) restored = CloneFragments();
                 else
                 {
                     // 根清单来自显示定义，子清单已按类型由目录解析。只使用目录清单的随机结果。
@@ -188,10 +190,10 @@ namespace RPG4.Backpack.Items
                     { error = "出战物品清单不匹配。"; return false; }
                     if (source != this) source.ValidateConfiguration();
                     source.ValidateInitialStackCount(snapshot.StackCount);
-                    var generated = source.CloneFragments(true, UnityItemRandomSource.Instance);
+                    var generated = source.CloneFragments(UnityItemRandomSource.Instance);
                     if (!RuntimeItemSnapshotCodec.TryCaptureNumbers(generated, out var rolled, out error)) return false;
                     numbers = rolled;
-                    restored = source == this ? generated : CloneFragments(false, null);
+                    restored = source == this ? generated : CloneFragments();
                 }
                 if (reissue != null) id = reissue(id);
                 item = new RuntimeItem(id, itemType, restored, snapshot.StackCount, false);
@@ -343,20 +345,20 @@ namespace RPG4.Backpack.Items
             }
         }
 
-        /// <summary>按模板顺序克隆片段；initializeRuntime 为 true 时执行首次随机化。</summary>
-        private List<ItemFragment> CloneFragments(bool initializeRuntime, IItemRandomSource randomSource)
+        // 调用处已校验整份清单。恢复快照时不传随机源，数值由快照按原下标写回。
+        private List<ItemFragment> CloneFragments(IItemRandomSource randomSource = null)
         {
             List<ItemFragment> runtimeFragments = new List<ItemFragment>(fragments.Count);
             for (int i = 0; i < fragments.Count; i++)
             {
                 string path = $"Fragments[{i}]";
-                ItemFragment copy = CopyFragment(fragments[i], path);
-                if (initializeRuntime)
+                var copy = fragments[i].CopyChecked(path);
+                copy.ValidateConfiguration(path);
+                if (randomSource != null)
                 {
                     copy.InitializeRuntime(randomSource);
+                    copy.ValidateConfiguration(path);
                 }
-
-                copy.ValidateConfiguration(path);
                 runtimeFragments.Add(copy);
             }
 
@@ -364,33 +366,6 @@ namespace RPG4.Backpack.Items
         }
 
         private string DisplayName => string.IsNullOrEmpty(name) ? nameof(ItemManifest) : name; // 用于日志的可读名称，缺省回退为类型名。
-
-        /// <summary>深拷贝单个片段，并校验拷贝结果是独立且同类型的新实例。</summary>
-        private static ItemFragment CopyFragment(ItemFragment source, string path)
-        {
-            if (source == null) throw new InvalidOperationException($"{path} 为空。");
-            source.ValidateConfiguration(path);
-
-            ItemFragment copy = source.DeepCopy();
-            if (copy == null)
-            {
-                throw new InvalidOperationException($"{path} 的 DeepCopy 返回了 null。");
-            }
-
-            if (ReferenceEquals(source, copy))
-            {
-                throw new InvalidOperationException($"{path} 的 DeepCopy 返回了源实例。");
-            }
-
-            if (copy.GetType() != source.GetType())
-            {
-                throw new InvalidOperationException(
-                    $"{path} 的 DeepCopy 类型不一致：{source.GetType().Name} -> {copy.GetType().Name}。");
-            }
-
-            copy.ValidateConfiguration(path);
-            return copy;
-        }
 
         /// <summary>校验物品类型标签非空且格式合法。</summary>
         private static void ValidateItemType(BackpackTag candidate)

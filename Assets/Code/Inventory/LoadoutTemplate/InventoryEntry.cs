@@ -20,6 +20,11 @@ namespace RPG4.LoadoutTemplate
         public BackpackContainerData Storage { get; }
         public bool IsContainer => ContainerType != ContainerKind.None || Storage != null;
 
+        // 普通物品没有内格。容器本体须单件存放，内格类型一致且禁止嵌套。
+        internal bool HasMatchingStorage => ContainerType == ContainerKind.None
+            ? Storage == null
+            : Count == 1 && Storage is { RejectContainers: true } bag && bag.Kind == ContainerType;
+
         internal InventoryEntry(LoadoutItemDefinition definition, string id, Vector2Int origin, Vector2Int size,
             int count, BackpackContainerData storage, RuntimeItem runtimeItem, bool rotated = false)
         {

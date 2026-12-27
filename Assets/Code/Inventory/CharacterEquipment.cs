@@ -84,7 +84,7 @@ public sealed class CharacterEquipment : MonoBehaviour
         {
             CurrentWeapon.Rebind(item);
             if (mount && mount.Equipped && mount.Equipped.ShotView)
-                mount.Equipped.ShotView.ApplyItemState(item);
+                mount.Equipped.ShotView.Bind(item);
             return;
         }
         ClearWeapon();

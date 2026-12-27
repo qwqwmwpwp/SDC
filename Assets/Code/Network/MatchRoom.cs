@@ -66,14 +66,80 @@ internal sealed class MatchRoom
         internal string Name;
         internal byte Model;
         internal NetworkConnectionToClient Peer;
-        internal LoadoutKit Kit;
         internal PlayerSync Sync;
-        internal bool Initial;
-        internal Entry Step;
-        internal double EntryDeadline;
         internal byte[] Exclusions;
+        private double deadline;
+        internal LoadoutKit Kit { get; private set; }
+        internal bool Initial { get; private set; }
+        internal Entry Step { get; private set; }
+        internal bool TimedOut => deadline > 0 && Time.realtimeSinceStartupAsDouble >= deadline;
         internal bool Ready => Step is not (Entry.Waiting or Entry.Settled);
         internal bool Receiving => Step is Entry.Syncing or Entry.Confirmed or Entry.Playing;
+
+        internal Seat(Entry step = Entry.Waiting) => Step = step;
+
+        // 未放行前保留通过校验的清单。补入者准备成功后直接等待载图。
+        internal void Prepare(LoadoutKit kit, bool running = false)
+        {
+            Kit = kit;
+            Step = kit == null ? Entry.Waiting : running ? Entry.Loading : Entry.Prepared;
+        }
+
+        // 重连不再参与首批等待，离线期间不计时。
+        internal void AwaitMap(bool initial = false)
+        {
+            Step = Entry.Loading;
+            Initial = initial;
+            deadline = 0;
+        }
+
+        // 只有首次下发本次载图通知才开始计时。其他成员进出房间不续期。
+        internal void SendRoom(RoomState message)
+        {
+            message.Self = Id;
+            Peer.Send(message);
+            if (Step == Entry.Loading && deadline == 0) deadline = Time.realtimeSinceStartupAsDouble + 60;
+        }
+
+        internal void BeginSync()
+        {
+            Step = Entry.Syncing;
+            deadline = Time.realtimeSinceStartupAsDouble + 30;
+        }
+
+        // 载图完成只解除当前席位的等待，等队友时不再计时。
+        internal bool MapLoaded()
+        {
+            if (Step != Entry.Loading) return false;
+            Step = Entry.Loaded;
+            deadline = 0;
+            return true;
+        }
+
+        internal bool InventoryConfirmed(uint actor)
+        {
+            if (Step != Entry.Syncing || !Peer.isReady || Id != actor) return false;
+            Step = Entry.Confirmed;
+            deadline = 0;
+            return true;
+        }
+
+        // 放行后只使用战场库存，断线时不再凭旧清单重建角色。
+        internal void Release()
+        {
+            Step = Entry.Playing;
+            Kit = null;
+            Initial = false;
+        }
+
+        // 结算可能发生在重连载图或同步期间。停止等待，保留连接供本人领取。
+        internal void Settle()
+        {
+            Step = Entry.Settled;
+            Sync = null;
+            Exclusions = null;
+            deadline = 0;
+        }
     }
 
     private enum Admission { Connected, Offered, Denied }
@@ -109,18 +175,17 @@ internal sealed class MatchRoom
     {
         if (seat.Id != state.Self) completed[seat.Key] = seat.Id;
         absent.Remove(seat);
-        seat.Exclusions = null;
-        seat.Step = Entry.Settled;
-        seat.Sync = null;
-        seat.Kit = null;
-        seat.Initial = false;
-        seat.EntryDeadline = 0;
+        seat.Settle();
     }
 
     // 同一席位可能先后绑定不同连接，迟到的确认必须属于当前这次连接。
     internal Seat Member(NetworkConnectionToClient peer) =>
         peer?.authenticationData is Seat seat && seat.Peer == peer &&
         (seat.Sync == null || seat.Sync.Session == session) ? seat : null;
+
+    // 两种回执都必须来自当前连接与本局锁定的房间版本。
+    internal Seat Entering(NetworkConnectionToClient peer, Guid room, uint revision) =>
+        state.Running && room == state.Id && revision == state.Revision ? Member(peer) : null;
 
     // 上行战斗操作只由已获放行的本人发起。Mirror 就绪只代表可接收战场更新。
     internal PlayerSync OwnedBy(NetworkConnectionToClient peer, uint? id = null)
@@ -159,8 +224,7 @@ internal sealed class MatchRoom
             Id = Guid.NewGuid(), Self = session.NextId(), Mode = mode, Limit = limit, AllowLate = late, Revision = 1,
             Scene = scene, ViewDistance = BattleRange.ClampView(viewDistance, minimumDistance)
         };
-        seats.Add(new Seat { Id = state.Self, Name = session.Profile.Name, Model = session.Profile.Model,
-            Step = Entry.Prepared });
+        seats.Add(new Seat(Entry.Prepared) { Id = state.Self, Name = session.Profile.Name, Model = session.Profile.Model });
         NetworkServer.OnConnectedEvent += peer =>
             pending.Add(peer, (Admission.Connected, Time.realtimeSinceStartupAsDouble + OnlineSession.JoinTimeout));
         NetworkServer.OnDisconnectedEvent += Left;
@@ -191,8 +255,7 @@ internal sealed class MatchRoom
         {
             var seat = seats[i];
             if (seat.Peer == null || seat.Step is Entry.Playing or Entry.Settled) continue;
-            if (!ContinueOrRevoke(seat) || seat.EntryDeadline == 0d ||
-                Time.realtimeSinceStartupAsDouble < seat.EntryDeadline) continue;
+            if (!ContinueOrRevoke(seat) || !seat.TimedOut) continue;
             if (session.Participant(seat.Id) == null) Revoke(seat, "载图或装备同步超时，本次未入场");
             else seat.Peer.Disconnect(); // 已放行者的原角色和档案锁必须保留。
         }
@@ -258,7 +321,7 @@ internal sealed class MatchRoom
         {
             if (request.Resume != actor) { Reject(peer, "本局已经结算，不能重复入场"); return; }
             // 补领不占用参战名额，没有载图或观战资格，仅能确认本人的结果。
-            Authorize(peer, new Seat { Id = actor, Key = key, Step = Entry.Settled });
+            Authorize(peer, new Seat(Entry.Settled) { Id = actor, Key = key });
             var room = state;
             room.Self = actor;
             room.Members = Array.Empty<RoomMember>();
@@ -308,8 +371,7 @@ internal sealed class MatchRoom
             // 未收到载图通知就断开时，本机档案未锁定，旧清单不能覆盖后来的整备。
             if (request.Resume == 0)
             {
-                seat.Step = Entry.Waiting;
-                seat.Kit = null;
+                seat.Prepare(null);
                 seat.Name = request.Name;
                 seat.Model = request.Model;
             }
@@ -354,11 +416,9 @@ internal sealed class MatchRoom
             }
             return;
         }
-        seat.Initial = false;
-        seat.EntryDeadline = 0d;
         if (state.Running && seat.Ready)
         {
-            seat.Step = Entry.Loading;
+            seat.AwaitMap();
             absent.Add(seat);
             session.Detach(seat);
         }
@@ -389,17 +449,15 @@ internal sealed class MatchRoom
         state.AllowLate = late;
         ++state.Revision;
         foreach (var seat in seats)
-        {
-            seat.Kit = null;
-            seat.Step = seat.Id == state.Self ? Entry.Prepared : Entry.Waiting;
-        }
+            if (seat.Id != state.Self) seat.Prepare(null);
         SyncRoom();
     }
 
     // 按当前地图和角色配置校验整备清单。
     private void Prepare(NetworkConnectionToClient peer, PrepareSeat request)
     {
-        if (peer.authenticationData is not Seat seat || seat.Peer != peer || seat.Step == Entry.Settled ||
+        var seat = Member(peer);
+        if (seat == null || seat.Step == Entry.Settled ||
             state.Running && seat.Ready || !ContinueOrRevoke(seat)) return;
         if (request.Revision != state.Revision || !session.Profile.Assets.ValidModel(request.Model))
         {
@@ -407,11 +465,11 @@ internal sealed class MatchRoom
             return;
         }
         bool wasReady = seat.Ready;
-        seat.Kit = null;
+        LoadoutKit kit = null;
         if (request.Equipment != null &&
-            !session.Profile.Assets.PrepareKit(request.Equipment, out seat.Kit, out string error))
+            !session.Profile.Assets.PrepareKit(request.Equipment, out kit, out string error))
             peer.Send(new RoomNotice { Text = error });
-        seat.Step = seat.Kit == null ? Entry.Waiting : state.Running ? Entry.Loading : Entry.Prepared;
+        seat.Prepare(kit, state.Running);
         if (wasReady == seat.Ready && seat.Model == request.Model) return;
         seat.Model = request.Model;
         SyncRoom();
@@ -428,11 +486,8 @@ internal sealed class MatchRoom
     {
         if (phase == RoomPhase.Loading)
             foreach (var seat in seats)
-            {
-                seat.Step = Entry.Loading;
-                seat.Initial = seat.Id != state.Self;
-            }
-        if (phase == RoomPhase.Playing) seats[0].Step = Entry.Playing;
+                seat.AwaitMap(seat.Id != state.Self);
+        if (phase == RoomPhase.Playing) seats[0].Release();
         state.Phase = phase;
         SyncRoom(phase == RoomPhase.Playing);
     }
@@ -472,15 +527,7 @@ internal sealed class MatchRoom
             };
         }
         session.SetRoom(state);
-        var message = state;
         foreach (var seat in seats)
-        {
-            if (seat.Peer == null || !includePlaying && seat.Peer.isReady) continue;
-            // 首次告知载入时开始计时，其他成员进出房间不会重置该期限。
-            if (state.Running && seat.Ready && seat.Step == Entry.Loading && seat.EntryDeadline == 0d)
-                seat.EntryDeadline = Time.realtimeSinceStartupAsDouble + 60d;
-            message.Self = seat.Id;
-            seat.Peer.Send(message);
-        }
+            if (seat.Peer != null && (includePlaying || !seat.Peer.isReady)) seat.SendRoom(state);
     }
 }

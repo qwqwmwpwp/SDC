@@ -67,11 +67,10 @@ namespace RPG4.Backpack.Items
                 for (RuntimeItem ancestor = owner; ancestor != null; ancestor = ancestor.ParentItem)
                     if (ReferenceEquals(ancestor, item)) throw new InvalidOperationException("装配不能形成循环。");
             }
-            if (previous != null) { previous.Changed -= OnChildChanged; previous.ParentItem = null; children.Remove(slotId); }
-            if (item != null) { children.Add(slotId, item); item.ParentItem = owner; item.Changed += OnChildChanged; }
+            if (previous != null) { previous.ParentItem = null; children.Remove(slotId); }
+            if (item != null) { children.Add(slotId, item); item.ParentItem = owner; }
             owner.AdvanceStateRevision(false);
         }
-        private void OnChildChanged(RuntimeItem item) => owner.PublishStateChanged();
     }
 
     public static class ItemAssemblyTraversal
@@ -79,14 +78,16 @@ namespace RPG4.Backpack.Items
         public static IEnumerable<RuntimeItem> Enumerate(RuntimeItem root, bool includeRoot = true)
         {
             if (root == null) yield break;
-            int count = 0;
+            // 单个物品无需为装配树分配引用和编号查重集合。
+            if (root.Assembly.InstalledChildren.Count == 0)
+            {
+                if (includeRoot) yield return root;
+                yield break;
+            }
             var seen = new HashSet<RuntimeItem>();
             var ids = new HashSet<ulong>();
             foreach (RuntimeItem item in Walk(root, 0, seen, ids))
-            {
-                if (++count > RuntimeItemSnapshot.MaxTreeItems) throw new InvalidOperationException("物品树节点超限。");
                 if (includeRoot || !ReferenceEquals(item, root)) yield return item;
-            }
         }
         private static IEnumerable<RuntimeItem> Walk(RuntimeItem item, int depth, HashSet<RuntimeItem> seen, HashSet<ulong> ids)
         {

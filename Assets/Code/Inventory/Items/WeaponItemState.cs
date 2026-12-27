@@ -72,6 +72,14 @@ namespace RPG4.Backpack.Items
             Durability = Definition.MaxDurability;
         }
 
+        // 仅用于初始化或事务工作副本。装填成功后保留原耐久和射击序号。
+        internal bool TryChamber(ItemManifestCatalog catalog)
+        {
+            if (!FirearmAmmoRules.CanChamber(this, catalog)) return false;
+            ApplyRuntime(Durability, Magazine.MagazineState.RemoveFirst(), ShotSequence);
+            return true;
+        }
+
         // 写入已校验的枪械数据并推进版本。
         internal void ApplyRuntime(float durability, BackpackTag chamberAmmo, ulong sequence)
         {

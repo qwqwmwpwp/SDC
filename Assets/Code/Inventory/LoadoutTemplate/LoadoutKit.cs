@@ -132,12 +132,11 @@ namespace RPG4.LoadoutTemplate
             foreach (var slot in LoadoutSlots.All)
             {
                 var item = decoder.Item(true);
-                var config = template.RequireSlot(slot);
                 if (item != null)
                 {
-                    if (item.Origin != Vector2Int.zero || item.ContainerType != slot.Layout().Container)
+                    if (item.Origin != Vector2Int.zero)
                         throw new InvalidDataException("装备位置不合法。");
-                    if (!config.Rule.Accepts(item, out string reason)) throw new InvalidDataException(reason);
+                    if (!template.RequireSlot(slot).Accepts(item, out var reason)) throw new InvalidDataException(reason);
                 }
                 kit.Items.Add(slot, item);
             }

@@ -111,23 +111,71 @@ namespace RPG4.LoadoutTemplate
                 return null;
             }, out error, consumed: id);
         }
-        public bool TryLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) => LoadMagazine(magazineId, ammoId, count, false, out error);
-        public bool CanLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) => LoadMagazine(magazineId, ammoId, count, true, out error);
-        // 在同一事务中向弹匣追加兼容弹药并扣除松散弹药堆叠。
+
+        public bool TryLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) =>
+            LoadMagazine(magazineId, ammoId, count, false, out error);
+        public bool CanLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) =>
+            LoadMagazine(magazineId, ammoId, count, true, out error);
+
+        // 指定数量时允许定位枪上的弹匣，预览和提交都必须能装下全部指定弹药。
         private bool LoadMagazine(ItemId magazineId, ItemId ammoId, int count, bool preview,
             out string error) => ExecuteRuntime(work =>
         {
             var magazine = work.Find(magazineId);
-            var ammo = work.FindRoot(ammoId, out var position);
-            if (magazine?.MagazineState == null || ammo == null || magazineId == ammoId
-                || ammo.WeaponState != null || ammo.MagazineState != null || ammo.GetFragment<AttachmentDefinitionFragment>() != null
-                || count < 1 || count > ammo.StackCount || count > magazine.MagazineState.Capacity - magazine.MagazineState.RoundCount
-                || !FirearmAmmoRules.AcceptsAmmo(magazine.MagazineState.Definition.AmmoType, ammo.ItemType, ManifestCatalog)
-                || IsReserved(magazine) || IsReserved(ammo)) return "弹匣或弹药不兼容、数量不足或物品被占用。";
-            magazine.MagazineState.AddRounds(ammo.ItemType, count);
-            work.Deduct(position, count);
-            return null;
+            return magazineId != ammoId && CanFill(magazine) &&
+                TryAddRounds(work, magazine.MagazineState, ammoId, count, out _)
+                ? null : "弹匣或弹药不兼容、数量不足或物品被占用。";
         }, out error, preview);
+
+        // 只按随身独立物品的顺序补给。按兼容类型排队，同型的不同弹种仍按原堆叠顺序追加。
+        public bool TryFillSpareMagazines(out string error) => ExecuteRuntime(work =>
+        {
+            var supplies = new Dictionary<BackpackTag, Queue<ItemId>>();
+            foreach (var item in EnumerateOwnedRootItems())
+            {
+                var ammo = item.GetFragment<AmmoDefinitionFragment>();
+                if (ammo == null || IsReserved(item)) continue;
+                if (!supplies.TryGetValue(ammo.AmmoType, out var stacks))
+                    supplies.Add(ammo.AmmoType, stacks = new Queue<ItemId>());
+                stacks.Enqueue(item.ItemId);
+            }
+
+            bool loaded = false;
+            foreach (var item in EnumerateOwnedRootItems())
+            {
+                if (!CanFill(item) || !supplies.TryGetValue(item.MagazineState.Definition.AmmoType, out var stacks)
+                    || stacks.Count == 0) continue;
+                var magazine = work.FindRoot(item.ItemId, out _)?.MagazineState;
+                if (magazine == null) return "随身弹匣已不可用。";
+                while (stacks.Count > 0 && magazine.RoundCount < magazine.Capacity)
+                {
+                    if (TryAddRounds(work, magazine, stacks.Peek(), null, out bool hasRemainder)) loaded = true;
+                    if (!hasRemainder) stacks.Dequeue();
+                }
+            }
+            return loaded ? null : "请携带未满的独立弹匣和兼容的散装子弹";
+        }, out error);
+
+        private bool CanFill(RuntimeItem item) => item?.MagazineState is { } magazine &&
+            magazine.RoundCount < magazine.Capacity && !IsReserved(item);
+
+        // 整堆扣完会移除条目，每次只在当前工作副本中按编号定位，剩余弹药留给下一只弹匣。
+        private bool TryAddRounds(InventoryWorkspace work, MagazineItemState magazine, ItemId ammoId,
+            int? requested, out bool hasRemainder)
+        {
+            hasRemainder = false;
+            var ammo = work.FindRoot(ammoId, out var position);
+            if (ammo == null || ammo.WeaponState != null || ammo.MagazineState != null ||
+                ammo.GetFragment<AttachmentDefinitionFragment>() != null || IsReserved(ammo) ||
+                !FirearmAmmoRules.AcceptsAmmo(magazine.Definition.AmmoType, ammo.ItemType, ManifestCatalog)) return false;
+            int available = Math.Min(magazine.Capacity - magazine.RoundCount, ammo.StackCount);
+            int count = requested ?? available;
+            if (count < 1 || count > available) return false;
+            hasRemainder = count < ammo.StackCount;
+            magazine.AddRounds(ammo.ItemType, count);
+            work.Deduct(position, count);
+            return true;
+        }
 
         public bool TryExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) => ExchangeChild(weaponId, ItemAssemblySlots.Magazine, magazineId, false, out error);
         public bool CanExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) => ExchangeChild(weaponId, ItemAssemblySlots.Magazine, magazineId, true, out error);

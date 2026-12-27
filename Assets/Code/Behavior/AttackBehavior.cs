@@ -3,15 +3,14 @@ using RPG4.Backpack.Equipment;
 using RPG4.Backpack.Items;
 using UnityEngine;
 
-// 只保存获准动作要消费的边沿和当时的枪。换弹续接绑定到原动作，迟到回执不能重新启动它。
+// 保留获准的扳机来源和当时的枪。换弹续接绑定到原动作，迟到回执不能重新启动它。
 internal readonly struct WeaponOrder
 {
     internal readonly FirearmRuntime Weapon;
     internal readonly ReloadAction Continuing;
     internal readonly ShotTrigger? Trigger;
-    internal readonly bool Reload, Pressed, Held, Withdraw, AimCamera;
+    internal readonly bool Reload, Withdraw, AimCamera;
 
-    // 固定这一轮获准的扳机边沿、瞄准意愿和动作身份。
     internal WeaponOrder(FirearmRuntime weapon, in CharacterInputFrame input, bool reload,
         ReloadAction continuing, ShotTrigger? trigger)
     {
@@ -19,8 +18,6 @@ internal readonly struct WeaponOrder
         Reload = reload;
         Continuing = continuing;
         Trigger = trigger;
-        Pressed = input.FirePressed;
-        Held = input.FireHeld;
         Withdraw = input.WithdrawFire;
         AimCamera = input.WantsAim;
     }
@@ -35,7 +32,6 @@ internal sealed class AttackBehavior : BehaviorBase
     private readonly CharacterWeaponExecution execution;
     private WeaponOrder active;
     private ReloadAction reload;
-    private bool shotDuringHold;
     private double recoveryEnd;
     private (double until, ShotTrigger trigger) latePress;
 
@@ -70,11 +66,11 @@ internal sealed class AttackBehavior : BehaviorBase
             bool currentPress = canAim && buttons.FirePressed || held;
             bool request = !buttons.WithdrawFire && !execution.AwaitingShoulder && now >= gun.NextShotTime &&
                 (currentPress || latePress.until > now);
-            bool supplied = (request || IsAttacking && held) && equipment.FirearmInventory.CanFire(gun.ItemId);
+            // 等待抵肩或收势本身就能续接。射速和收势相互独立，收势中申请下一发仍要查供弹。
+            bool keep = IsAttacking && (execution.AwaitingShoulder && !buttons.WithdrawFire || now < recoveryEnd);
+            bool supplied = (request || !keep && IsAttacking && held) && equipment.FirearmInventory.CanFire(gun.ItemId);
+            if (!keep && !supplied) return default;
             if (request && supplied) trigger = currentPress ? buttons.Trigger : latePress.trigger;
-            bool keep = IsAttacking && (execution.AwaitingShoulder && !buttons.WithdrawFire ||
-                now < recoveryEnd || held && supplied);
-            if (!trigger.HasValue && !keep) return default;
         }
 
         bool restart = active.Weapon != gun || active.Reload != loading;
@@ -109,10 +105,9 @@ internal sealed class AttackBehavior : BehaviorBase
         }
         else
         {
-            if (!active.Held || active.Pressed) shotDuringHold = false;
             if (active.Trigger.HasValue || withdrawn) latePress = default;
             if (withdrawn) execution.ClearPending();
-            else if (active.Trigger is ShotTrigger trigger) execution.Queue(gun, trigger, shotDuringHold);
+            else if (active.Trigger is ShotTrigger trigger) execution.Queue(gun, trigger);
         }
         return (IsAttacking || active.AimCamera) && execution.CanAim
             ? new BehaviorOutput(UpperAnimation.Aim, MovementRequest.Aim(frame), active.AimCamera) : default;
@@ -125,7 +120,6 @@ internal sealed class AttackBehavior : BehaviorBase
         if (!IsAttacking || !execution.CommitLocal(token, out double end) || !token.IsRunning ||
             !IsAttacking || active.Weapon != gun) return;
         recoveryEnd = end;
-        shotDuringHold = true;
     }
 
     // 收到申请时即锁定枪与弹匣，后续由行为规划器续接。其间换枪、受伤或断线同样可撤回。
@@ -165,6 +159,5 @@ internal sealed class AttackBehavior : BehaviorBase
         }
         active = default;
         recoveryEnd = 0;
-        shotDuringHold = false;
     }
 }

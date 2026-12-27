@@ -23,7 +23,7 @@ namespace RPG4.Backpack.Equipment
         // 从指定枪的弹匣将一发装入枪膛。
         bool TryChamberRound(ItemId weaponId, out string error);
 
-        // 主机在事务中扣弹，拥有者只推进尚未确认的弹序。
-        bool TryStartShot(ItemId weaponId, out ConsumedRound round);
+        // 主机在写入前复核本发要求，预测端只推进尚未确认的弹序。
+        bool TryStartShot(ItemId weaponId, out ConsumedRound round, ShotRequirements? requirements = null);
     }
 }

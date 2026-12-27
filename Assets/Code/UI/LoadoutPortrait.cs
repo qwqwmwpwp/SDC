@@ -98,7 +98,7 @@ internal sealed class LoadoutPortrait : IDisposable
         nextFrame = 0;
         if (source == prefab && equipped)
         {
-            if (equipped.ShotView) equipped.ShotView.ApplyItemState(item);
+            if (equipped.ShotView && item?.WeaponState != null) equipped.ShotView.Bind(item);
             return;
         }
         if (equipped)

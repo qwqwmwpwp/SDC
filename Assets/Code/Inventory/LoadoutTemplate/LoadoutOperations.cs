@@ -97,11 +97,9 @@ namespace RPG4.LoadoutTemplate
                 if (endpoint.IsGroundBody)
                     return ValidContainer(item) && item.ContainerType == endpoint.Kind ||
                         Fail(LoadoutResultCode.RuleRejected, "只能交换同类容器。", out failure);
-                if (endpoint.Rule == null) return Fail(LoadoutResultCode.ConfigurationMismatch, "物品槽未配置标签规则。", out failure);
+                if (endpoint.Rule is not { } rule) return Fail(LoadoutResultCode.ConfigurationMismatch, "物品槽未配置标签规则。", out failure);
                 if (!ValidItem(item)) return Fail(LoadoutResultCode.SnapshotInvalid, "物品实例数据无效。", out failure);
-                if (item.IsContainer && (!item.HasStorage || item.Count != 1))
-                    return Fail(LoadoutResultCode.SnapshotInvalid, "容器物品必须关联一个独立储物实例且不可堆叠。", out failure);
-                return Accepts(endpoint.Rule, item, out failure);
+                return rule.AcceptsSlot(endpoint.Kind, item.ContainerType, item.ValidBody, item.ItemType, item.EquipmentType, out failure);
             }
             // 每个储物区的物品数使用单字节编码。大型物品可以跨多个格，限制条数而非格数。
             if (endpoint.Kind != ContainerKind.None && items.Count > byte.MaxValue)
@@ -113,7 +111,8 @@ namespace RPG4.LoadoutTemplate
             {
                 if (!ValidItem(item) || !ids.Add(item.Id)) return Fail(LoadoutResultCode.SnapshotInvalid, "物品实例数据无效或重复。", out failure);
                 if (endpoint.RejectContainers && item.IsContainer) return Fail(LoadoutResultCode.RuleRejected, "该储物容器禁止存放容器物品。", out failure);
-                if (endpoint.Rule != null && !Accepts(endpoint.Rule, item, out failure)) return false;
+                if (endpoint.Rule is { } gridRule && !gridRule.Accepts(item.ItemType, item.EquipmentType, out var reason))
+                    return Fail(LoadoutResultCode.RuleRejected, reason, out failure);
                 if (!grid.TryFit(item.Origin, item.Size, out error, item.Id))
                     return Fail(LoadoutResultCode.CapacityExceeded, error, out failure);
             }
@@ -136,8 +135,8 @@ namespace RPG4.LoadoutTemplate
             return false;
         }
 
-        private static bool ValidContainer(LoadoutRuleItem item) => ValidItem(item) && item.HasStorage
-            && item.Count == 1 && item.ContainerType != ContainerKind.None;
+        private static bool ValidContainer(LoadoutRuleItem item) => ValidItem(item) && item.ValidBody
+            && item.ContainerType != ContainerKind.None;
 
         private static bool ValidItem(LoadoutRuleItem item) => item != null && !string.IsNullOrWhiteSpace(item.Id)
             && item.RuntimeValid && item.StorageValid
@@ -160,14 +159,6 @@ namespace RPG4.LoadoutTemplate
         private static bool SameId(string first, string second) => string.Equals(first, second, StringComparison.Ordinal);
         private static bool Fail(LoadoutResultCode code, string reason, out LoadoutFailure failure)
         { failure = new LoadoutFailure(code, reason); return false; }
-
-        private static bool Accepts(LoadoutRuleConstraint rule, LoadoutRuleItem item, out LoadoutFailure failure)
-        {
-            if (!rule.Accepts(item.ItemType, item.EquipmentType, out string reason))
-                return Fail(LoadoutResultCode.RuleRejected, reason, out failure);
-            failure = default;
-            return true;
-        }
 
         internal static bool Validate(ContainerSnapshot endpoint, IReadOnlyList<InventoryEntry> items,
             out string error) => Validate(endpoint, items, out error, out _);

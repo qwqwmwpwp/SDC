@@ -29,9 +29,8 @@ namespace RPG4.LoadoutTemplate
             if (weapon == null || !runtime.Assembly.CanAccept(ItemAssemblySlots.Magazine, child, catalog.ManifestCatalog))
                 throw new ArgumentException("物资点武器与弹匣不兼容。");
             runtime.Assembly.SetChild(ItemAssemblySlots.Magazine, child);
-            if (!FirearmAmmoRules.CanChamber(weapon, catalog.ManifestCatalog))
+            if (!weapon.TryChamber(catalog.ManifestCatalog))
                 throw new ArgumentException("物资点武器无法上膛。");
-            weapon.ApplyRuntime(weapon.Durability, child.MagazineState.RemoveFirst(), weapon.ShotSequence);
             return item.WithRuntime(runtime);
         }
 

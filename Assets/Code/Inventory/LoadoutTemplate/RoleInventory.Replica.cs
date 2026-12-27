@@ -143,7 +143,11 @@ namespace RPG4.LoadoutTemplate
                 seen |= bit;
                 if (update.Public && value.Slot != update.Selection && Array.IndexOf(Worn, value.Slot) < 0)
                     throw new InvalidDataException("库存槽位配置不一致。");
-                prepared.Add((config, value, value.Entry.Restore(Catalog)));
+                // 旁观只接收穿戴外观，容器本体没有内格。私人副本在替换端点前整批检查。
+                var item = value.Entry.Restore(Catalog);
+                if (!update.Public && item != null && !config.Accepts(item, out var reason))
+                    throw new InvalidDataException(reason);
+                prepared.Add((config, value, item));
             }
             if (update.Public) endpoints.Clear();
             foreach (var (config, value, item) in prepared)

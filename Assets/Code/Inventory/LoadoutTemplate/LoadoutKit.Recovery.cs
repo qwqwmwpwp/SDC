@@ -85,7 +85,7 @@ namespace RPG4.LoadoutTemplate
         {
             foreach (var slot in LoadoutSlots.All)
             {
-                if (slot.HasStorage() || Items[slot] != null || !setup.RequireSlot(slot).Rule.Accepts(item, out _)) continue;
+                if (Items[slot] != null || !setup.RequireSlot(slot).Accepts(item, out _)) continue;
                 Items[slot] = item.Place(Vector2Int.zero, false);
                 return true;
             }

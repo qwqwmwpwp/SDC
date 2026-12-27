@@ -40,7 +40,7 @@ internal sealed class CharacterWeaponExecution : IShotPath
     internal IFirearmRequests Requests => sync?.Requests;
     private WeaponEmitter emitter;
     private List<BulletImpact> predictedHits;
-    private (FirearmRuntime gun, ShotTrigger trigger, bool sustained) pending;
+    private (FirearmRuntime gun, ShotTrigger trigger) pending;
     private int frame = -1;
     private Ray sight;
     internal bool AwaitingShoulder => pending.gun != null && frame < 0;
@@ -79,9 +79,9 @@ internal sealed class CharacterWeaponExecution : IShotPath
         (equipment.Role.IsAuthority || Requests?.CanRequest == true);
 
     // 单击可跨帧等到抵肩。已经准备的射击最多只有本帧一次提交机会。
-    internal void Queue(FirearmRuntime gun, ShotTrigger trigger, bool continued)
+    internal void Queue(FirearmRuntime gun, ShotTrigger trigger)
     {
-        pending = (gun, trigger, continued);
+        pending = (gun, trigger);
         frame = -1;
     }
 
@@ -99,7 +99,7 @@ internal sealed class CharacterWeaponExecution : IShotPath
     {
         recoveryEnd = 0;
         if (frame != Time.frameCount || !token.IsRunning) return false;
-        var (action, originalTrigger, sustained) = pending;
+        var (action, originalTrigger) = pending;
         ClearPending();
         if (!view.TryGetShotSight(originalTrigger, out sight) || !token.IsRunning ||
             !AllowsAction(action) || sight.direction.sqrMagnitude < .99f) return false;
@@ -110,7 +110,7 @@ internal sealed class CharacterWeaponExecution : IShotPath
         if (actor.IsBot) origin = checkOrigin;
         else if (!equipment.TryCaptureShot(action.ItemId, out origin)) return false;
         if (!ShotAim.MuzzleInFront(origin.Muzzle.position - origin.Shoulder, sight.direction) ||
-            !Submit(action, origin, this, null, sustained, out var shot, out recoveryEnd)) return false;
+            !Submit(action, origin, this, null, out var shot, out recoveryEnd)) return false;
         if (!token.IsRunning) return true;
         // 已经完成扣弹与结算，反馈异常不应影响本次成功回执和后续规划。
         try
@@ -124,12 +124,12 @@ internal sealed class CharacterWeaponExecution : IShotPath
 
     // 本机、AI 和远端共用提交点。整发先消费库存，随后按目标结算；全空也不撤销已提交的一发。
     internal bool Submit<T>(FirearmRuntime gun, in WeaponShotOrigin origin, T path, ReportedRound? report,
-        bool continued, out WeaponShot shot, out double recoveryEnd) where T : IShotPath
+        out WeaponShot shot, out double recoveryEnd) where T : IShotPath
     {
         shot = default;
         recoveryEnd = 0;
         if (!AllowsAction(gun) || origin.WeaponId != gun.ItemId ||
-            !gun.TryCommit(equipment.FirearmInventory, Time.timeAsDouble, continued, report, out shot, out recoveryEnd))
+            !gun.TryCommit(equipment.FirearmInventory, Time.timeAsDouble, report, out shot, out recoveryEnd))
             return false;
         var impacts = path.Resolve(origin, shot);
         var outcome = ShotOutcome.None;

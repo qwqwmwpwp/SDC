@@ -26,10 +26,17 @@ namespace RPG4.LoadoutTemplate
                     throw new InvalidDataException("角色的储物槽与初始配置不一致。");
                 initialItem = bag ? bag.BodyDefinition : source.initialItem;
                 contents = bag ? bag.InitialContents : Array.Empty<ContainerInitialContent>();
-                if (initialItem && initialItem.ContainerType != Id.Layout().Container)
-                    throw new InvalidDataException("初始物品的容器类别与槽位不符。");
                 if (!initialItem && contents.Length != 0)
                     throw new InvalidDataException("空槽不能配置初始内装。");
+            }
+
+            // 对已还原的实物直接检查，避免为了试放一个物品再次遍历内装和装配树。
+            internal bool Accepts(InventoryEntry item, out string reason)
+            {
+                bool accepted = Rule.GetConstraint().AcceptsSlot(Id.Layout().Container, item.ContainerType,
+                    item.HasMatchingStorage, item.Definition.ItemType, item.Definition.EquipmentType, out var failure);
+                reason = failure.Reason;
+                return accepted;
             }
 
             internal InventoryEntry CreateInitial(LoadoutCatalog catalog, string prefix)

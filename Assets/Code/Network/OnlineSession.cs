@@ -10,7 +10,6 @@ using UnityEngine;
 internal sealed partial class OnlineSession : IDisposable, IBattleReplication
 {
     internal const int Protocol = 11;
-    private const double SyncTimeout = 30d;
     internal const double JoinTimeout = 12d;
     private readonly Dictionary<uint, PlayerSync> actors = new();
     private readonly HashSet<Guid> returnKeys;
@@ -227,18 +226,14 @@ internal sealed partial class OnlineSession : IDisposable, IBattleReplication
     // 地图确认只解除首批的载图等待，后来者即使先到也不参与首批计数。
     private void Loaded(NetworkConnectionToClient peer, MapLoadedMessage message)
     {
-        var seat = Server.Member(peer);
-        if (!Room.Running || message.Room != Room.Id || message.Revision != Room.Revision ||
-            seat == null || !seat.Ready || seat.Step != Entry.Loading) return;
-        seat.Step = Entry.Loaded;
-        seat.EntryDeadline = 0d;
-        if (Room.Phase == RoomPhase.Playing) Attach(seat);
+        var seat = Server.Entering(peer, message.Room, message.Revision);
+        if (seat?.MapLoaded() == true && Room.Phase == RoomPhase.Playing) Attach(seat);
     }
 
     // 首批在敌人生成前登记观察范围，重连沿用原角色并恢复观察。
     private void PreparePlayer(Seat seat)
     {
-        if (seat.Sync == null) battle.SpawnHuman(seat.Id, Room.Mode, false, seat.Model, seat.Kit, seat.Initial);
+        if (seat.Sync == null) battle.SpawnHuman(seat.Id, false, seat.Model, seat.Kit, seat.Initial);
         seat.Sync.Actor.Record.ObservationRadius = ActorInterest.PrefetchRadius(Room.ViewDistance);
     }
 
@@ -264,10 +259,9 @@ internal sealed partial class OnlineSession : IDisposable, IBattleReplication
         {
             if (!Server.ContinueOrRevoke(seat)) return;
             PreparePlayer(seat);
+            battle.World.PrepareObservation();
         }
-        seat.Step = Entry.Syncing;
-        if (!seat.Initial) battle.World.PrepareObservation();
-        seat.EntryDeadline = Time.realtimeSinceStartupAsDouble + SyncTimeout;
+        seat.BeginSync();
         RefreshNearby(seat);
         Server.Interest.Refresh(seat, seat.Sync, seat.Sync.Actor.Record.Position);
         NetworkServer.SetClientReady(seat.Peer);
@@ -339,16 +333,11 @@ internal sealed partial class OnlineSession : IDisposable, IBattleReplication
     // 旧连接、其他角色或重复回执都不能解除等待。首批必须等全部在线成员确认。
     private void Confirmed(NetworkConnectionToClient peer, InventoryConfirmed message)
     {
-        var seat = Server.Member(peer);
-        if (seat == null || seat.Step != Entry.Syncing || !peer.isReady || message.Room != Room.Id ||
-            message.Revision != Room.Revision || message.Actor != seat.Id) return;
-        seat.Step = Entry.Confirmed;
-        seat.EntryDeadline = 0d;
-        if (seat.Initial) return;
+        var seat = Server.Entering(peer, message.Room, message.Revision);
+        if (seat?.InventoryConfirmed(message.Actor) != true || seat.Initial || !Server.ContinueOrRevoke(seat)) return;
 
         var sync = seat.Sync;
         bool reconnect = sync.HasEntered;
-        if (!reconnect && !Server.ContinueOrRevoke(seat)) return;
         if (!reconnect) battle.ActivateLate(sync.Actor);
         battle.World.PrepareObservation();
         // 迟入者在激活时重新选点。按最终位置向双方补齐附近副本，再放行本人。
@@ -368,17 +357,16 @@ internal sealed partial class OnlineSession : IDisposable, IBattleReplication
             if (seat.Step == Entry.Loaded) Attach(seat);
     }
 
-    // 放行后库存归本局实体，断线不再重建清单。
+    // 先保留本次首批标记，供客机一起激活所有初始角色。
     private void Release(Seat seat)
     {
-        seat.Step = Entry.Playing;
-        seat.Kit = null;
-        seat.Peer.Send(new EnterBattle
+        var message = new EnterBattle
         {
             Actor = seat.Id, Initial = seat.Initial, Position = seat.Sync.Actor.transform.position
-        });
+        };
+        seat.Release();
+        seat.Peer.Send(message);
         if (seat.Exclusions != null) SendExclusion(seat.Id, seat.Exclusions);
-        seat.Initial = false;
     }
 
     // 首批一起激活，补入者只启用本人，重连沿用已有实体。

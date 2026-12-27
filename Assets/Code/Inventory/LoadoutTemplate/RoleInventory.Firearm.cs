@@ -1,5 +1,4 @@
 using System;
-using RPG4.Backpack.Core;
 using RPG4.Backpack.Items;
 
 namespace RPG4.LoadoutTemplate
@@ -55,7 +54,8 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 用同一角色事务提交单发差量，成功后返回扣弹前固定的弹种与参数。
-        public bool TryConsumeShot(ItemId weaponId, out ConsumedRound round, out string error)
+        public bool TryConsumeShot(ItemId weaponId, out ConsumedRound round, out string error,
+            ShotRequirements? requirements = null)
         {
             round = default;
             if (!CanStartRuntime(out error)) return false;
@@ -72,6 +72,8 @@ namespace RPG4.LoadoutTemplate
                     {
                         if (!PreparedFirearmShot.TryPrepare(CurrentWeaponEndpoint(), weaponId, ManifestCatalog, out shot, out error))
                             return false;
+                        if (requirements is ShotRequirements check && !check.Accepts(shot.Round))
+                            return Fail("射击序号、弹丸数或射击间隔不符。", out error);
                     }
                     catch (Exception invalid) { return Fail(invalid.Message, out error); }
                 }
@@ -87,12 +89,8 @@ namespace RPG4.LoadoutTemplate
         public bool TryChamberRound(ItemId weaponId, out string error) => ExecuteRuntime(work =>
         {
             RuntimeItem weapon = work.Find(weaponId);
-            WeaponItemState state = weapon?.WeaponState;
-            if (state == null || IsReserved(weapon) || !FirearmAmmoRules.CanChamber(state, ManifestCatalog))
-                return "武器不可用、已上膛或弹匣没有兼容弹药。";
-            BackpackTag next = state.Magazine.MagazineState.RemoveFirst();
-            state.ApplyRuntime(state.Durability, next, state.ShotSequence);
-            return null;
+            return weapon?.WeaponState != null && !IsReserved(weapon) && weapon.WeaponState.TryChamber(ManifestCatalog)
+                ? null : "武器不可用、已上膛或弹匣没有兼容弹药。";
         }, out error, equippedWeapon: weaponId);
     }
 }

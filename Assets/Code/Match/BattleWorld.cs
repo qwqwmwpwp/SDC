@@ -70,10 +70,9 @@ internal sealed class BattleWorld
         combatRadius = combatDistance;
     }
 
-    internal void AddHuman(uint id, MatchMode mode, bool local, byte model, LoadoutKit kit, Vector3 feet, float yaw)
+    internal void AddHuman(uint id, int faction, bool local, byte model, LoadoutKit kit, Vector3 feet, float yaw)
     {
         Round.Register(id, kit);
-        int faction = mode is MatchMode.Versus or MatchMode.Mixed ? (int)id + 2 : 1;
         var state = new BattleActor(id, -1, faction, model, feet, yaw, map.MaxHealth(false), true, kit);
         humans.Add(state);
         Materialize(state, local);
@@ -144,7 +143,7 @@ internal sealed class BattleWorld
         foreach (var person in humans)
         {
             float distance = (person.Position - feet).sqrMagnitude;
-            if (!person.Life.Dead && distance <= combat * combat) return Tier.Full;
+            if (distance <= combat * combat && Round.CountsForCombat(person)) return Tier.Full;
             float view = person.RequiredView;
             if (view > 0 && distance <= (view + margin) * (view + margin)) result = Tier.Patrol;
         }
@@ -156,7 +155,8 @@ internal sealed class BattleWorld
     {
         foreach (var person in humans)
         {
-            float radius = Mathf.Max(person.Life.Dead ? 0f : combatRadius, person.RequiredView);
+            float radius = person.RequiredView;
+            if (radius < combatRadius && Round.CountsForCombat(person)) radius = combatRadius;
             if (radius > 0f && bounds.SqrDistance(person.Position) <= (radius + Margin) * (radius + Margin))
                 return true;
         }
@@ -178,12 +178,17 @@ internal sealed class BattleWorld
         if (!state.Life.Dead) actor.SetPatrolRate(tier != Tier.Full, 0f);
     }
 
-    // 补入与重连在构造首包前立即补算，不能等待下一轮低频调度。
+    // 等待补入时只做预取。最终选点后，附近已预取的巡逻兵也要在下次采集时恢复感知。
     internal void PrepareObservation()
     {
         double now = Time.timeAsDouble;
         foreach (var bot in bots)
-            if (!map.FindActive(bot.Id)) WakeIfNeeded(bot, now);
+        {
+            var actor = map.FindActive(bot.Id);
+            if (!actor) WakeIfNeeded(bot, now);
+            else if (!bot.Life.Dead && Demand(bot.Position, true) == Tier.Full)
+                actor.SetPatrolRate(false, 0f);
+        }
     }
 
     // 所有角色本帧动作、伤害与下一轮计划交付完成后，统一确定下一段运行精度。

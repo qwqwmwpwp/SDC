@@ -42,6 +42,40 @@ namespace RPG4.Backpack.Items
         public override ItemFragment DeepCopy() => new EquipModifier(this);
     }
 
+    // 子项下标参与存档，复制和首次随机化都按配置顺序执行。
+    internal static class ModifierOperations
+    {
+        internal static List<T> Copy<T>(IEnumerable<T> modifiers) where T : LabeledNumberFragment
+        {
+            if (modifiers == null) throw new ArgumentNullException(nameof(modifiers));
+            var result = new List<T>();
+            foreach (var modifier in modifiers)
+            {
+                string path = $"Modifiers[{result.Count}]";
+                if (modifier == null) throw new ArgumentException($"{path} 为空。", nameof(modifiers));
+                result.Add((T)modifier.CopyChecked(path));
+            }
+            return result;
+        }
+
+        internal static void Validate(IReadOnlyList<LabeledNumberFragment> modifiers, string path)
+        {
+            if (modifiers == null) throw new InvalidOperationException($"{path}.Modifiers 不能为空。");
+            for (int i = 0; i < modifiers.Count; i++)
+            {
+                string childPath = $"{path}.Modifiers[{i}]";
+                if (modifiers[i] == null) throw new InvalidOperationException($"{childPath} 为空。");
+                modifiers[i].ValidateConfiguration(childPath);
+            }
+        }
+
+        internal static void Initialize(IReadOnlyList<LabeledNumberFragment> modifiers, IItemRandomSource randomSource)
+        {
+            for (int i = 0; i < modifiers.Count; i++)
+                modifiers[i].InitializeRuntime(randomSource);
+        }
+    }
+
     /// <summary>消耗片段：持有消耗数值项列表，定义物品被消耗时的效果来源。</summary>
     [Serializable]
     public sealed class ConsumableFragment : InventoryItemFragment
@@ -55,20 +89,12 @@ namespace RPG4.Backpack.Items
         /// <summary>以消耗数值项集合构造，集合会被逐个深拷贝入列表。</summary>
         public ConsumableFragment(IEnumerable<ConsumeModifier> modifiers) : base(FragmentTags.ConsumableFragment)
         {
-            if (modifiers == null) throw new ArgumentNullException(nameof(modifiers));
-            this.modifiers = CopyModifiers(modifiers);
+            this.modifiers = ModifierOperations.Copy(modifiers);
         }
 
         /// <summary>消耗数值项的只读视图；无数据时返回空列表。</summary>
-        public IReadOnlyList<ConsumeModifier> Modifiers
-        {
-            get
-            {
-                if (modifiers == null) return Array.Empty<ConsumeModifier>();
-                if (readOnlyModifiers == null) readOnlyModifiers = modifiers.AsReadOnly();
-                return readOnlyModifiers;
-            }
-        }
+        public IReadOnlyList<ConsumeModifier> Modifiers => modifiers == null
+            ? Array.Empty<ConsumeModifier>() : (readOnlyModifiers ??= modifiers.AsReadOnly());
 
         /// <inheritdoc/>
         public override ItemFragment DeepCopy() => new ConsumableFragment(modifiers);
@@ -77,55 +103,11 @@ namespace RPG4.Backpack.Items
         internal override void ValidateConfiguration(string path)
         {
             ValidateExpectedTag(FragmentTags.ConsumableFragment, path);
-            if (modifiers == null) throw new InvalidOperationException($"{path}.Modifiers 不能为空。");
-
-            for (int i = 0; i < modifiers.Count; i++)
-            {
-                if (modifiers[i] == null) throw new InvalidOperationException($"{path}.Modifiers[{i}] 为空。");
-                modifiers[i].ValidateConfiguration($"{path}.Modifiers[{i}]");
-            }
+            ModifierOperations.Validate(modifiers, path);
         }
 
-        /// <inheritdoc/>
-        internal override void InitializeRuntime(IItemRandomSource randomSource)
-        {
-            for (int i = 0; i < modifiers.Count; i++)
-            {
-                if (modifiers[i] == null) throw new InvalidOperationException($"ConsumableFragment.Modifiers[{i}] 为空。");
-                modifiers[i].InitializeRuntime(randomSource);
-            }
-        }
-
-        /// <summary>逐个深拷贝数值项，并校验拷贝结果是独立且同类型的新实例。</summary>
-        private static List<ConsumeModifier> CopyModifiers(IEnumerable<ConsumeModifier> source)
-        {
-            List<ConsumeModifier> result = new List<ConsumeModifier>();
-            foreach (ConsumeModifier modifier in source)
-            {
-                if (modifier == null) throw new ArgumentException("消耗 Modifier 不能为 null。", nameof(source));
-
-                ItemFragment copiedFragment = modifier.DeepCopy();
-                if (copiedFragment == null)
-                {
-                    throw new InvalidOperationException("消耗 Modifier 的 DeepCopy 返回了 null。");
-                }
-
-                if (ReferenceEquals(modifier, copiedFragment))
-                {
-                    throw new InvalidOperationException("消耗 Modifier 的 DeepCopy 返回了源实例。");
-                }
-
-                if (copiedFragment.GetType() != modifier.GetType())
-                {
-                    throw new InvalidOperationException(
-                        $"消耗 Modifier 深拷贝类型不一致：{modifier.GetType().Name} -> {copiedFragment.GetType().Name}。");
-                }
-
-                result.Add((ConsumeModifier)copiedFragment);
-            }
-
-            return result;
-        }
+        internal override void InitializeRuntime(IItemRandomSource randomSource) =>
+            ModifierOperations.Initialize(modifiers, randomSource);
     }
 
     // 选择物品被角色持有时使用的动作类。
@@ -148,11 +130,10 @@ namespace RPG4.Backpack.Items
         public EquipmentFragment(BackpackTag equipmentType, ItemModel equipModel,
             IEnumerable<EquipModifier> modifiers, HeldWeaponKind heldWeaponKind = HeldWeaponKind.None) : base(FragmentTags.EquipmentFragment)
         {
-            if (modifiers == null) throw new ArgumentNullException(nameof(modifiers));
             this.equipmentType = equipmentType;
             this.equipModel = equipModel;
             this.heldWeaponKind = heldWeaponKind;
-            this.modifiers = CopyModifiers(modifiers);
+            this.modifiers = ModifierOperations.Copy(modifiers);
         }
 
         public BackpackTag EquipmentType => equipmentType; // 装备类型标签。
@@ -162,15 +143,8 @@ namespace RPG4.Backpack.Items
         public ItemModel EquipModel => equipModel;
 
         /// <summary>装备数值项的只读视图；无数据时返回空列表。</summary>
-        public IReadOnlyList<EquipModifier> Modifiers
-        {
-            get
-            {
-                if (modifiers == null) return Array.Empty<EquipModifier>();
-                if (readOnlyModifiers == null) readOnlyModifiers = modifiers.AsReadOnly();
-                return readOnlyModifiers;
-            }
-        }
+        public IReadOnlyList<EquipModifier> Modifiers => modifiers == null
+            ? Array.Empty<EquipModifier>() : (readOnlyModifiers ??= modifiers.AsReadOnly());
 
         // 复制手持行为、表现资源和装备数值配置。
         public override ItemFragment DeepCopy()
@@ -186,54 +160,10 @@ namespace RPG4.Backpack.Items
             {
                 throw new InvalidOperationException($"{path}.EquipmentType 必须是格式合法的非空标签。");
             }
-
-            if (modifiers == null) throw new InvalidOperationException($"{path}.Modifiers 不能为空。");
-            for (int i = 0; i < modifiers.Count; i++)
-            {
-                if (modifiers[i] == null) throw new InvalidOperationException($"{path}.Modifiers[{i}] 为空。");
-                modifiers[i].ValidateConfiguration($"{path}.Modifiers[{i}]");
-            }
+            ModifierOperations.Validate(modifiers, path);
         }
 
-        /// <inheritdoc/>
-        internal override void InitializeRuntime(IItemRandomSource randomSource)
-        {
-            for (int i = 0; i < modifiers.Count; i++)
-            {
-                if (modifiers[i] == null) throw new InvalidOperationException($"EquipmentFragment.Modifiers[{i}] 为空。");
-                modifiers[i].InitializeRuntime(randomSource);
-            }
-        }
-
-        /// <summary>逐个深拷贝数值项，并校验拷贝结果是独立且同类型的新实例。</summary>
-        private static List<EquipModifier> CopyModifiers(IEnumerable<EquipModifier> source)
-        {
-            List<EquipModifier> result = new List<EquipModifier>();
-            foreach (EquipModifier modifier in source)
-            {
-                if (modifier == null) throw new ArgumentException("装备 Modifier 不能为 null。", nameof(source));
-
-                ItemFragment copiedFragment = modifier.DeepCopy();
-                if (copiedFragment == null)
-                {
-                    throw new InvalidOperationException("装备 Modifier 的 DeepCopy 返回了 null。");
-                }
-
-                if (ReferenceEquals(modifier, copiedFragment))
-                {
-                    throw new InvalidOperationException("装备 Modifier 的 DeepCopy 返回了源实例。");
-                }
-
-                if (copiedFragment.GetType() != modifier.GetType())
-                {
-                    throw new InvalidOperationException(
-                        $"装备 Modifier 深拷贝类型不一致：{modifier.GetType().Name} -> {copiedFragment.GetType().Name}。");
-                }
-
-                result.Add((EquipModifier)copiedFragment);
-            }
-
-            return result;
-        }
+        internal override void InitializeRuntime(IItemRandomSource randomSource) =>
+            ModifierOperations.Initialize(modifiers, randomSource);
     }
 }

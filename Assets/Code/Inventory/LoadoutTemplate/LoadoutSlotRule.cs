@@ -15,15 +15,14 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private BackpackTag[] allowedTags = Array.Empty<BackpackTag>();
         [SerializeField] private BackpackTag[] deniedTags = Array.Empty<BackpackTag>();
 
-        internal LoadoutRuleConstraint CaptureRule() =>
-            new LoadoutRuleConstraint(tagSource, matchMode, allowedTags, deniedTags);
+        internal LoadoutRuleConstraint GetConstraint(bool snapshot = false) =>
+            new LoadoutRuleConstraint(tagSource, matchMode, allowedTags, deniedTags, snapshot);
 
         // 以当前槽位配置直接检查条目的标签。
         public bool Accepts(InventoryEntry item, out string reason)
         {
             reason = null;
-            return item == null || LoadoutRuleConstraint.Accepts(tagSource, matchMode,
-                allowedTags ?? Array.Empty<BackpackTag>(), deniedTags ?? Array.Empty<BackpackTag>(), item.Definition.ItemType, item.Definition.EquipmentType, out reason);
+            return item == null || GetConstraint().Accepts(item.Definition.ItemType, item.Definition.EquipmentType, out reason);
         }
     }
 }

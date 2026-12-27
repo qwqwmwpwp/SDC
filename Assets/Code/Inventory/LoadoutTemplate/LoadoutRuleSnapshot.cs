@@ -30,7 +30,8 @@ namespace RPG4.LoadoutTemplate
             IsSlot = source.IsSlot; IsReady = source.IsReady; WithdrawalOnly = source.WithdrawalOnly;
             IsWarehouse = source.IsWarehouse;
             IsGround = source.IsGround;
-            RejectContainers = source.RejectContainers; Rule = source.Rule == null ? null : source.Rule.CaptureRule();
+            RejectContainers = source.RejectContainers;
+            if (source.Rule) Rule = source.Rule.GetConstraint(snapshot: trackDependencies);
             ValidCells = source.ValidCells ?? Array.Empty<Vector2Int>();
             // 只为需要复核的原始状态生成一份签名。摆放候选仍做完整规则校验。
             var signature = trackDependencies ? BeginSignature() : null;
@@ -57,7 +58,7 @@ namespace RPG4.LoadoutTemplate
         public bool IsGroundGrid => IsGround && !IsSlot && Kind == ContainerKind.None;
         public bool IsGroundBody => IsGround && IsSlot;
         public bool RejectContainers { get; }
-        public LoadoutRuleConstraint Rule { get; }
+        public LoadoutRuleConstraint? Rule { get; }
         public IReadOnlyList<Vector2Int> ValidCells { get; }
         public IReadOnlyList<LoadoutRuleItem> Items { get; }
         internal string DependencySignature { get; }
@@ -84,14 +85,14 @@ namespace RPG4.LoadoutTemplate
             Append(result, Id); Append(result, Revision); Append(result, Kind); Append(result, IsSlot);
             Append(result, IsReady); Append(result, WithdrawalOnly); Append(result, IsWarehouse); Append(result, IsGround);
             Append(result, RejectContainers);
-            Append(result, Rule != null);
-            if (Rule != null)
+            Append(result, Rule.HasValue);
+            if (Rule is { } rule)
             {
-                Append(result, Rule.Source); Append(result, Rule.Match);
-                Append(result, Rule.Allowed.Count);
-                foreach (var tag in Rule.Allowed) Append(result, tag.Name);
-                Append(result, Rule.Denied.Count);
-                foreach (var tag in Rule.Denied) Append(result, tag.Name);
+                Append(result, rule.Source); Append(result, rule.Match);
+                Append(result, rule.Allowed.Count);
+                foreach (var tag in rule.Allowed) Append(result, tag.Name);
+                Append(result, rule.Denied.Count);
+                foreach (var tag in rule.Denied) Append(result, tag.Name);
             }
             Append(result, ValidCells.Count);
             foreach (var cell in ValidCells) { Append(result, cell.x); Append(result, cell.y); }
@@ -107,33 +108,54 @@ namespace RPG4.LoadoutTemplate
         }
     }
 
-    internal sealed class LoadoutRuleConstraint
+    // 读档、恢复和副本立即使用配置。只有跨阶段持有的快照才需要复制标签。
+    internal readonly struct LoadoutRuleConstraint
     {
         internal LoadoutRuleConstraint(LoadoutTagSource source, LoadoutTagMatch match,
-            IEnumerable<BackpackTag> allowed, IEnumerable<BackpackTag> denied)
+            BackpackTag[] allowed, BackpackTag[] denied, bool snapshot)
         {
             Source = source; Match = match;
-            Allowed = new List<BackpackTag>(allowed ?? Array.Empty<BackpackTag>()).AsReadOnly();
-            Denied = new List<BackpackTag>(denied ?? Array.Empty<BackpackTag>()).AsReadOnly();
+            Allowed = Read(allowed);
+            Denied = Read(denied);
+
+            IReadOnlyList<BackpackTag> Read(BackpackTag[] values)
+            {
+                if (values == null || values.Length == 0) return Array.Empty<BackpackTag>();
+                return snapshot ? Array.AsReadOnly((BackpackTag[])values.Clone()) : values;
+            }
         }
         public LoadoutTagSource Source { get; }
         public LoadoutTagMatch Match { get; }
         public IReadOnlyList<BackpackTag> Allowed { get; }
         public IReadOnlyList<BackpackTag> Denied { get; }
-        // 对显示快照和实际库存使用相同的标签匹配规则。
-        internal bool Accepts(BackpackTag itemType, BackpackTag equipmentType, out string reason) =>
-            Accepts(Source, Match, Allowed, Denied, itemType, equipmentType, out reason);
 
-        // 直接读取给定标签表，实时事务无需为只读校验构造快照。
-        internal static bool Accepts(LoadoutTagSource source, LoadoutTagMatch match, IReadOnlyList<BackpackTag> allowed,
-            IReadOnlyList<BackpackTag> denied, BackpackTag itemType, BackpackTag equipmentType, out string reason)
+        // 角色穿戴要求类别和标签同时相符。网格与地面分区各自管理存取限制。
+        internal bool AcceptsSlot(ContainerKind expected, ContainerKind actual, bool validBody,
+            BackpackTag itemType, BackpackTag equipmentType, out LoadoutFailure failure)
+        {
+            if (expected != actual)
+                failure = new LoadoutFailure(LoadoutResultCode.RuleRejected, "物品类别与装备槽不符。");
+            else if (!validBody)
+                failure = new LoadoutFailure(LoadoutResultCode.SnapshotInvalid, "容器本体必须独立且关联同类内格。");
+            else if (!Accepts(itemType, equipmentType, out string reason))
+                failure = new LoadoutFailure(LoadoutResultCode.RuleRejected, reason);
+            else
+            {
+                failure = default;
+                return true;
+            }
+            return false;
+        }
+
+        // 对显示快照和实际库存使用相同的标签匹配规则。
+        internal bool Accepts(BackpackTag itemType, BackpackTag equipmentType, out string reason)
         {
             reason = null;
-            BackpackTag item = source == LoadoutTagSource.ItemType ? itemType : equipmentType;
-            for (int i = 0; i < denied.Count; i++)
-                if (Matches(item, denied[i], match)) { reason = "物品标签命中禁止规则。"; return false; }
-            for (int i = 0; i < allowed.Count; i++)
-                if (Matches(item, allowed[i], match)) return true;
+            BackpackTag item = Source == LoadoutTagSource.ItemType ? itemType : equipmentType;
+            for (int i = 0; i < Denied.Count; i++)
+                if (Matches(item, Denied[i], Match)) { reason = "物品标签命中禁止规则。"; return false; }
+            for (int i = 0; i < Allowed.Count; i++)
+                if (Matches(item, Allowed[i], Match)) return true;
             reason = "物品标签不符合该槽位的接收规则。";
             return false;
         }
@@ -179,6 +201,7 @@ namespace RPG4.LoadoutTemplate
             // 内装只参与预占、储物有效性和版本复核，不在本体上再保留一份物品列表。
             var storage = item.Storage;
             HasStorage = storage != null;
+            ValidBody = item.HasMatchingStorage;
             HasContents = storage != null && storage.Items.Count > 0;
             StorageValid = storage == null || visited.Add(storage);
             if (signature != null)
@@ -219,7 +242,8 @@ namespace RPG4.LoadoutTemplate
         public BackpackTag ItemType { get; }
         public BackpackTag EquipmentType { get; }
         public bool IsContainer => ContainerType != ContainerKind.None || HasStorage;
-        public bool HasStorage { get; }
+        private bool HasStorage { get; }
+        internal bool ValidBody { get; }
         public bool HasContents { get; }
         public bool Reserved { get; }
         internal bool RuntimeValid { get; }

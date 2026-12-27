@@ -47,9 +47,8 @@ namespace RPG4.Backpack.Items
         internal object RootOwner { get; set; }
         public int Revision { get; private set; }
         public int StructureRevision { get; private set; }
-        public event Action<RuntimeItem> Changed;
 
-        // 静默事务也先推进版本；通知只在所有归属/占格提交后发布。
+        // 子件的变化也使父件版本失效，外部视图在库存提交后统一刷新。
         internal void AdvanceStateRevision(bool runtimeOnly)
         {
             unchecked { Revision++; }
@@ -59,14 +58,6 @@ namespace RPG4.Backpack.Items
 
         internal void RestoreRevisions(int revision, int structureRevision)
         { Revision = revision; StructureRevision = structureRevision; }
-
-        internal void PublishStateChanged() => Changed?.Invoke(this);
-
-        internal void NotifyStateChanged(bool runtimeOnly = false)
-        {
-            AdvanceStateRevision(runtimeOnly);
-            PublishStateChanged();
-        }
 
         // 基础网格尺寸加整棵装配树的配置扩展；没有网格片段时基础为1×1。
         public override GridCoord Size => ItemAssemblySizeCalculator.GetDimensions(this);

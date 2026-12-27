@@ -1,29 +1,18 @@
 using System;
-using System.Collections.Generic;
 using RPG4.Backpack.Items;
 using RPG4.LoadoutTemplate;
 using SDC.Events;
-using static WorkshopEvents;
 
-// 所有整备事件都以本次打开的窗口为来源。同一业务请求只有该窗口的控制器处理。
-internal static class WorkshopEvents
+// 持有本次打开的仓库窗口和整备事务，视图只接收实际手持的显示值。
+internal sealed class WorkshopEquipment : IDisposable
 {
-    internal const string SelectWeapon = "Workshop.SelectWeapon";
-    internal const string ChamberRound = "Workshop.ChamberRound";
-    internal const string FillMagazine = "Workshop.FillMagazine";
-    internal const string SelectPage = "Workshop.SelectPage";
-    internal const string SwitchModel = "Workshop.SwitchModel";
-    internal const string ModelChanged = "Workshop.ModelChanged";
-    internal const string WeaponChanged = "Workshop.WeaponChanged";
-    internal const string Failed = "Workshop.Failed";
-
     internal sealed class Weapon
     {
         internal readonly LoadoutSlotId? Slot;
         internal readonly string Name;
         internal readonly float Durability, MaxDurability;
         internal readonly int Rounds, Capacity;
-        internal readonly bool Chambered;
+        internal readonly bool Chambered, CanChamber;
         internal readonly string GunId;
         internal bool IsGun => GunId != null;
 
@@ -41,103 +30,64 @@ internal static class WorkshopEvents
             Durability = state.Durability;
             MaxDurability = state.Definition.MaxDurability;
             Chambered = !state.ChamberAmmo.IsEmpty;
+            CanChamber = FirearmAmmoRules.CanChamber(state, role.ManifestCatalog);
             Rounds = mag?.RoundCount ?? 0;
             Capacity = mag?.Capacity ?? 0;
         }
     }
-}
 
-// 持有本地窗口和整备事务。只在手持相关的库存提交后重建武器显示。
-internal sealed class WorkshopEquipment : IDisposable
-{
     private readonly LocalProfile profile;
-    private RoleInventory Role => profile.Role;
-    private readonly object address;
+    private readonly RoleInventory role;
+    private readonly LootSource[] pages;
     private readonly LocalLoadoutWindow window;
-    private readonly List<EventSubscription> subscriptions = new(6);
+    private EventSubscription commits;
 
-    // 视图先订阅显示事件，控制器接通命令后即可推送初始手持状态。
+    // 领取待领物品可能换绑档案。窗口、操作和提交监听都使用领取后的同一份库存。
     internal WorkshopEquipment(LocalProfile profile, object address)
     {
         this.profile = profile;
-        this.address = address;
-        window = new LocalLoadoutWindow(Role, address);
-        var bus = EventBus.Global;
-        try
-        {
-            window.Connect();
-            subscriptions.Add(bus.SubscribeExclusive<LoadoutSlotId>(SelectWeapon, address, this, Select));
-            subscriptions.Add(bus.SubscribeExclusive(ChamberRound, address, this, Chamber));
-            subscriptions.Add(bus.SubscribeExclusive(FillMagazine, address, this, LoadMagazine));
-            subscriptions.Add(bus.SubscribeExclusive<int>(SelectPage, address, this, OpenPage));
-            subscriptions.Add(bus.SubscribeExclusive<int>(SwitchModel, address, this, ChangeModel));
-            subscriptions.Add(bus.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, Role, this, RefreshWeapon));
-            RefreshWeapon(null);
-        }
-        catch
-        {
-            // 频道冲突时只释放本次已经取得的订阅。
-            Dispose();
-            throw;
-        }
+        role = profile.Role;
+        pages = profile.Pages;
+        window = new LocalLoadoutWindow(role, address);
     }
 
-    // 无关的仓库和容器提交无需刷新手持栏。
-    private void RefreshWeapon(LoadoutCommitRecord commit)
+    // 页面先接管本次窗口，再连接并显示初始状态。初始化中途失败也能由页面统一释放。
+    internal void Connect(Action<Weapon> showWeapon)
     {
-        if (commit == null || Role.AffectsEquippedWeapon(commit))
-            EventBus.Global.Publish(WeaponChanged, address, new Weapon(Role));
+        window.Connect();
+        commits = EventBus.Global.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, role, this, commit =>
+        {
+            if (role.AffectsEquippedWeapon(commit)) showWeapon(new Weapon(role));
+        });
+        showWeapon(new Weapon(role));
     }
 
-    // 失败只提示当前整备窗口，成功时由库存提交带回实际状态。
-    private void Notify(string reason) => EventBus.Global.Publish(Failed, address, reason);
-
-    private void OpenPage(int page)
+    internal void OpenPage(int page)
     {
-        if ((uint)page < profile.Pages.Length) window.OpenWarehouse(profile.Pages[page]);
+        if ((uint)page < pages.Length) window.OpenWarehouse(pages[page]);
     }
 
-    private void ChangeModel(int direction)
+    internal string ChangeModel(int direction)
     {
         profile.StepModel(direction);
-        EventBus.Global.Publish(ModelChanged, address, profile.Model);
+        return profile.Assets.ModelName(profile.Model);
     }
 
-    private void Select(LoadoutSlotId slot)
-    {
-        if (!Role.TrySelectWeapon(slot, out string reason)) Notify(reason);
-    }
+    // 只返回失败原因，成功时由提交记录刷新手持状态。
+    internal string Select(LoadoutSlotId slot) =>
+        role.TrySelectWeapon(slot, out string reason) ? null : reason;
 
-    private void Chamber()
-    {
-        if (Role.TryGetCurrentWeapon(out var gun, out _) && !Role.TryChamberRound(gun.ItemId, out string reason))
-            Notify(reason);
-    }
+    internal string Chamber() =>
+        role.TryGetCurrentWeapon(out var gun, out _) && !role.TryChamberRound(gun.ItemId, out string reason)
+            ? reason : null;
 
-    // 仅从随身容器中寻找未满的独立弹匣和兼容的散装子弹。
-    private void LoadMagazine()
-    {
-        string error = null;
-        foreach (var mag in Role.EnumerateOwnedRootItems())
-        {
-            if (mag.MagazineState == null) continue;
-            int free = mag.MagazineState.Capacity - mag.MagazineState.RoundCount;
-            if (free <= 0) continue;
-            foreach (var ammo in Role.EnumerateOwnedRootItems())
-            {
-                var type = ammo.GetFragment<AmmoDefinitionFragment>();
-                if (type == null || !type.AmmoType.MatchesTagExact(mag.MagazineState.Definition.AmmoType)) continue;
-                if (Role.TryLoadMagazine(mag.ItemId, ammo.ItemId, Math.Min(free, ammo.StackCount), out error)) return;
-            }
-        }
-        Notify(error ?? "请携带未满的独立弹匣和兼容的散装子弹");
-    }
+    internal string FillMagazines() => role.TryFillSpareMagazines(out string reason) ? null : reason;
 
     internal void Refresh() => window.Refresh();
 
     public void Dispose()
     {
-        foreach (var subscription in subscriptions) subscription.Dispose();
+        commits.Dispose();
         window.Dispose();
         profile.Flush();
     }

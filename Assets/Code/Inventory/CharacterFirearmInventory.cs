@@ -44,13 +44,13 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
         return TryPredict(weaponId, false, out _);
     }
 
-    // 授权端只有这一处扣弹。拥有者在已确认弹药上追加一发预测，不改背包中的物品。
-    public bool TryStartShot(ItemId weaponId, out ConsumedRound round)
+    // 授权端只有这一处扣弹。预测不能代替主机接受带有单发要求的请求。
+    public bool TryStartShot(ItemId weaponId, out ConsumedRound round, ShotRequirements? requirements = null)
     {
         round = default;
         if (role == null || !role.IsActive) return false;
-        if (IsAuthority) return role.TryConsumeShot(weaponId, out round, out _);
-        return TryPredict(weaponId, true, out round);
+        if (IsAuthority) return role.TryConsumeShot(weaponId, out round, out _, requirements);
+        return !requirements.HasValue && TryPredict(weaponId, true, out round);
     }
 
     private bool TryPredict(ItemId weaponId, bool advance, out ConsumedRound round)
