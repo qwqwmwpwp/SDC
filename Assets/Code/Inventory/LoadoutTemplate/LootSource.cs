@@ -180,7 +180,7 @@ namespace RPG4.LoadoutTemplate
         }
     }
 
-    internal sealed class LootEndpoint : IRoleDisplayEndpoint
+    internal sealed class LootEndpoint : ILoadoutEndpoint
     {
         private readonly LootSource owner;
         internal LootEndpoint ParentBody;
@@ -198,37 +198,23 @@ namespace RPG4.LoadoutTemplate
         public object EventSource => address;
         internal bool HasBody => body != null;
         internal bool IsReady => owner.IsActive && owner.Owns(this) && (ParentBody == null || ParentBody.HasBody);
-        (string id, int revision, int contents, bool ready) IRoleDisplayEndpoint.DisplayVersion =>
-            (Id, owner.Revision, body?.Storage?.Revision ?? 0, IsReady);
         internal IReadOnlyList<InventoryEntry> Items => isBody
             ? body == null ? Array.Empty<InventoryEntry>() : new[] { body }
             : ParentBody != null && !ParentBody.HasBody ? Array.Empty<InventoryEntry>() : data.Items;
         public ContainerSnapshot Snapshot => new ContainerSnapshot(Id, isBody ? body?.ContainerType ?? ContainerKind.None : data.Kind,
-            isBody ? body?.Definition.Icon : data.Icon, Items, data?.ValidCells, EventSource, owner.Revision, isSlot: isBody,
+            isBody ? body?.Definition.Icon : data.Icon, Items, data, EventSource, owner.Revision, isSlot: isBody,
             rejectContainers: !isBody && data.RejectContainers, isReady: IsReady,
             withdrawalOnly: owner.AccessPolicy == LootAccessPolicy.WithdrawalOnly, isWarehouse: owner.IsWarehouse,
             isGround: owner.IsGround);
-        public bool TryPrepare(IReadOnlyList<InventoryEntry> items, out object prepared, out string error)
+        // 整包落地追加分区，交换则替换现有本体。取走时由提交端同时注销原内格。
+        internal bool TryPrepareBody(InventoryEntry item, out LootSection section, out string error)
         {
-            prepared = null; error = null;
-            if (!IsReady) { error = "战利品分区已失效。"; return false; }
-            // 地面主格收到整包时只新增分区，原有散物保持不变。其他战利品本体仍然只准取走。
-            if (isBody)
-            {
-                if (items.Count == 0) return true;
-                if (!owner.IsGround) { error = "战利品容器本体只允许取走。"; return false; }
-                if (items.Count != 1 || items[0].ContainerType != body.ContainerType)
-                { error = "只能交换同类容器。"; return false; }
-            }
-            if (isBody || owner.IsGround && data.Kind == ContainerKind.None && items.Count == 1 && items[0].IsContainer)
-            {
-                if (!owner.TryPrepareSection(items[0], out var section, out error)) return false;
-                prepared = section;
-                return true;
-            }
-            if (!data.TryPrepare(items, out BackpackContainerData.PreparedContents contents, out error)) return false;
-            prepared = contents; return true;
+            section = null;
+            if (!owner.IsGround || !IsReady || (isBody && item.ContainerType != body.ContainerType))
+            { error = "当前战利品分区不接受此容器。"; return false; }
+            return owner.TryPrepareSection(item, out section, out error);
         }
+
         public void Commit(object prepared)
         {
             if (isBody)
@@ -279,7 +265,7 @@ namespace RPG4.LoadoutTemplate
                     var item = GetRoleSlot(id).Item;
                     if (item?.Storage != null) source.Add(layout.Loot.Value, item.Storage, layout.DropBody ? item : null);
                 }
-                if (!CommitCoordinator.TryCommit(prepared, LoadoutOperationChannel.System, before,
+                if (!CommitCoordinator.TryCommit(prepared, before,
                     source, out var commit, out failure, completeModel: () =>
                     {
                         consumableReservations.Clear();

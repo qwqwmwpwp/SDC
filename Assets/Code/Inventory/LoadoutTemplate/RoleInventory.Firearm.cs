@@ -88,7 +88,7 @@ namespace RPG4.LoadoutTemplate
         // 将当前武器弹匣中的首发送入空膛，事务失败时丢弃全部变更。
         public bool TryChamberRound(ItemId weaponId, out string error) => ExecuteRuntime(work =>
         {
-            RuntimeItem weapon = work.Find(weaponId);
+            RuntimeItem weapon = work.FindRoot(weaponId, out _);
             return weapon?.WeaponState != null && !IsReserved(weapon) && weapon.WeaponState.TryChamber(ManifestCatalog)
                 ? null : "武器不可用、已上膛或弹匣没有兼容弹药。";
         }, out error, equippedWeapon: weaponId);

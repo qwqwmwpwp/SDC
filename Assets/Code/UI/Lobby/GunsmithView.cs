@@ -176,7 +176,7 @@ internal sealed class GunsmithView : MonoBehaviour
 
     private void Commit(Vector2Int? destination)
     {
-        if (!session.TryApply(out var error, relocate: destination.HasValue, preferredOrigin: destination))
+        if (!session.TryApply(out var error, preferredOrigin: destination))
         {
             if (!destination.HasValue && session.NeedsRelocation)
                 placement.Open(session, point => Commit(point));

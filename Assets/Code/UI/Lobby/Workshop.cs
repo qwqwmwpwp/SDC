@@ -31,7 +31,6 @@ internal sealed class Workshop : MonoBehaviour
     private GunsmithView gunsmith;
     private string heldGun;
     private int closedFrame = -1;
-    private LoadoutDragController drag;
     private readonly List<(RectTransform content, Vector2 origin)> scrollStarts = new();
     private int page;
 
@@ -40,7 +39,6 @@ internal sealed class Workshop : MonoBehaviour
         if (!view || !storageTitle) return;
         // 在首次快照改写右栏之前，使用预制体上的仓库标题配置固定窗口地址。
         view.ConfigureLobby(storageTitle.text);
-        drag = view.GetComponent<LoadoutDragController>();
         foreach (var scroll in view.GetComponentsInChildren<ScrollRect>(true))
             scrollStarts.Add((scroll.content, scroll.content.anchoredPosition));
         previousModel.Click = () => ChangeModel(-1);
@@ -70,7 +68,7 @@ internal sealed class Workshop : MonoBehaviour
         // 预制体保留可预览的布局，只禁用窗口脚本。启用它会立即按当前地址请求快照。
         try
         {
-            if (!drag) throw new InvalidOperationException("整备页缺少背包窗口、仓库标题或拖拽组件。");
+            if (!view || !storageTitle) throw new InvalidOperationException("整备页缺少背包窗口或仓库标题。");
             foreach (var (content, origin) in scrollStarts) content.anchoredPosition = origin;
 
             lobby = ui;
@@ -111,7 +109,7 @@ internal sealed class Workshop : MonoBehaviour
 
     private void ChangePage(int step)
     {
-        if (equipment == null || drag.IsDragging || drag.IsWaiting) return;
+        if (equipment == null || view.IsBusy) return;
         page = (page + step + LoadoutKit.PageCount) % LoadoutKit.PageCount;
         equipment.OpenPage(page);
         pageLabel.text = $"{page + 1}  /  {LoadoutKit.PageCount}";
@@ -160,8 +158,7 @@ internal sealed class Workshop : MonoBehaviour
             return true;
         }
         // UGUI 的鼠标回调可能早于本帧的大厅快捷键。
-        if (closedFrame == Time.frameCount) return true;
-        return drag.IsDragging || drag.IsWaiting || drag.CancelledThisFrame;
+        return closedFrame == Time.frameCount || view.ConsumesEscape;
     }
 
     internal void Close()

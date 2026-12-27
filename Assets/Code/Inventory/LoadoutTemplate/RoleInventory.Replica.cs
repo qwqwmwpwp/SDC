@@ -28,7 +28,6 @@ namespace RPG4.LoadoutTemplate
         public bool Full, Public;
         public long Revision;
         public LoadoutSlotId Selection;
-        public LoadoutOperationChannel Channel;
         public LoadoutSlotValue[] Slots;
     }
 
@@ -77,44 +76,21 @@ namespace RPG4.LoadoutTemplate
             }
             else
             {
+                // 只改选槽或外部来源也须发送空槽增量，使本人的库存版本连续。
                 foreach (var body in OwnedSlots)
-                {
-                    if (commit != null && commit.DetailsComplete && !Contains(commit, body.Id, body.Storage?.Container?.Id))
-                        continue;
-                    values.Add(CaptureSlot(body, false));
-                }
+                    if (commit == null || commit.AffectsSlot(body.SlotId)) values.Add(CaptureSlot(body, false));
             }
             return new LoadoutReplica
             {
-                Full = visibleOnly || commit == null || !commit.DetailsComplete,
+                Full = visibleOnly || commit == null,
                 Public = visibleOnly, Selection = selection, Revision = CommitCoordinator.Revision,
-                Channel = commit?.Channel ?? LoadoutOperationChannel.System, Slots = values.ToArray()
+                Slots = values.ToArray()
             };
         }
 
         // 穿戴只公开本体。口袋、保险箱、备用枪以及胸挂和背包内的格子不离开私人通道。
         private static readonly LoadoutSlotId[] Worn = { LoadoutSlotId.Helmet, LoadoutSlotId.BodyArmor,
             LoadoutSlotId.ChestRig, LoadoutSlotId.Backpack };
-
-        public bool AffectsAppearance(LoadoutCommitRecord commit)
-        {
-            if (AffectsEquippedWeapon(commit)) return true;
-            // 整理格子也会留下穿戴本体的依赖记录，只有本体槽版本变化才需要广播。
-            foreach (var change in commit.Changes)
-            {
-                if (change.BeforeRevision == change.AfterRevision) continue;
-                foreach (var id in Worn)
-                    if (change.EndpointId == endpoints[id].Id) return true;
-            }
-            return false;
-        }
-
-        private static bool Contains(LoadoutCommitRecord commit, string body, string grid)
-        {
-            foreach (var change in commit.Changes)
-                if (change.EndpointId == body || change.EndpointId == grid) return true;
-            return false;
-        }
 
         private static LoadoutSlotValue CaptureSlot(LoadoutSlotEndpoint body, bool visibleOnly) => new LoadoutSlotValue
         {
@@ -138,7 +114,7 @@ namespace RPG4.LoadoutTemplate
             foreach (var value in update.Slots)
             {
                 var config = Setup.RequireSlot(value.Slot);
-                int bit = 1 << (int)value.Slot;
+                int bit = LoadoutCommitRecord.Bit(value.Slot);
                 if ((seen & bit) != 0) throw new InvalidDataException("库存副本含有重复槽位。");
                 seen |= bit;
                 if (update.Public && value.Slot != update.Selection && Array.IndexOf(Worn, value.Slot) < 0)
@@ -149,6 +125,8 @@ namespace RPG4.LoadoutTemplate
                     throw new InvalidDataException(reason);
                 prepared.Add((config, value, item));
             }
+            var hand = update.Full ? default : CaptureHand();
+            int bodies = 0;
             if (update.Public) endpoints.Clear();
             foreach (var (config, value, item) in prepared)
             {
@@ -157,11 +135,13 @@ namespace RPG4.LoadoutTemplate
                     endpoint = new LoadoutSlotEndpoint(config, value.Endpoint, null, this, update.Public);
                     endpoints[config.Id] = endpoint;
                 }
+                if (endpoint.Revision != value.Revision) bodies |= LoadoutCommitRecord.Bit(config.Id);
                 endpoint.Restore(item, value.Revision, value.GridRevision);
             }
             selectedWeaponSlot = update.Selection;
             initialized = true;
-            PublishReplica(update.Revision, update.Channel);
+            replicaRevision = update.Revision;
+            PublishRuntimeTransaction(update.Full ? LoadoutCommitRecord.Full : DescribeCommit(hand, seen, bodies), null);
             return true;
         }
 
@@ -197,20 +177,10 @@ namespace RPG4.LoadoutTemplate
                 (count > 0 ? !magazine.Rounds[0].Equals(chamber) : !chamber.IsEmpty)) return false;
             if (count > 0) magazine.RemoveFirst();
             state.ApplyRuntime(delta.Durability, chamber, delta.Sequence);
-            var change = new LoadoutEndpointChange(slot.Id, slot.Revision, delta.SlotRevision);
             slot.AdvanceShotRevision();
-            PublishReplica(delta.Revision, LoadoutOperationChannel.FirearmShot, change);
+            replicaRevision = delta.Revision;
+            PublishRuntimeTransaction(LoadoutCommitRecord.Shot(slot.SlotId), null);
             return true;
-        }
-
-        // 副本不执行库存事务，沿用原有提交事件让装备、HUD 和窗口一起观察新版本。
-        private void PublishReplica(long revision, LoadoutOperationChannel channel, LoadoutEndpointChange? shot = null)
-        {
-            replicaRevision = revision;
-            var commit = shot.HasValue
-                ? LoadoutCommitRecord.Shot(shot.Value)
-                : new LoadoutCommitRecord(channel, null, runtimeItemsChanged: true, detailsComplete: false);
-            PublishRuntimeTransaction(commit, null);
         }
     }
 }

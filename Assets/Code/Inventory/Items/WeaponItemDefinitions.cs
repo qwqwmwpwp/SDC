@@ -4,8 +4,6 @@ using UnityEngine;
 
 namespace RPG4.Backpack.Items
 {
-    public enum WeaponAttachmentSlot { Muzzle = 0 }
-
     internal static class WeaponDefinitionValidation
     {
         internal static void Number(float value, float minimum, string path)
@@ -79,8 +77,6 @@ namespace RPG4.Backpack.Items
     [Serializable]
     public sealed class AttachmentDefinitionFragment : InventoryItemFragment
     {
-        [SerializeField] private WeaponAttachmentSlot slot;
-        [SerializeField] private BackpackTag weaponType;
         [SerializeField] private float damageMultiplier = 1f;
         [SerializeField] private float spreadMultiplier = 1f;
         [SerializeField] private float recoilMultiplier = 1f;
@@ -88,35 +84,19 @@ namespace RPG4.Backpack.Items
         [SerializeField] private ItemModel attachmentModel;
         [SerializeField, Min(0f)] private float muzzleExtension;
         public float MuzzleExtension => muzzleExtension;
-        public WeaponAttachmentSlot Slot => slot;
-        public BackpackTag WeaponType => weaponType;
         public float DamageMultiplier => damageMultiplier;
         public float SpreadMultiplier => spreadMultiplier;
         public float RecoilMultiplier => recoilMultiplier;
         public float ShotIntervalMultiplier => shotIntervalMultiplier;
         public ItemModel Model => attachmentModel;
         public AttachmentDefinitionFragment() : base(FragmentTags.AttachmentDefinition) { }
-        public AttachmentDefinitionFragment(WeaponAttachmentSlot slot, BackpackTag weaponType = default,
-            float damageMultiplier = 1f, float spreadMultiplier = 1f, float recoilMultiplier = 1f,
-            float shotIntervalMultiplier = 1f, ItemModel model = default) : this()
-        {
-            this.slot = slot;
-            this.weaponType = weaponType;
-            this.damageMultiplier = damageMultiplier;
-            this.spreadMultiplier = spreadMultiplier;
-            this.recoilMultiplier = recoilMultiplier;
-            this.shotIntervalMultiplier = shotIntervalMultiplier;
-            attachmentModel = model;
-            ValidateConfiguration(nameof(AttachmentDefinitionFragment));
-        }
-        public override ItemFragment DeepCopy() => new AttachmentDefinitionFragment(slot, weaponType,
-            damageMultiplier, spreadMultiplier, recoilMultiplier, shotIntervalMultiplier, attachmentModel)
-            { muzzleExtension = this.muzzleExtension };
+
+        // 片段仅含值和不可变的资源路径，装配关系由父物品的槽位表管理。
+        public override ItemFragment DeepCopy() => (AttachmentDefinitionFragment)MemberwiseClone();
+
         internal override void ValidateConfiguration(string path)
         {
             ValidateExpectedTag(FragmentTags.AttachmentDefinition, path);
-            WeaponDefinitionValidation.Tag(weaponType, true, path);
-            if (slot != WeaponAttachmentSlot.Muzzle) throw new InvalidOperationException(path + " 配件槽无效。");
             WeaponDefinitionValidation.Number(damageMultiplier, 0f, path);
             WeaponDefinitionValidation.Number(spreadMultiplier, 0f, path);
             WeaponDefinitionValidation.Number(recoilMultiplier, 0f, path);

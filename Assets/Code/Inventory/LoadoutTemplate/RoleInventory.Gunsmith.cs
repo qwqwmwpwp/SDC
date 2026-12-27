@@ -6,12 +6,12 @@ namespace RPG4.LoadoutTemplate
 {
     public sealed partial class RoleInventory
     {
-        internal bool TryGunsmith(RuntimeItem draft, LootSource[] pages, bool preview, bool relocate, Vector2Int? preferredOrigin,
+        internal bool TryGunsmith(RuntimeItem draft, LootSource[] pages, bool preview, Vector2Int? preferredOrigin,
             out Vector2Int? suggestion, out string summary, out string error)
         {
             Vector2Int? destination = null;
             string details = string.Empty;
-            bool success = ExecuteRuntime(work => work.Assemble(draft, pages, relocate, preferredOrigin, out destination, out details),
+            bool success = ExecuteRuntime(work => work.Assemble(draft, pages, preferredOrigin, out destination, out details),
                 out error, preview, warehouse: pages);
             suggestion = destination;
             summary = details;
@@ -28,7 +28,7 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 草稿只指定编号和装配关系。弹序、膛弹、耐久与其他数值一律来自库存工作副本。
-        internal string Assemble(RuntimeItem draft, LootSource[] pages, bool relocate, Vector2Int? preferredOrigin,
+        internal string Assemble(RuntimeItem draft, LootSource[] pages, Vector2Int? preferredOrigin,
             out Vector2Int? suggestion, out string summary)
         {
             suggestion = null;
@@ -94,10 +94,10 @@ namespace RPG4.LoadoutTemplate
             if (removed.Count > 0 && !ReturnParts(removed, vacancies, endpoint, pages, out summary))
             {
                 // 枪身能放下也可能挤占退件所需的连续格，允许玩家改选另一处。
-                if (!relocate && !original[endpoint].IsSlot) suggestion = moved ?? weapon.Origin;
+                if (!preferredOrigin.HasValue && !original[endpoint].IsSlot) suggestion = moved ?? weapon.Origin;
                 return "退件空间不足，请调整枪械位置或整理库存。";
             }
-            if (moved.HasValue && !relocate)
+            if (moved.HasValue)
             {
                 suggestion = moved;
                 return "改装后原位空间不足，请确认新位置。";

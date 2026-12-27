@@ -18,8 +18,8 @@ namespace RPG4.LoadoutTemplate
         private LootSource lootSource;
         private LootPage page;
         private ulong[] remoteReservations;
-        private bool inventoryDirty, lootDirty;
-        private readonly Dictionary<object, (string id, int revision, int contents, bool ready)> displayed = new();
+        private int dirtySlots;
+        private bool lootDirty;
         public bool IsWindowOpen => windowSession != null;
         public event Action WindowOpened;
 
@@ -103,8 +103,8 @@ namespace RPG4.LoadoutTemplate
             role.Changed -= MarkInventoryDirty;
             role.RulesChanged -= MarkRulesDirty;
             BindSource(null);
-            displayed.Clear();
-            inventoryDirty = lootDirty = false;
+            dirtySlots = 0;
+            lootDirty = false;
             connection?.Close(closing.Id);
         }
 
@@ -119,44 +119,33 @@ namespace RPG4.LoadoutTemplate
             PublishWindow(first); // 翻页沿用个人装备与容器，仅更新仓库和待刷新的端点。
         }
 
-        // 合并同一事务通知的多个容器刷新请求。
-        private void MarkInventoryDirty() => inventoryDirty = true;
-
-        // 物品预占只影响规则，不一定推进容器位置版本。
-        private void MarkRulesDirty()
-        {
-            if (windowSession == null) return;
-            displayed.Clear();
-            inventoryDirty = true;
-        }
-
-        // 标记外部物资分区需要重新投影。
+        // 累积同帧内的多笔写入。只变更预占时也要更新物品及所在容器的可用性。
+        private void MarkInventoryDirty(LoadoutCommitRecord commit) => dirtySlots |= commit.AffectedSlots;
+        private void MarkRulesDirty() => dirtySlots = -1;
         private void MarkLootDirty() => lootDirty = true;
 
         // 帧末合并各端点变化，战场越界和来源切换由对局连接通知。
         public void Refresh()
         {
-            if (windowSession == null) return;
-            if (inventoryDirty || lootDirty) PublishWindow(false);
+            windowSession?.CheckTimeout();
+            if (windowSession != null && (dirtySlots != 0 || lootDirty)) PublishWindow(false);
         }
 
         // 为初次开窗、重新订阅和过期操作提供完整状态。
         private void SendFullState() => PublishWindow(true);
 
-        // 仅为变化的槽或储物区构造显示投影，关闭时发布空会话。
+        // 内格变化也可能影响本体的入库资格，按槽一起投影。关闭时发布空会话。
         private void PublishWindow(bool full)
         {
             List<LoadoutRoleBinding> changes = null;
             List<LootSectionSnapshot> sections = null;
-            if (windowSession != null && (full || inventoryDirty))
+            if (windowSession != null && (full || dirtySlots != 0))
             {
                 foreach (var slot in role.OwnedSlots)
                 {
-                    ContainerSnapshot body = ChangedSnapshot(slot, full);
-                    ContainerSnapshot grid = ChangedSnapshot(slot.Storage, full);
-                    if (body == null && grid == null) continue;
+                    if (!full && (dirtySlots & LoadoutCommitRecord.Bit(slot.SlotId)) == 0) continue;
                     changes ??= new List<LoadoutRoleBinding>();
-                    changes.Add(new LoadoutRoleBinding(slot.SlotId, body, grid, remoteReservations));
+                    changes.Add(new LoadoutRoleBinding(slot.SlotId, slot.Snapshot, slot.Storage?.Snapshot, remoteReservations));
                 }
             }
             bool refreshLoot = full || lootDirty;
@@ -166,23 +155,12 @@ namespace RPG4.LoadoutTemplate
                 foreach (LootSection part in lootSource.Sections)
                     sections.Add(new LootSectionSnapshot(part.Kind, part.GridEndpoint.Snapshot, part.BodyEndpoint?.Snapshot));
             }
-            inventoryDirty = lootDirty = false;
+            dirtySlots = 0;
+            lootDirty = false;
             if (!refreshLoot && changes == null) return;
             var update = new LoadoutWindowState(windowSession, changes, lootSource != null, sections, page);
             windowSession?.Apply(update);
             EventBus.Global.Publish(LoadoutChannels.WindowChanged, route, update);
-        }
-
-        // 先按显示版本筛选端点，仅为首次展示或发生变化的槽位复制内容。
-        private ContainerSnapshot ChangedSnapshot(IRoleDisplayEndpoint endpoint, bool full)
-        {
-            if (endpoint == null) return null;
-            var stamp = endpoint.DisplayVersion;
-            if (!full && displayed.TryGetValue(endpoint.EventSource, out var previous) && previous == stamp)
-                return null;
-            ContainerSnapshot snapshot = endpoint.Snapshot;
-            displayed[endpoint.EventSource] = stamp;
-            return snapshot;
         }
 
         // 网络拾取和背包共用窗口。旧会话的迟到更新不能重新打开已经关闭的窗口。
@@ -233,8 +211,7 @@ namespace RPG4.LoadoutTemplate
         {
             var current = windowSession;
             if (current == null || current.Id != session) return;
-            EventBus.Global.Publish(LoadoutChannels.OperationCompleted, current,
-                new LoadoutOperationResult(id, code, message));
+            current.Complete(id, code, message);
             if (current.IsActive) PublishWindow(code != LoadoutResultCode.Success);
         }
     }

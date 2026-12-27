@@ -57,7 +57,7 @@ internal sealed class WorkshopEquipment : IDisposable
         window.Connect();
         commits = EventBus.Global.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, role, this, commit =>
         {
-            if (role.AffectsEquippedWeapon(commit)) showWeapon(new Weapon(role));
+            if (commit.AffectsEquippedWeapon) showWeapon(new Weapon(role));
         });
         showWeapon(new Weapon(role));
     }

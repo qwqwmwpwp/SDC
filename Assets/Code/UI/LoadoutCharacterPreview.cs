@@ -99,7 +99,7 @@ public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
 
     private void OnCommit(LoadoutCommitRecord record)
     {
-        if (role.AffectsEquippedWeapon(record)) refresh = true;
+        if (record.AffectsEquippedWeapon) refresh = true;
     }
 
     // 只反映提交后的实际手持，包含所选槽变空时的回退。旧枪卸下的通知可能早于新枪挂载。

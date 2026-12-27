@@ -1,21 +1,13 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
-using RPG4.Backpack.Core;
 
 namespace RPG4.Backpack.Items
 {
-    /// <summary>运行时数值状态的显式编解码器：把 FragmentNumberState 列表编码为定长二进制载荷（小端布局 [version:1][count:2] + 每节点 [fragmentIndex:2][modifierIndex:2][value:4]）；显式遍历而非反射、版本化且有界、不写日志也不改全局状态。</summary>
+    // 数值节点在捕获和恢复时共用同一份清单遍历顺序。
     public static partial class RuntimeItemSnapshotCodec
     {
-        public const int HeaderBytes = 3; // 载荷头长度：版本 1 字节 + 节点数量 2 字节。
-
-        public const int NodeBytes = 8; // 单个节点长度：片段下标 2 + Modifier 下标 2 + 数值 4。
-
-        public const int MaxPayloadBytes = 65536;
-
         // 数值和装配在同一节点上合成快照，避免先构造一份不含装配的临时快照。
-        internal static bool TryCaptureNumbers(IReadOnlyList<ItemFragment> fragments,
+        private static bool TryCaptureNumbers(IReadOnlyList<ItemFragment> fragments,
             out FragmentNumberState[] numbers, out string error)
         {
             numbers = null;
@@ -39,29 +31,11 @@ namespace RPG4.Backpack.Items
             return true;
         }
 
-        /// <summary>把快照数值写回运行时物品：结构必须逐节点对应、数值必须在模板 Min..Max 范围内，写入后清除「待随机化」标记以避免客户端恢复后再随机化一次。</summary>
-        public static bool TryApplyNumbers(
-            RuntimeItem item,
-            IReadOnlyList<FragmentNumberState> numbers,
-            out string error)
+        // 出战也要匹配清单坐标，但仅使用主机刚生成的数值，不采信上传的属性。
+        internal static bool TryApplyNumbers(RuntimeItem item, IReadOnlyList<FragmentNumberState> numbers,
+            bool generated, out string error)
         {
-            if (item == null)
-            {
-                error = "物品为空，无法写入运行时快照。";
-                return false;
-            }
-
-            if (numbers == null)
-            {
-                error = "数值状态列表为空。";
-                return false;
-            }
-
-            if (!TryCollectNodes(item.Fragments, out List<NumberNode> nodes, out error))
-            {
-                return false;
-            }
-
+            if (!TryCollectNodes(item.Fragments, out var nodes, out error)) return false;
             if (nodes.Count != numbers.Count)
             {
                 error = $"数值节点数量不匹配：模板期望 {nodes.Count} 个，快照提供 {numbers.Count} 个。";
@@ -78,135 +52,10 @@ namespace RPG4.Backpack.Items
                     return false;
                 }
 
-                if (!node.Fragment.TryApplyRuntimeNumber(state.Value, node.ToString(), out error))
-                {
-                    return false;
-                }
+                float value = generated ? node.Fragment.Value : state.Value;
+                if (!node.Fragment.TryApplyRuntimeNumber(value, node.ToString(), out error)) return false;
             }
 
-            error = null;
-            return true;
-        }
-
-        /// <summary>编码数值状态列表；节点数量超限、下标越界或数值非有限数时失败。</summary>
-        public static bool TryEncodeNumbers(
-            IReadOnlyList<FragmentNumberState> numbers,
-            out byte[] payload,
-            out string error)
-        {
-            payload = null;
-            if (numbers == null)
-            {
-                error = "数值状态列表为空。";
-                return false;
-            }
-
-            if (numbers.Count > RuntimeItemSnapshot.MaxNumberStateCount)
-            {
-                error = $"数值节点数量 {numbers.Count} 超过上限 {RuntimeItemSnapshot.MaxNumberStateCount}。";
-                return false;
-            }
-
-            byte[] buffer = new byte[HeaderBytes + numbers.Count * NodeBytes];
-            buffer[0] = 1; // 旧的纯数值API保持v1线格式。
-            BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(1), (ushort)numbers.Count);
-
-            int offset = HeaderBytes;
-            for (int i = 0; i < numbers.Count; i++)
-            {
-                FragmentNumberState state = numbers[i];
-                if (state.FragmentIndex < 0 || state.FragmentIndex > FragmentNumberState.MaxIndex
-                    || state.ModifierIndex < FragmentNumberState.SelfModifierIndex
-                    || state.ModifierIndex > FragmentNumberState.MaxIndex)
-                {
-                    error = $"第 {i} 个节点 {state} 的下标越界，无法编码。";
-                    return false;
-                }
-
-                if (float.IsNaN(state.Value) || float.IsInfinity(state.Value))
-                {
-                    error = $"第 {i} 个节点 {state} 的数值 {state.Value} 不是有限数，无法编码。";
-                    return false;
-                }
-
-                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(offset), (ushort)state.FragmentIndex);
-                BinaryPrimitives.WriteInt16LittleEndian(buffer.AsSpan(offset + 2), (short)state.ModifierIndex);
-                BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(offset + 4), BitConverter.SingleToInt32Bits(state.Value));
-                offset += NodeBytes;
-            }
-
-            payload = buffer;
-            error = null;
-            return true;
-        }
-
-        /// <summary>解码数值状态列表；版本不符、长度越界、数量越界、数值非法或存在尾随字节均失败。</summary>
-        public static bool TryDecodeNumbers(byte[] payload, out FragmentNumberState[] numbers, out string error)
-        {
-            numbers = null;
-            if (payload == null || payload.Length == 0)
-            {
-                error = "载荷为空。";
-                return false;
-            }
-
-            if (payload.Length > MaxPayloadBytes)
-            {
-                error = $"载荷长度 {payload.Length} 超过上限 {MaxPayloadBytes}。";
-                return false;
-            }
-
-            if (payload.Length < HeaderBytes)
-            {
-                error = $"载荷长度 {payload.Length} 不足以容纳 {HeaderBytes} 字节包头。";
-                return false;
-            }
-
-            byte version = payload[0];
-            if (version != 1)
-            {
-                error = $"快照版本 {version} 不受支持（期望 1）。";
-                return false;
-            }
-
-            int count = BinaryPrimitives.ReadUInt16LittleEndian(payload.AsSpan(1));
-            if (count > RuntimeItemSnapshot.MaxNumberStateCount)
-            {
-                error = $"载荷声明的节点数量 {count} 超过上限 {RuntimeItemSnapshot.MaxNumberStateCount}。";
-                return false;
-            }
-
-            int expectedLength = HeaderBytes + count * NodeBytes;
-            if (payload.Length != expectedLength)
-            {
-                error = $"载荷长度 {payload.Length} 与声明的节点数量 {count} 不匹配（期望 {expectedLength}）。";
-                return false;
-            }
-
-            FragmentNumberState[] result = new FragmentNumberState[count];
-            int offset = HeaderBytes;
-            for (int i = 0; i < count; i++)
-            {
-                int fragmentIndex = BinaryPrimitives.ReadUInt16LittleEndian(payload.AsSpan(offset));
-                int modifierIndex = BinaryPrimitives.ReadInt16LittleEndian(payload.AsSpan(offset + 2));
-                float value = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(offset + 4)));
-                if (float.IsNaN(value) || float.IsInfinity(value))
-                {
-                    error = $"载荷第 {i} 个节点的数值 {value} 不是有限数。";
-                    return false;
-                }
-
-                if (modifierIndex < FragmentNumberState.SelfModifierIndex)
-                {
-                    error = $"载荷第 {i} 个节点的 Modifier 下标 {modifierIndex} 非法。";
-                    return false;
-                }
-
-                result[i] = new FragmentNumberState(fragmentIndex, modifierIndex, value);
-                offset += NodeBytes;
-            }
-
-            numbers = result;
             error = null;
             return true;
         }

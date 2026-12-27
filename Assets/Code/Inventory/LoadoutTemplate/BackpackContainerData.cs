@@ -9,9 +9,13 @@ namespace RPG4.LoadoutTemplate
     {
         internal sealed class PreparedContents
         {
-            internal readonly Dictionary<string, InventoryEntry> ById = new Dictionary<string, InventoryEntry>(StringComparer.Ordinal);
-            internal LoadoutGrid Grid;
-            internal IReadOnlyList<InventoryEntry> Items;
+            internal readonly LoadoutGrid Grid;
+            internal readonly IReadOnlyList<InventoryEntry> Items;
+            internal PreparedContents(List<InventoryEntry> items, LoadoutGrid grid)
+            {
+                Items = items.AsReadOnly();
+                Grid = grid ?? throw new ArgumentNullException(nameof(grid));
+            }
         }
         private PreparedContents contents;
         private BackpackContainerData(string id, ContainerKind kind, Sprite icon,
@@ -26,12 +30,10 @@ namespace RPG4.LoadoutTemplate
         public bool RejectContainers { get; }
         public int Revision { get; private set; }
         public IReadOnlyList<Vector2Int> ValidCells { get; }
+        // 提交只替换整份内容。已经交付窗口的占格索引不会被后续写入修改。
+        internal LoadoutGrid Grid => contents?.Grid;
         public IReadOnlyList<InventoryEntry> Items => contents.Items;
-        public bool IsValidCell(Vector2Int coordinate) => contents.Grid.ContainsCell(coordinate);
-        public bool TryGetItem(string id, out InventoryEntry item)
-        { item = null; return id != null && contents.ById.TryGetValue(id, out item); }
-        public bool TryGetItemAt(Vector2Int coordinate, out InventoryEntry item)
-        { item = null; return contents.Grid.TryGetId(coordinate, out string id) && contents.ById.TryGetValue(id, out item); }
+
         public static bool TryCreate(string id, ContainerKind kind, Sprite icon,
             IEnumerable<Vector2Int> validCells, IEnumerable<InventoryEntry> items,
             out BackpackContainerData data, out string error, bool rejectContainers = true)
@@ -48,10 +50,9 @@ namespace RPG4.LoadoutTemplate
         {
             var ordered = new List<InventoryEntry>(items ?? Array.Empty<InventoryEntry>());
             prepared = null;
-            var snapshot = new ContainerSnapshot(Id, Kind, Icon, validCells: ValidCells, rejectContainers: RejectContainers);
+            var snapshot = new ContainerSnapshot(Id, Kind, Icon, storage: this, rejectContainers: RejectContainers);
             if (!LoadoutOperations.Validate(snapshot, ordered, out error, out var grid)) return false;
-            prepared = new PreparedContents { Grid = grid, Items = ordered.AsReadOnly() };
-            foreach (InventoryEntry item in ordered) prepared.ById.Add(item.Id, item);
+            prepared = new PreparedContents(ordered, grid);
             return true;
         }
         internal IEnumerable<InventoryEntry> FreePlacements(InventoryEntry item) => Placements(contents.Grid, item, true);
@@ -70,7 +71,7 @@ namespace RPG4.LoadoutTemplate
             foreach (var entry in current)
             {
                 var placed = entry.RuntimeItem == null ? entry : entry.WithRuntime(entry.RuntimeItem);
-                if (!grid.TryFit(placed.Origin, placed.Size, out _, placed.Id)) yield break;
+                if (!grid.TryFit(placed.Origin, placed.Size, out _, occupy: true)) yield break;
             }
             foreach (var candidate in Placements(grid, item, allowRotation)) yield return candidate;
         }

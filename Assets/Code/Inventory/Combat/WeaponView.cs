@@ -11,7 +11,6 @@ namespace RPG4.Combat
         [SerializeField] private Transform muzzle;
         [SerializeField] private Transform supportHandGrip;
         [SerializeField] private Transform shellEjectionPoint;
-        [SerializeField] private Transform magazineSocket;
 
         [Header("Optional shot effects")]
         [SerializeField] private ParticleSystem muzzleFlash;
@@ -29,7 +28,6 @@ namespace RPG4.Combat
             ? activeAttachmentView.MuzzleOverride : muzzle;
         public Transform SupportHandGrip => supportHandGrip;
         public Transform ShellEjectionPoint => shellEjectionPoint;
-        public Transform MagazineSocket => magazineSocket;
 
         // 手持和预览都显式交付最新物品，装配视图负责复用同结构的模型。
         public void Bind(RuntimeItem item)

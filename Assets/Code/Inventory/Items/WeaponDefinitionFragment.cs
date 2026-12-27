@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using RPG4.Backpack.Core;
 using UnityEngine;
 
@@ -33,27 +32,14 @@ namespace RPG4.Backpack.Items
         [SerializeField, Min(0f)] private float recoilYaw;
         [SerializeField, Range(0f, 1f)] private float reloadCommitFraction = 0.6f;
         [SerializeField, Range(0f, 1f)] private float chamberFraction = 0.9f;
-        [SerializeField] private List<WeaponAttachmentSlot> allowedAttachmentSlots = new List<WeaponAttachmentSlot> { WeaponAttachmentSlot.Muzzle };
 
         public WeaponDefinitionFragment() : base(FragmentTags.WeaponDefinition) { }
-
-        public WeaponDefinitionFragment(WeaponFireMode fireMode, float shotInterval, float shotDuration,
-            float fadeOutDuration, float reloadDuration) : base(FragmentTags.WeaponDefinition)
-        {
-            this.fireMode = fireMode;
-            this.shotInterval = shotInterval;
-            this.shotDuration = shotDuration;
-            this.fadeOutDuration = fadeOutDuration;
-            this.reloadDuration = reloadDuration;
-            Validate();
-        }
 
         public WeaponFireMode FireMode => fireMode;
         public float ShotInterval => shotInterval;
         public float ShotDuration => shotDuration;
         public float FadeOutDuration => fadeOutDuration;
         public float ReloadDuration => reloadDuration;
-        public float EffectiveShotInterval => shotInterval;
         public BackpackTag AmmoType => ammoType;
         public BackpackTag MagazineType => magazineType;
         public float MaxDurability => maxDurability;
@@ -66,32 +52,9 @@ namespace RPG4.Backpack.Items
         public float RecoilYaw => recoilYaw;
         public float ReloadCommitFraction => reloadCommitFraction;
         public float ChamberFraction => chamberFraction;
-        public IReadOnlyList<WeaponAttachmentSlot> AllowedAttachmentSlots => allowedAttachmentSlots.AsReadOnly();
 
-        public bool AllowsSlot(WeaponAttachmentSlot slot) => allowedAttachmentSlots != null && allowedAttachmentSlots.Contains(slot);
-
-        public void ConfigureCombat(BackpackTag ammoType, BackpackTag magazineType, float baseDamage = 20f,
-            float range = 100f, float spreadAngle = 0f, float recoilPitch = 1f, float recoilYaw = 0f,
-            float maxDurability = 100f, float durabilityPerShot = 1f,
-            float reloadCommitFraction = 0.6f, float chamberFraction = 0.9f)
-        {
-            this.ammoType = ammoType; this.magazineType = magazineType;
-            this.baseDamage = baseDamage; this.range = range; this.spreadAngle = spreadAngle;
-            this.recoilPitch = recoilPitch; this.recoilYaw = recoilYaw;
-            this.maxDurability = maxDurability; this.durabilityPerShot = durabilityPerShot;
-            this.reloadCommitFraction = reloadCommitFraction; this.chamberFraction = chamberFraction;
-            Validate();
-        }
-
-        public override ItemFragment DeepCopy()
-        {
-            var copy = new WeaponDefinitionFragment(fireMode, shotInterval, shotDuration, fadeOutDuration, reloadDuration);
-            copy.ConfigureCombat(ammoType, magazineType, baseDamage, range, spreadAngle, recoilPitch, recoilYaw,
-                maxDurability, durabilityPerShot, reloadCommitFraction, chamberFraction);
-            copy.allowedAttachmentSlots = new List<WeaponAttachmentSlot>(allowedAttachmentSlots);
-            copy.shoulderToMuzzle = ShoulderToMuzzle;
-            return copy;
-        }
+        // 所有武器参数均为值类型，复制后由清单统一校验。
+        public override ItemFragment DeepCopy() => (WeaponDefinitionFragment)MemberwiseClone();
 
         /// <summary>供装备程序集在绑定运行时物品时验证定义。</summary>
         public void Validate() => ValidateConfiguration(nameof(WeaponDefinitionFragment));
@@ -119,10 +82,6 @@ namespace RPG4.Backpack.Items
             ValidateDuration(chamberFraction, 0f, path + ".ChamberFraction");
             if (reloadCommitFraction > chamberFraction || chamberFraction > 1f || spreadAngle > 90f)
                 throw new InvalidOperationException(path + " 的换弹时点顺序或散布角无效。");
-            if (allowedAttachmentSlots == null || allowedAttachmentSlots.Count > 1)
-                throw new InvalidOperationException(path + " 的配件槽无效。");
-            foreach (WeaponAttachmentSlot slot in allowedAttachmentSlots)
-                if (slot != WeaponAttachmentSlot.Muzzle) throw new InvalidOperationException(path + " 的配件槽无效。");
         }
 
         private static void ValidateDuration(float value, float minimum, string path)

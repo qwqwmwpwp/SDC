@@ -11,8 +11,7 @@ namespace RPG4.LoadoutTemplate
     {
         public const int PageCount = 2;
         private const int Rows = 14;
-        private const int Version = 1;
-        private const byte ArchiveWithReturns = 2;
+        private const byte Version = 3;
         private const int MaxKitBytes = 32768;
         private enum Source { Archive, Deployment, Settlement }
         internal readonly Dictionary<LoadoutSlotId, InventoryEntry> Items = new();
@@ -41,9 +40,7 @@ namespace RPG4.LoadoutTemplate
         {
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
-            // 仅含待领物品的本地档案扩展尾部。空列表、出战及结算保持原编码。
-            bool includeReturns = warehouse != null && returns is { Count: > 0 };
-            writer.Write(includeReturns ? ArchiveWithReturns : (byte)Version);
+            writer.Write(Version);
             writer.Write((byte)role.SelectedWeaponSlot);
             foreach (var slot in LoadoutSlots.All)
             {
@@ -51,12 +48,14 @@ namespace RPG4.LoadoutTemplate
                 WriteItem(writer, entry, carried);
             }
             if (stream.Length > MaxKitBytes) throw new InvalidDataException("随身装备数据过大。");
+            // 本机档案始终带仓库和待领数量，出战和战果在随身清单处结束。
             if (warehouse != null)
-                foreach (var page in warehouse) WriteGrid(writer, page.WarehouseGrid.Items);
-            if (includeReturns)
             {
-                writer.Write(returns.Count);
-                foreach (var item in returns) WriteItem(writer, item, null);
+                if (warehouse.Length != PageCount) throw new InvalidDataException("仓库页数不完整。");
+                foreach (var page in warehouse) WriteGrid(writer, page.WarehouseGrid.Items);
+                writer.Write(returns?.Count ?? 0);
+                if (returns != null)
+                    foreach (var item in returns) WriteItem(writer, item, null);
             }
             return stream.ToArray();
         }
@@ -122,9 +121,7 @@ namespace RPG4.LoadoutTemplate
         private static LoadoutKit Read(LoadoutSetup template, byte[] bytes, Source source)
         {
             using var reader = new BinaryReader(new MemoryStream(bytes, false));
-            byte version = reader.ReadByte();
-            if (version != Version && !(source == Source.Archive && version == ArchiveWithReturns))
-                throw new InvalidDataException("整备版本不一致。");
+            if (reader.ReadByte() != Version) throw new InvalidDataException("整备版本不一致。");
             var kit = new LoadoutKit { Selection = (LoadoutSlotId)reader.ReadByte() };
             if (!kit.Selection.Layout().IsWeapon) throw new InvalidDataException("武器选择无效。");
             if (source == Source.Deployment) kit.origins = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -145,15 +142,11 @@ namespace RPG4.LoadoutTemplate
                 kit.Warehouse = new LootSource[PageCount];
                 for (int i = 0; i < PageCount; i++)
                     kit.Warehouse[i] = CreatePage(decoder.Grid(LoadoutGrid.MaxColumns * Rows, true));
-                // 与随身、仓库共用一次解码，防止待领物和现有装备复用同一实例号。
-                if (version == ArchiveWithReturns)
-                {
-                    int count = reader.ReadInt32();
-                    if (count <= 0 || count > bytes.Length - reader.BaseStream.Position)
-                        throw new InvalidDataException("待领物品数量无效。");
-                    for (int i = 0; i < count; i++)
-                        kit.pending.Add(decoder.Item(false) ?? throw new InvalidDataException("待领物品为空。"));
-                }
+                int count = reader.ReadInt32();
+                if (count < 0 || count > bytes.Length - reader.BaseStream.Position)
+                    throw new InvalidDataException("待领物品数量无效。");
+                for (int i = 0; i < count; i++)
+                    kit.pending.Add(decoder.Item(false) ?? throw new InvalidDataException("待领物品为空。"));
             }
             if (reader.BaseStream.Position != bytes.Length) throw new InvalidDataException("整备内容存在多余数据。");
             decoder.Complete();
@@ -223,14 +216,16 @@ namespace RPG4.LoadoutTemplate
                     RuntimeId = reader.ReadUInt64()
                 };
                 int length = reader.ReadUInt16();
-                if (item.Id.Length == 0 || item.Id.Length > 150 || item.Count < 1 ||
+                if (string.IsNullOrWhiteSpace(item.Id) || item.Id.Length > 150 || item.Count < 1 ||
                     length > reader.BaseStream.Length - reader.BaseStream.Position)
                     throw new InvalidDataException("物品记录无效。");
                 var definition = catalog.ResolveDefinition(item.Definition);
                 BackpackContainerData storage = null;
                 if (definition.ContainerType != ContainerKind.None)
                 {
-                    if (!allowBags || item.RuntimeId != 0 || item.Count != 1 || length != 0 || !bodies.Add(item.Id))
+                    // 容器与运行物品共用拖放编号，装配树的编号前缀不能用作包体编号。
+                    if (!allowBags || item.RuntimeId != 0 || item.Count != 1 || length != 0 ||
+                        item.Id.StartsWith(LoadoutRuntimeItems.Prefix, StringComparison.Ordinal) || !bodies.Add(item.Id))
                         throw new InvalidDataException("容器身份或嵌套关系无效。");
                     if (source != Source.Archive)
                     {

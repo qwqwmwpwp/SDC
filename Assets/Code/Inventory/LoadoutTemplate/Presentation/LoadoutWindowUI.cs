@@ -16,25 +16,21 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private LootContainerListUI lootBindings;
         [Tooltip("仅独立背包示例使用。战场和整备在启用前绑定各自的对象。")]
         [SerializeField] private string ownerKey = "local-player";
-        private EventSubscription states;
+        private EventSubscription states, receipt;
+        private LoadoutDragController drag;
         private LootPage page;
         private object route;
         private bool isOpen, cursorCaptured;
         public bool IsOpen => isOpen;
-        public bool ConsumesEscape
-        {
-            get
-            {
-                var drag = GetComponent<LoadoutDragController>();
-                return drag && (drag.IsDragging || drag.IsWaiting || drag.CancelledThisFrame);
-            }
-        }
+        internal LoadoutWindowSession Session => bindings?.Session;
+        public bool IsBusy => Session?.IsWaiting == true || drag && drag.IsDragging;
+        public bool ConsumesEscape => IsBusy || drag && drag.CancelledThisFrame;
         internal bool IsLobby { get; private set; }
         internal void InspectWeapon(string id)
         {
             if (IsLobby && isOpen && !ConsumesEscape)
             {
-                GetComponent<LoadoutDragController>()?.HidePointer();
+                drag.HidePointer();
                 EventBus.Global.Publish(LoadoutChannels.InspectWeapon, route, id);
             }
         }
@@ -44,7 +40,8 @@ namespace RPG4.LoadoutTemplate
         // 先订阅角色状态再请求同步，窗口重新启用时可收到完整快照。
         private void OnEnable()
         {
-            if (!bindings || !windowRoot || transform.IsChildOf(windowRoot.transform))
+            drag = GetComponent<LoadoutDragController>();
+            if (!bindings || !drag || !windowRoot || transform.IsChildOf(windowRoot.transform))
             { Debug.LogWarning("背包窗口缺少有效的面板绑定或独立显隐根。", this); return; }
             if (!bindings.ValidateConfiguration(out string error)) { Debug.LogWarning(error, this); return; }
             // 整备和战场在停用后保留对象绑定，独立示例重新读取配对标识。
@@ -77,7 +74,7 @@ namespace RPG4.LoadoutTemplate
         internal void CycleLoot(bool forward)
         {
             if (!IsLootOpen || page.Count < 2 || ConsumesEscape || LocalCursor.HasOtherPointer(cursorCaptured)) return;
-            GetComponent<LoadoutDragController>()?.HidePointer();
+            drag.HidePointer();
             EventBus.Global.Publish(LoadoutChannels.CycleLoot, bindings.Session, (page.Id, forward));
         }
 
@@ -117,7 +114,15 @@ namespace RPG4.LoadoutTemplate
             }
             bool open = update.Session != null;
             bool hadLoot = IsLootOpen;
-            if (hadLoot && (!update.HasLoot || !ReferenceEquals(bindings.Session, update.Session))) lootBindings?.Clear();
+            bool sessionChanged = !ReferenceEquals(Session, update.Session);
+            if (hadLoot && (!update.HasLoot || sessionChanged)) lootBindings?.Clear();
+            // 每次开窗只绑定一次结果显示，取空、翻页和图标重建都不影响回执。
+            if (sessionChanged)
+            {
+                receipt.Dispose();
+                if (open) receipt = EventBus.Global.Subscribe<LoadoutOperationResult>(
+                    LoadoutChannels.OperationCompleted, update.Session, this, drag.ShowResult);
+            }
             if (isOpen != open || hadLoot != update.HasLoot) Display(open, update.HasLoot);
             bindings.Apply(update);
             if (update.Loot != null) lootBindings.Bind(update.Loot, update.Session, update.Page);
@@ -130,9 +135,8 @@ namespace RPG4.LoadoutTemplate
             // 关窗结束会话。仅撤下右栏时，已提交的请求仍由原会话接收回执。
             if (!open || IsLootOpen && !loot)
             {
-                var drag = GetComponent<LoadoutDragController>();
-                if (drag && (!open || !drag.IsWaiting)) drag.CancelDrag();
-                drag?.HidePointer();
+                drag.CancelDrag();
+                drag.HidePointer();
             }
             isOpen = open;
             if (lootRoot) lootRoot.SetActive(open && loot);
@@ -145,6 +149,7 @@ namespace RPG4.LoadoutTemplate
         {
             if (isOpen) Close();
             states.Dispose();
+            receipt.Dispose();
             if (!isOpen) return; // 正常关闭会同步收到空会话，只有路由已撤销时需要本地清理。
             bindings?.Disconnect();
             lootBindings?.Clear();

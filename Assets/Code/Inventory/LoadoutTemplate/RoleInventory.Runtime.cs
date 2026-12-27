@@ -25,7 +25,7 @@ namespace RPG4.LoadoutTemplate
                     yield return display.RuntimeItem;
         }
         // 直接读取本体和内部物品，保持槽位编号及储物区的原有枚举顺序。
-        internal IEnumerable<(InventoryEntry item, LoadoutSlotId slot, IRoleDisplayEndpoint endpoint)> ReadEntries()
+        internal IEnumerable<(InventoryEntry item, LoadoutSlotId slot, ILoadoutEndpoint endpoint)> ReadEntries()
         {
             foreach (LoadoutSlotId slot in LoadoutSlots.All)
             {
@@ -56,8 +56,8 @@ namespace RPG4.LoadoutTemplate
             using (transaction)
             {
                 LoadoutStateVersion before = CaptureStateVersion();
-                var prepared = new PreparedLoadoutOperation(selectedWeaponChanged: true);
-                if (!CommitCoordinator.TryCommit(prepared, LoadoutOperationChannel.Runtime, before,
+                var prepared = new PreparedLoadoutOperation();
+                if (!CommitCoordinator.TryCommit(prepared, before,
                     null, out LoadoutCommitRecord commit, out failure, completeModel: () => selectedWeaponSlot = slot))
                     return Fail(failure.Reason, out error);
                 PublishRuntimeTransaction(commit, null);
@@ -112,21 +112,6 @@ namespace RPG4.LoadoutTemplate
             }, out error, consumed: id);
         }
 
-        public bool TryLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) =>
-            LoadMagazine(magazineId, ammoId, count, false, out error);
-        public bool CanLoadMagazine(ItemId magazineId, ItemId ammoId, int count, out string error) =>
-            LoadMagazine(magazineId, ammoId, count, true, out error);
-
-        // 指定数量时允许定位枪上的弹匣，预览和提交都必须能装下全部指定弹药。
-        private bool LoadMagazine(ItemId magazineId, ItemId ammoId, int count, bool preview,
-            out string error) => ExecuteRuntime(work =>
-        {
-            var magazine = work.Find(magazineId);
-            return magazineId != ammoId && CanFill(magazine) &&
-                TryAddRounds(work, magazine.MagazineState, ammoId, count, out _)
-                ? null : "弹匣或弹药不兼容、数量不足或物品被占用。";
-        }, out error, preview);
-
         // 只按随身独立物品的顺序补给。按兼容类型排队，同型的不同弹种仍按原堆叠顺序追加。
         public bool TryFillSpareMagazines(out string error) => ExecuteRuntime(work =>
         {
@@ -149,7 +134,7 @@ namespace RPG4.LoadoutTemplate
                 if (magazine == null) return "随身弹匣已不可用。";
                 while (stacks.Count > 0 && magazine.RoundCount < magazine.Capacity)
                 {
-                    if (TryAddRounds(work, magazine, stacks.Peek(), null, out bool hasRemainder)) loaded = true;
+                    if (TryAddRounds(work, magazine, stacks.Peek(), out bool hasRemainder)) loaded = true;
                     if (!hasRemainder) stacks.Dequeue();
                 }
             }
@@ -161,28 +146,33 @@ namespace RPG4.LoadoutTemplate
 
         // 整堆扣完会移除条目，每次只在当前工作副本中按编号定位，剩余弹药留给下一只弹匣。
         private bool TryAddRounds(InventoryWorkspace work, MagazineItemState magazine, ItemId ammoId,
-            int? requested, out bool hasRemainder)
+            out bool hasRemainder)
         {
             hasRemainder = false;
             var ammo = work.FindRoot(ammoId, out var position);
             if (ammo == null || ammo.WeaponState != null || ammo.MagazineState != null ||
                 ammo.GetFragment<AttachmentDefinitionFragment>() != null || IsReserved(ammo) ||
                 !FirearmAmmoRules.AcceptsAmmo(magazine.Definition.AmmoType, ammo.ItemType, ManifestCatalog)) return false;
-            int available = Math.Min(magazine.Capacity - magazine.RoundCount, ammo.StackCount);
-            int count = requested ?? available;
-            if (count < 1 || count > available) return false;
+            int count = Math.Min(magazine.Capacity - magazine.RoundCount, ammo.StackCount);
+            if (count < 1) return false;
             hasRemainder = count < ammo.StackCount;
             magazine.AddRounds(ammo.ItemType, count);
             work.Deduct(position, count);
             return true;
         }
 
-        public bool TryExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) => ExchangeChild(weaponId, ItemAssemblySlots.Magazine, magazineId, false, out error);
-        public bool CanExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) => ExchangeChild(weaponId, ItemAssemblySlots.Magazine, magazineId, true, out error);
-        private bool ExchangeChild(ItemId parentId, string slotId, ItemId incomingId, bool preview,
+        public bool TryExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) =>
+            ExchangeMagazine(weaponId, magazineId, false, out error);
+
+        public bool CanExchangeWeaponMagazine(ItemId weaponId, ItemId magazineId, out string error) =>
+            ExchangeMagazine(weaponId, magazineId, true, out error);
+
+        // 换匣只定位独立的枪与弹匣，预检和提交共用同一次换件规则。
+        private bool ExchangeMagazine(ItemId parentId, ItemId incomingId, bool preview,
             out string error) => ExecuteRuntime(work =>
         {
-            var parent = work.Find(parentId);
+            const string slotId = ItemAssemblySlots.Magazine;
+            var parent = work.FindRoot(parentId, out _);
             var incoming = work.FindRoot(incomingId, out var position);
             if (parent == null || incomingId.IsValid && incoming == null
                 || incoming != null && ReferenceEquals(parent, incoming) || IsReserved(parent)
@@ -193,11 +183,10 @@ namespace RPG4.LoadoutTemplate
             var origin = incoming == null ? Vector2Int.zero : work.TakeAt(position);
             parent.Assembly.SetChild(slotId, null);
             if (incoming != null) parent.Assembly.SetChild(slotId, incoming);
-            if (!ItemAssemblyRules.TryValidateConflicts(new List<RuntimeItem>(ItemAssemblyTraversal.Enumerate(FindRoot(parent))), out _, out _, out string failure)) return failure;
+            if (!ItemAssemblyRules.TryValidateConflicts(new List<RuntimeItem>(ItemAssemblyTraversal.Enumerate(parent)), out _, out _, out string failure)) return failure;
             if (previous != null && !work.TryPlace(previous, position.endpoint, origin, out _, out failure)) return failure;
             return null;
         }, out error, preview);
-        private static RuntimeItem FindRoot(RuntimeItem item) { while (item.ParentItem != null) item = item.ParentItem; return item; }
 
         // 将请求范围内的物品副本统一校验、提交并发布变更。
         private bool ExecuteRuntime(Func<InventoryWorkspace, string> mutate,
@@ -242,7 +231,7 @@ namespace RPG4.LoadoutTemplate
                         return Fail(failure.Reason, out error);
                     return true;
                 }
-                if (!CommitCoordinator.TryCommit(prepared, LoadoutOperationChannel.Runtime, before, null, out commit, out failure))
+                if (!CommitCoordinator.TryCommit(prepared, before, null, out commit, out failure))
                     return Fail(failure.Reason, out error);
                 if (consumed.IsValid) consumableReservations.Remove(consumed);
                 // 只在整笔事务完成后通知被改写的仓库页。
@@ -260,10 +249,5 @@ namespace RPG4.LoadoutTemplate
                 return commit != null;
             }
         }
-        internal void PublishRuntimeChanged()
-        {
-            if (Changed != null) foreach (Action listener in Changed.GetInvocationList()) SafeNotify(listener);
-        }
-        private void SafeNotify(Action notify) { try { notify(); } catch (Exception exception) { Debug.LogException(exception); } }
     }
 }

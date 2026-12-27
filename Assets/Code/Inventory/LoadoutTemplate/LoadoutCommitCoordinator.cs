@@ -69,15 +69,14 @@ namespace RPG4.LoadoutTemplate
             if (!shot.Matches(current))
                 return Fail(LoadoutResultCode.RevisionConflict, "手持武器或弹药已改变。", out failure);
 
-            var commit = LoadoutCommitRecord.Shot(shot.Change);
             shot.Apply();
             AdvanceVersion();
-            Queue(commit, null);
+            Queue(LoadoutCommitRecord.Shot(current.SlotId), null);
             return true;
         }
 
         // 校验参与者的版本，写入本地变更并生成对应的提交记录。
-        internal bool TryCommit(PreparedLoadoutOperation prepared, LoadoutOperationChannel channel,
+        internal bool TryCommit(PreparedLoadoutOperation prepared,
             LoadoutStateVersion before, LootSource source, out LoadoutCommitRecord commit,
             out LoadoutFailure failure, Action completeModel = null)
         {
@@ -92,9 +91,11 @@ namespace RPG4.LoadoutTemplate
                 if (source.Revision > int.MaxValue - prepared.CountWrites(source))
                     return Fail(LoadoutResultCode.RevisionConflict, "战利品库存版本已达到上限。", out failure);
             }
-            if (!prepared.TryCommit(channel, out commit, out failure)) return false;
+            var hand = role.CaptureHand();
+            if (!prepared.TryCommit(out int slots, out int bodies, out failure)) return false;
             completeModel?.Invoke();
             AdvanceVersion();
+            commit = role.DescribeCommit(hand, slots, bodies);
             return true;
         }
 
@@ -116,7 +117,7 @@ namespace RPG4.LoadoutTemplate
                     // 每笔先推送提交记录，再刷新外部来源与角色窗口。回调引发的新事务按顺序处理。
                     EventBus.Global.Publish(LoadoutChannels.Committed, role, next.commit);
                     if (next.publish != null) Notify(next.publish);
-                    Notify(role.PublishRuntimeChanged);
+                    role.PublishRuntimeChanged(next.commit);
                 }
             }
             finally { publishing = false; }

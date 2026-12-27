@@ -4,7 +4,7 @@ using RPG4.Backpack.Items;
 
 namespace RPG4.LoadoutTemplate
 {
-    // 固定一发的消耗、预期版本和变更记录，准备阶段不修改实时库存。
+    // 固定一发的消耗和预期版本，准备阶段不修改实时库存。
     internal readonly struct PreparedFirearmShot
     {
         private readonly LoadoutSlotEndpoint slot;
@@ -14,9 +14,8 @@ namespace RPG4.LoadoutTemplate
         private readonly BackpackTag nextChamber;
         private readonly bool feedsRound;
         internal readonly ConsumedRound Round;
-        internal readonly LoadoutEndpointChange Change;
 
-        // 捕获所有提交前需要复核的值，并在写入前生成端点变更详情。
+        // 捕获提交前需要复核的手持和供弹状态。
         private PreparedFirearmShot(LoadoutSlotEndpoint slot, ConsumedRound round)
         {
             this.slot = slot;
@@ -32,7 +31,6 @@ namespace RPG4.LoadoutTemplate
             var rounds = magazine?.MagazineState;
             feedsRound = rounds != null && rounds.RoundCount > 0;
             nextChamber = feedsRound ? rounds.Rounds[0] : default;
-            Change = new LoadoutEndpointChange(slot.Id, slotRevision, slotRevision + 1);
         }
 
         // 确认手持身份、预占、耐久、膛弹和实际供弹状态均有效。

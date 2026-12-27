@@ -34,58 +34,22 @@ namespace RPG4.Backpack.Items
         }
     }
 
-    public readonly struct AttachmentStateSnapshot
-    {
-        public WeaponAttachmentSlot Slot { get; }
-        public RuntimeItemSnapshot Item { get; }
-        public AttachmentStateSnapshot(WeaponAttachmentSlot slot, RuntimeItemSnapshot item) { Slot = slot; Item = item; }
-    }
-
     public sealed class WeaponStateSnapshot : IEquatable<WeaponStateSnapshot>
     {
         public float Durability { get; }
         public BackpackTag ChamberAmmo { get; }
         public ulong ShotSequence { get; }
-        public RuntimeItemSnapshot? Magazine { get; }
-        public IReadOnlyList<AttachmentStateSnapshot> Attachments { get; }
         public WeaponStateSnapshot(float durability, BackpackTag chamberAmmo, ulong shotSequence)
-            : this(durability, chamberAmmo, shotSequence, null, Array.Empty<AttachmentStateSnapshot>()) { }
-        // 仅供v2解码/旧调用方输入；RuntimeItemSnapshot会将子树迁移到InstalledChildren。
-        public WeaponStateSnapshot(float durability, BackpackTag chamberAmmo, ulong shotSequence,
-            RuntimeItemSnapshot? magazine, IEnumerable<AttachmentStateSnapshot> attachments)
         {
             WeaponDefinitionValidation.Number(durability, 0f, nameof(durability));
             WeaponDefinitionValidation.Tag(chamberAmmo, true, nameof(chamberAmmo));
-            if (attachments == null) throw new ArgumentNullException(nameof(attachments));
-            var copy = new List<AttachmentStateSnapshot>();
-            foreach (AttachmentStateSnapshot attachment in attachments)
-            {
-                if (copy.Count >= 1 || attachment.Slot != WeaponAttachmentSlot.Muzzle)
-                    throw new ArgumentException("配件槽非法或重复。");
-                copy.Add(attachment);
-            }
             Durability = durability; ChamberAmmo = chamberAmmo; ShotSequence = shotSequence;
-            Magazine = magazine; Attachments = copy.AsReadOnly();
         }
-        public bool Equals(WeaponStateSnapshot other)
-        {
-            if (other == null || !Durability.Equals(other.Durability) || !ChamberAmmo.Equals(other.ChamberAmmo)
-                || ShotSequence != other.ShotSequence || !Nullable.Equals(Magazine, other.Magazine)
-                || Attachments.Count != other.Attachments.Count) return false;
-            for (int i = 0; i < Attachments.Count; i++)
-                if (Attachments[i].Slot != other.Attachments[i].Slot || !Attachments[i].Item.Equals(other.Attachments[i].Item)) return false;
-            return true;
-        }
+
+        // 弹匣与配件由物品树统一比较。
+        public bool Equals(WeaponStateSnapshot other) => other != null && Durability.Equals(other.Durability)
+            && ChamberAmmo == other.ChamberAmmo && ShotSequence == other.ShotSequence;
         public override bool Equals(object obj) => Equals(obj as WeaponStateSnapshot);
-        public override int GetHashCode()
-        {
-            unchecked
-            {
-                int hash = Durability.GetHashCode() * 31 + ChamberAmmo.GetHashCode();
-                hash = hash * 31 + ShotSequence.GetHashCode(); hash = hash * 31 + Magazine.GetHashCode();
-                foreach (AttachmentStateSnapshot attachment in Attachments) hash = hash * 31 + attachment.Item.GetHashCode();
-                return hash;
-            }
-        }
+        public override int GetHashCode() => (Durability, ChamberAmmo, ShotSequence).GetHashCode();
     }
 }

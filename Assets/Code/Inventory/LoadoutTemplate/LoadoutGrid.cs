@@ -12,13 +12,13 @@ namespace RPG4.LoadoutTemplate
 
         private readonly IReadOnlyList<Vector2Int> cells;
         private readonly HashSet<Vector2Int> valid = new HashSet<Vector2Int>();
-        private readonly Dictionary<Vector2Int, string> occupied = new Dictionary<Vector2Int, string>();
+        private readonly HashSet<Vector2Int> occupied = new();
 
+        internal static readonly LoadoutGrid Empty = new(System.Array.Empty<Vector2Int>());
         private LoadoutGrid(IReadOnlyList<Vector2Int> cells) => this.cells = cells;
 
         public int OccupiedCount => occupied.Count;
         public bool ContainsCell(Vector2Int cell) => valid.Contains(cell);
-        internal bool TryGetId(Vector2Int cell, out string id) => occupied.TryGetValue(cell, out id);
 
         internal static bool TryRectangle(Vector2Int size, out IReadOnlyList<Vector2Int> cells, out string error)
         {
@@ -51,8 +51,8 @@ namespace RPG4.LoadoutTemplate
             return true;
         }
 
-        // id 为空时仅探测。写入只用于新建的候选索引，校验失败即丢弃整份索引。
-        internal bool TryFit(Vector2Int origin, Vector2Int size, out string error, string id = null)
+        // 探测不改变索引。实际占格只用在新布局上，失败时整份候选作废。
+        internal bool TryFit(Vector2Int origin, Vector2Int size, out string error, bool occupy = false)
         {
             if (size.x < 1 || size.y < 1 || origin.x < 0 || origin.y < 0 ||
                 (long)origin.x + size.x > MaxColumns || (long)origin.y + size.y > int.MaxValue ||
@@ -66,7 +66,7 @@ namespace RPG4.LoadoutTemplate
             {
                 var cell = origin + new Vector2Int(x, y);
                 if (!valid.Contains(cell)) { error = "物品覆盖无效格或超出容器边界。"; return false; }
-                if (id == null ? occupied.ContainsKey(cell) : !occupied.TryAdd(cell, id))
+                if (occupy ? !occupied.Add(cell) : occupied.Contains(cell))
                 { error = "物品占地重叠。"; return false; }
             }
             error = null;

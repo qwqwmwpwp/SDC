@@ -7,11 +7,22 @@ namespace RPG4.LoadoutTemplate
     /// <summary>预测与提交共用的完整候选状态验证。</summary>
     internal static class LoadoutOperations
     {
-        public static bool TryEvaluateDetailed(LoadoutRuleSnapshot source, LoadoutRuleSnapshot target,
+        // 预览只取结论。执行方在自己的快照上计算，并把校验过的占格连同条目一起交给端点。
+        internal readonly struct Layout
+        {
+            internal readonly IReadOnlyList<LoadoutRuleItem> Items;
+            internal readonly LoadoutGrid Grid;
+            internal readonly bool AppendSection;
+
+            internal Layout(IReadOnlyList<LoadoutRuleItem> items, LoadoutGrid grid, bool appendSection = false)
+            { Items = items; Grid = grid; AppendSection = appendSection; }
+        }
+
+        internal static bool TryEvaluateDetailed(LoadoutRuleSnapshot source, LoadoutRuleSnapshot target,
             LoadoutDropIntent intent, out LoadoutFailure failure) =>
             TryBuildDetailed(source, target, intent, out _, out _, out failure);
 
-        // 仅限制新入库的背包，允许旧档中的非空背包继续整理和取出。
+        // 新入库的背包必须为空，仓库内整理不改变归属。
         public static bool CanEnterWarehouse(LoadoutRuleSnapshot source, string itemId, out LoadoutFailure failure)
         {
             failure = default;
@@ -24,9 +35,10 @@ namespace RPG4.LoadoutTemplate
         }
 
         internal static bool TryBuildDetailed(LoadoutRuleSnapshot source, LoadoutRuleSnapshot target, LoadoutDropIntent intent,
-            out List<LoadoutRuleItem> sourceItems, out List<LoadoutRuleItem> targetItems, out LoadoutFailure failure)
+            out Layout from, out Layout to, out LoadoutFailure failure)
         {
-            sourceItems = null; targetItems = null; failure = default;
+            from = to = default;
+            failure = default;
             if (source == null || target == null || !source.IsReady || !target.IsReady)
                 return Fail(LoadoutResultCode.NotReady, "来源或目标当前不可用。", out failure);
             bool same = source.EndpointToken == target.EndpointToken;
@@ -60,12 +72,12 @@ namespace RPG4.LoadoutTemplate
                 return Fail(LoadoutResultCode.RuleRejected, "请将容器拖到对应的装备槽。", out failure);
             if (target.IsGroundGrid && moving.IsContainer)
             {
-                // 地面只提供落点。目标候选是新分区的本体，不覆盖原有散物，也不检查背包占地。
+                // 追加分区不替换原散物格。
                 if (!source.IsSlot || source.Items.Count != 1 || intent.IsSwap ||
                     !ValidContainer(moving) || !ValidCell(target, intent.Origin))
                     return Fail(LoadoutResultCode.RuleRejected, "无法在此放下容器。", out failure);
-                sourceItems = new List<LoadoutRuleItem>();
-                targetItems = new List<LoadoutRuleItem> { moving.At(Vector2Int.zero, false) };
+                from = new Layout(Array.Empty<LoadoutRuleItem>(), null);
+                to = new Layout(new[] { moving.At(Vector2Int.zero, false) }, null, appendSection: true);
                 return true;
             }
             Vector2Int destination = target.IsSlot ? Vector2Int.zero : intent.Origin;
@@ -73,16 +85,17 @@ namespace RPG4.LoadoutTemplate
             if (same && destination == moving.Origin && placed.Rotated == moving.Rotated) return Fail(LoadoutResultCode.InvalidRequest, "物品仍在原位置。", out failure);
             if (previous != null && !target.IsSlot && !Overlap(destination, placed.Size, previous.Origin, previous.Size))
                 return Fail(LoadoutResultCode.InvalidRequest, "交换物品不在目标占地内。", out failure);
-            sourceItems = CopyExcept(source.Items, moving.Id, same ? previous?.Id : null);
-            targetItems = same ? sourceItems : CopyExcept(target.Items, previous?.Id, null);
+            var sourceItems = CopyExcept(source.Items, moving.Id, same ? previous?.Id : null);
+            var targetItems = same ? sourceItems : CopyExcept(target.Items, previous?.Id, null);
             targetItems.Add(placed);
             if (previous != null) sourceItems.Add(previous.At(source.IsSlot ? Vector2Int.zero : moving.Origin));
-            if (!ValidateRules(source, sourceItems, out failure)) return false;
-            return same || ValidateRules(target, targetItems, out failure);
+            if (!ValidateRules(source, sourceItems, out failure, out var sourceGrid)) return false;
+            from = new Layout(sourceItems, sourceGrid);
+            if (same) return true;
+            if (!ValidateRules(target, targetItems, out failure, out var targetGrid)) return false;
+            to = new Layout(targetItems, targetGrid);
+            return true;
         }
-
-        private static bool ValidateRules(LoadoutRuleSnapshot endpoint, IReadOnlyList<LoadoutRuleItem> items,
-            out LoadoutFailure failure) => ValidateRules(endpoint, items, out failure, out _);
 
         internal static bool ValidateRules(LoadoutRuleSnapshot endpoint, IReadOnlyList<LoadoutRuleItem> items,
             out LoadoutFailure failure, out LoadoutGrid grid)
@@ -113,7 +126,7 @@ namespace RPG4.LoadoutTemplate
                 if (endpoint.RejectContainers && item.IsContainer) return Fail(LoadoutResultCode.RuleRejected, "该储物容器禁止存放容器物品。", out failure);
                 if (endpoint.Rule is { } gridRule && !gridRule.Accepts(item.ItemType, item.EquipmentType, out var reason))
                     return Fail(LoadoutResultCode.RuleRejected, reason, out failure);
-                if (!grid.TryFit(item.Origin, item.Size, out error, item.Id))
+                if (!grid.TryFit(item.Origin, item.Size, out error, occupy: true))
                     return Fail(LoadoutResultCode.CapacityExceeded, error, out failure);
             }
             return true;

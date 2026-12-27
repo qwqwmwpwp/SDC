@@ -33,7 +33,7 @@ internal sealed class GunsmithPlacement : MonoBehaviour
         void Select(Vector2Int point)
         {
             origin = point;
-            bool allowed = session.TryApply(out string error, preview: true, relocate: true, preferredOrigin: point);
+            bool allowed = session.TryApply(out string error, preview: true, preferredOrigin: point);
             details.text = allowed ? $"第 {point.y + 1} 行，第 {point.x + 1} 列　·　点击格子另选\n{session.ReturnSummary}" : error;
             ok.gameObject.SetActive(allowed);
             grid.Preview(new RectInt(point, size), allowed);

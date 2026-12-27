@@ -35,9 +35,6 @@ MonoBehaviour:
       data:
         fragmentTag:
           name: FragmentTags.Equip.AttachmentDefinition
-        slot: 0
-        weaponType:
-          name: 
         damageMultiplier: 1
         spreadMultiplier: 1
         recoilMultiplier: 1

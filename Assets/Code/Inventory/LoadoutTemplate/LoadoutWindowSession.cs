@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SDC.Events;
 using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
@@ -9,20 +10,23 @@ namespace RPG4.LoadoutTemplate
     // 意图包含预览时实际使用的端点、版本和交换对象。提交时不自动改投新目标。
     public readonly struct LoadoutDropPlan
     {
-        public readonly LoadoutDropIntent Intent;
+        internal readonly LoadoutWindowSession Session;
+        internal readonly LoadoutDropIntent Intent;
         public readonly DropAction Action;
         public readonly LoadoutFailure Failure;
         public bool Allowed => Failure.Code == LoadoutResultCode.Success;
 
-        internal LoadoutDropPlan(LoadoutFailure failure, DropAction action = default, LoadoutDropIntent intent = default)
+        internal LoadoutDropPlan(LoadoutFailure failure, DropAction action = default,
+            LoadoutWindowSession session = null, LoadoutDropIntent intent = default)
         {
             Failure = failure;
             Action = action;
+            Session = session;
             Intent = intent;
         }
     }
 
-    // 同一会话只保留当前端点的只读快照，视图的层级、隐藏和重排不参与选位。
+    // 一次开窗持有当前快照和唯一待确认操作。切换右栏来源或卸载图标不改变等待状态。
     public sealed class LoadoutWindowSession
     {
         private static readonly LoadoutSlotId[] QuickStorage =
@@ -30,12 +34,41 @@ namespace RPG4.LoadoutTemplate
         private readonly Dictionary<LoadoutSlotId, ContainerDisplaySnapshot> bodies = new();
         private readonly Dictionary<LoadoutSlotId, ContainerDisplaySnapshot> grids = new();
         private IReadOnlyList<LootSectionSnapshot> external = Array.Empty<LootSectionSnapshot>();
+        private int sequence;
+        private double deadline;
 
         public string Id { get; } = Guid.NewGuid().ToString("N");
         public bool IsActive { get; private set; } = true;
+        public bool IsWaiting => deadline > 0;
         internal LoadoutWindowSession() { }
 
-        // 本体和内格会分别更新；右栏一旦翻页就整体替换。关闭会话会释放所有快照引用。
+        // 先登记再发布，本机执行方可在发布返回前同步完成。
+        public bool TrySubmit(LoadoutDropPlan plan)
+        {
+            if (!IsActive || IsWaiting || plan.Session != this || !plan.Allowed || plan.Intent.RequestId != sequence + 1)
+                return false;
+            sequence = plan.Intent.RequestId;
+            deadline = Time.unscaledTimeAsDouble + 8;
+            EventBus.Global.Publish(LoadoutChannels.OperationRequested, this, plan.Intent);
+            return true;
+        }
+
+        // 库存推送不能代替回执，已超时的旧请求也不能解除下一笔等待。
+        internal void Complete(int request, LoadoutResultCode code, string message)
+        {
+            if (!IsWaiting || request != sequence) return;
+            deadline = 0;
+            EventBus.Global.Publish(LoadoutChannels.OperationCompleted, this, new LoadoutOperationResult(request, code, message));
+        }
+
+        // 超时只结束本机等待，后续权威库存更新仍按正常路径接收。
+        internal void CheckTimeout()
+        {
+            if (IsWaiting && Time.unscaledTimeAsDouble >= deadline)
+                Complete(sequence, LoadoutResultCode.Timeout, "背包操作回执超时，请核对库存。");
+        }
+
+        // 左栏按受影响槽位更新，右栏换页时整体替换。
         internal void Apply(LoadoutWindowState update)
         {
             if (update.Slots != null)
@@ -51,6 +84,7 @@ namespace RPG4.LoadoutTemplate
         internal void Close()
         {
             IsActive = false;
+            deadline = 0;
             bodies.Clear();
             grids.Clear();
             external = Array.Empty<LootSectionSnapshot>();
@@ -71,7 +105,7 @@ namespace RPG4.LoadoutTemplate
         private static LoadoutDropPlan Reject(LoadoutResultCode code, string reason) =>
             new LoadoutDropPlan(new LoadoutFailure(code, reason));
 
-        public LoadoutDropPlan Preview(int requestId, ContainerDisplaySnapshot source, ItemDisplaySnapshot item,
+        public LoadoutDropPlan Preview(ContainerDisplaySnapshot source, ItemDisplaySnapshot item,
             ContainerDisplaySnapshot target, Vector2Int origin)
         {
             if (!Locate(source, out bool fromOutside) || !Locate(target, out bool toOutside))
@@ -94,14 +128,14 @@ namespace RPG4.LoadoutTemplate
             else if (fromOutside == toOutside) action = DropAction.Move;
             else if (toOutside) action = target.Rules.IsWarehouse ? DropAction.Store : DropAction.Discard;
             else action = source.Rules.IsWarehouse ? DropAction.Withdraw : DropAction.PickUp;
-            var intent = new LoadoutDropIntent(requestId, source.Id, target.Id, item.Id, previous?.Id,
+            var intent = new LoadoutDropIntent(sequence + 1, source.Id, target.Id, item.Id, previous?.Id,
                 item.Origin, origin, previous?.Origin ?? Vector2Int.zero, source.Revision, target.Revision, item.Rotated);
             if (!LoadoutOperations.TryEvaluateDetailed(source.Rules, target.Rules, intent, out var failure))
                 return new LoadoutDropPlan(failure, action);
-            return new LoadoutDropPlan(new LoadoutFailure(LoadoutResultCode.Success, null), action, intent);
+            return new LoadoutDropPlan(new LoadoutFailure(LoadoutResultCode.Success, null), action, this, intent);
         }
 
-        public LoadoutDropPlan QuickTransfer(int requestId, ContainerDisplaySnapshot source, ItemDisplaySnapshot item,
+        public LoadoutDropPlan QuickTransfer(ContainerDisplaySnapshot source, ItemDisplaySnapshot item,
             bool allowEquipment)
         {
             if (!Locate(source, out bool fromOutside))
@@ -133,7 +167,7 @@ namespace RPG4.LoadoutTemplate
             {
                 if (!allowEquipment && !id.HasStorage()) continue;
                 if (!bodies.TryGetValue(id, out var slot) || !slot.IsReady || slot.Items.Count != 0) continue;
-                var plan = Preview(requestId, source, item, slot, Vector2Int.zero);
+                var plan = Preview(source, item, slot, Vector2Int.zero);
                 if (plan.Allowed) return plan;
                 if (plan.Failure.Code != LoadoutResultCode.RuleRejected) rejection = plan;
             }
@@ -143,10 +177,10 @@ namespace RPG4.LoadoutTemplate
             LoadoutDropPlan? FindSpace(ContainerDisplaySnapshot target)
             {
                 if (!target.IsReady || target.WithdrawalOnly || target.RejectContainers && item.IsContainer ||
-                    !target.TryGetGrid(out var grid, out _)) return null;
+                    target.Grid is not { } grid) return null;
                 // 先选真正的空位，再复用拖放完整校验；身份、标签和权限错误与位置无关。
                 foreach (var (origin, turned) in grid.FindSpace(item.Size, allowRotation: true, preferOrientation: true))
-                    return Preview(requestId, source, item.WithRotation(item.Rotated ^ turned), target, origin);
+                    return Preview(source, item.WithRotation(item.Rotated ^ turned), target, origin);
                 return null;
             }
         }

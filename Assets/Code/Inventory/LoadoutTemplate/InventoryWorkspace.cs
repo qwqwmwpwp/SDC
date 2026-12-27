@@ -32,30 +32,17 @@ namespace RPG4.LoadoutTemplate
             items.Add(endpoint, new List<InventoryEntry>(snapshot.Items));
         }
 
-        // 只有装填和改动枪内状态才查子件。独立物品直接按根编号定位，不遍历每棵装配树。
-        internal RuntimeItem Find(ItemId id) => Locate(id, true, out _);
-        internal RuntimeItem FindRoot(ItemId id, out (ILoadoutEndpoint endpoint, int index) position) =>
-            Locate(id, false, out position);
-
-        private RuntimeItem Locate(ItemId id, bool includeChildren, out (ILoadoutEndpoint endpoint, int index) position)
+        // 事务只查独立条目。枪上的配件由持有它的装配树管理，不能作为独立物品取用。
+        internal RuntimeItem FindRoot(ItemId id, out (ILoadoutEndpoint endpoint, int index) position)
         {
             position = default;
             if (!id.IsValid) return null;
             foreach (var pair in items)
             for (int i = 0; i < pair.Value.Count; i++)
             {
-                var root = pair.Value[i].RuntimeItem;
-                if (root == null) continue;
-                if (root.ItemId == id)
-                {
-                    position = (pair.Key, i);
-                    return EditAt(pair.Key, i);
-                }
-                if (!includeChildren || root.Assembly.InstalledChildren.Count == 0 ||
-                    !ItemAssemblyTraversal.TryFind(root, id, out var child)) continue;
-                if (clonedRoots.Contains(root)) return child;
-                ItemAssemblyTraversal.TryFind(EditAt(pair.Key, i), id, out child);
-                return child;
+                if (pair.Value[i].RuntimeItem?.ItemId != id) continue;
+                position = (pair.Key, i);
+                return EditAt(pair.Key, i);
             }
             return null;
         }

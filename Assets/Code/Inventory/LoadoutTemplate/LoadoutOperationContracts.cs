@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-
 namespace RPG4.LoadoutTemplate
 {
     public enum LoadoutResultCode
@@ -20,8 +17,6 @@ namespace RPG4.LoadoutTemplate
         public string Reason { get; }
     }
 
-    public enum LoadoutOperationChannel { Inventory, Loot, Runtime, Local, System, FirearmShot }
-
     internal readonly struct LoadoutStateVersion
     {
         public LoadoutStateVersion(string epoch, long roleRevision, string sourceId, int sourceRevision)
@@ -35,42 +30,29 @@ namespace RPG4.LoadoutTemplate
         public int SourceRevision { get; }
     }
 
-    internal readonly struct LoadoutEndpointChange
-    {
-        public LoadoutEndpointChange(string endpointId, int beforeRevision, int afterRevision)
-        {
-            EndpointId = endpointId ?? string.Empty; BeforeRevision = beforeRevision; AfterRevision = afterRevision;
-        }
-        public string EndpointId { get; }
-        public int BeforeRevision { get; }
-        public int AfterRevision { get; }
-    }
-
+    // 同一次写入只报告受影响的角色槽、手持和穿戴。外部来源有自己的版本。
     public sealed class LoadoutCommitRecord
     {
-        // 提交完成后候选列表不再修改。只对外公开只读视图，省去每次提交重复复制。
-        internal LoadoutCommitRecord(LoadoutOperationChannel channel,
-            IReadOnlyList<LoadoutEndpointChange> changes, bool runtimeItemsChanged = false, bool selectedWeaponChanged = false,
-            bool detailsComplete = true)
+        internal int AffectedSlots { get; }
+        public bool AffectsEquippedWeapon { get; }
+        public bool AffectsAppearance { get; }
+        public bool IsShotDelta { get; private set; }
+
+        internal LoadoutCommitRecord(int slots, bool equipped, bool appearance)
         {
-            Channel = channel;
-            Changes = changes ?? Array.Empty<LoadoutEndpointChange>();
-            RuntimeItemsChanged = runtimeItemsChanged; SelectedWeaponChanged = selectedWeaponChanged;
-            DetailsComplete = detailsComplete;
+            AffectedSlots = slots;
+            AffectsEquippedWeapon = equipped;
+            AffectsAppearance = appearance;
         }
 
-        // 只有原位扣弹才不需要重绑武器。同编号的全量副本也会替换物品引用。
-        internal static LoadoutCommitRecord Shot(LoadoutEndpointChange change) =>
-            new LoadoutCommitRecord(LoadoutOperationChannel.FirearmShot, new[] { change }, runtimeItemsChanged: true)
-                { IsShotDelta = true };
+        // 与副本校验共用十槽编号。全量副本替换物品引用，即使同编号也要重新绑定。
+        internal static int Bit(LoadoutSlotId id) => 1 << (int)id;
+        public bool AffectsSlot(LoadoutSlotId id) => (AffectedSlots & Bit(id)) != 0;
+        internal static readonly LoadoutCommitRecord Full = new(-1, true, true);
 
-        public bool IsShotDelta { get; private set; }
-        internal LoadoutOperationChannel Channel { get; }
-        internal IReadOnlyList<LoadoutEndpointChange> Changes { get; }
-        internal bool RuntimeItemsChanged { get; }
-        internal bool SelectedWeaponChanged { get; }
-        /// <summary>为 false 时 Changes 是提交摘要，完整状态由同批权威快照提供。</summary>
-        internal bool DetailsComplete { get; }
+        // 仅原位扣弹走专用差量。
+        internal static LoadoutCommitRecord Shot(LoadoutSlotId id) =>
+            new LoadoutCommitRecord(Bit(id), false, false) { IsShotDelta = true };
     }
 
     public sealed class LoadoutOperationOutcome

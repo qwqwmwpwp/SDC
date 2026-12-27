@@ -33,12 +33,9 @@ namespace RPG4.Combat
         {
             if (item == null) { Clear(); return; }
             if (IsBoundTo(item)) return;
-            if (structureRevision == boundItem?.StructureRevision && SameStructure(boundItem, item))
-            {
+            if (structureRevision == boundItem?.StructureRevision && ItemAssemblyTraversal.SameStructure(boundItem, item))
                 RebindSameStructure(item);
-                return;
-            }
-            Rebuild(item);
+            else Rebuild(item);
         }
 
         // 整棵树已核对过，只换各挂件持有的物品引用，保留已生成的模型。
@@ -49,15 +46,6 @@ namespace RPG4.Combat
             foreach (var pair in item.Assembly.InstalledChildren)
                 if (instances.TryGetValue(pair.Key, out var instance) && instance)
                     instance.GetComponentInChildren<ItemAssemblyModelView>(true)?.RebindSameStructure(pair.Value);
-        }
-
-        public static bool SameStructure(RuntimeItem first, RuntimeItem second)
-        {
-            if (first == null || second == null || first.ItemId != second.ItemId || !first.ItemType.Equals(second.ItemType)
-                || first.Assembly.InstalledChildren.Count != second.Assembly.InstalledChildren.Count) return false;
-            foreach (var pair in first.Assembly.InstalledChildren)
-                if (!SameStructure(pair.Value, second.Assembly.GetChild(pair.Key))) return false;
-            return true;
         }
 
         /// <summary>解除物品绑定并释放当前生成的装配模型。</summary>

@@ -8,8 +8,9 @@ namespace RPG4.LoadoutTemplate
     {
         internal static ItemIdGenerator SharedItemIds { get; } = new ItemIdGenerator();
         // 子件被单独取走后也用同一格式与出战原物建立对应。
+        internal const string Prefix = "runtime/";
         internal static string Key(ItemId id) =>
-            "runtime/" + id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Prefix + id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         internal static bool TryClone(RuntimeItem item, ItemManifestCatalog catalog, out RuntimeItem clone, out string error)
         {

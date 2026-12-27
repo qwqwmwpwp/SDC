@@ -21,7 +21,7 @@ namespace RPG4.LoadoutTemplate
         public uint ActorId { get; private set; }
         public LoadoutSlotId SelectedWeaponSlot => selectedWeaponSlot;
         internal event Action Unavailable;
-        internal event Action Changed;
+        internal event Action<LoadoutCommitRecord> Changed;
         public event Action RulesChanged;
 
         // 端点按模板顺序枚举，旁观副本没有收到的槽位不补空槽。

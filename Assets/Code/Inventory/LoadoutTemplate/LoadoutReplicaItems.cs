@@ -42,8 +42,6 @@ namespace RPG4.LoadoutTemplate
                     throw new InvalidDataException("物品清单或运行身份不一致。");
                 if (!RuntimeItemSnapshotCodec.TryDecodeSnapshot(new ItemId(RuntimeId), definition.Manifest.ItemType,
                     Count, Payload, out var snapshot, out string error)) throw new InvalidDataException(error);
-                if (kitIds != null && snapshot.Version != RuntimeItemSnapshot.CurrentVersion)
-                    throw new InvalidDataException("出战物品版本不匹配。");
                 if (!definition.Manifest.TryRestoreRuntimeItem(snapshot, catalog, kitIds, reissue, out runtime, out error,
                     preserveValues))
                     throw new InvalidDataException(error);

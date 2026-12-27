@@ -52,83 +52,16 @@ namespace RPG4.Backpack.Items
             readOnlyFragments = null;
         }
 
-        /// <summary>用默认随机源创建无标识的运行时实例。</summary>
-        public RuntimeItem CreateRuntimeItem(int initialStackCount = 1)
-        {
-            return CreateRuntimeItem(UnityItemRandomSource.Instance, ItemId.None, initialStackCount);
-        }
-
         /// <summary>用默认随机源创建带指定标识的运行时实例（服务端入口，标识由 ItemIdGenerator 发放）。</summary>
         public RuntimeItem CreateRuntimeItem(ItemId id, int initialStackCount = 1)
         {
-            return CreateRuntimeItem(UnityItemRandomSource.Instance, id, initialStackCount);
-        }
-
-        /// <summary>用指定随机源创建无标识的运行时实例。</summary>
-        public RuntimeItem CreateRuntimeItem(IItemRandomSource randomSource, int initialStackCount = 1)
-        {
-            return CreateRuntimeItem(randomSource, ItemId.None, initialStackCount);
-        }
-
-        /// <summary>用指定随机源与标识创建运行时实例，克隆片段并执行首次随机化。</summary>
-        public RuntimeItem CreateRuntimeItem(IItemRandomSource randomSource, ItemId id, int initialStackCount = 1)
-        {
-            if (randomSource == null) throw new ArgumentNullException(nameof(randomSource));
-
             ValidateConfiguration();
             ValidateInitialStackCount(initialStackCount);
-            return new RuntimeItem(id, itemType, CloneFragments(randomSource), initialStackCount);
-        }
-
-        /// <summary>创建无标识的运行时实例，失败时返回 false 并给出原因而不抛异常。</summary>
-        public bool TryCreateRuntimeItem(out RuntimeItem item, out string error, int initialStackCount = 1)
-        {
-            return TryCreateRuntimeItem(UnityItemRandomSource.Instance, ItemId.None, out item, out error, initialStackCount);
-        }
-
-        /// <summary>创建带指定标识的运行时实例，失败时返回 false 并给出原因而不抛异常。</summary>
-        public bool TryCreateRuntimeItem(ItemId id, out RuntimeItem item, out string error, int initialStackCount = 1)
-        {
-            return TryCreateRuntimeItem(UnityItemRandomSource.Instance, id, out item, out error, initialStackCount);
-        }
-
-        /// <summary>用指定随机源创建无标识的运行时实例，失败时返回 false 并给出原因而不抛异常。</summary>
-        public bool TryCreateRuntimeItem(
-            IItemRandomSource randomSource,
-            out RuntimeItem item,
-            out string error,
-            int initialStackCount = 1)
-        {
-            return TryCreateRuntimeItem(randomSource, ItemId.None, out item, out error, initialStackCount);
-        }
-
-        /// <summary>用指定随机源与标识创建运行时实例，失败时返回 false 并给出原因而不抛异常。</summary>
-        public bool TryCreateRuntimeItem(
-            IItemRandomSource randomSource,
-            ItemId id,
-            out RuntimeItem item,
-            out string error,
-            int initialStackCount = 1)
-        {
-            try
-            {
-                item = CreateRuntimeItem(randomSource, id, initialStackCount);
-                error = null;
-                return true;
-            }
-            catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException)
-            {
-                item = null;
-                error = exception.Message;
-                BackpackLog.Warn(LogModule.Inventory, $"物品清单 '{DisplayName}' 创建运行时实例失败：{error}");
-                return false;
-            }
+            if (!id.IsValid) throw new ArgumentException("物品实例必须有有效编号。", nameof(id));
+            return new RuntimeItem(id, itemType, CloneFragments(UnityItemRandomSource.Instance), initialStackCount);
         }
 
         /// <summary>用权威快照恢复运行时实例（客户端入口）：结构克隆自模板、数值来自快照且不执行任何随机化；快照数值须与模板节点一一对应并落在模板范围内，否则整体失败，不返回部分恢复的实例。</summary>
-        public bool TryRestoreRuntimeItem(RuntimeItemSnapshot snapshot, out RuntimeItem item, out string error)
-            => TryRestoreRuntimeItem(snapshot, null, out item, out error);
-
         public bool TryRestoreRuntimeItem(RuntimeItemSnapshot snapshot, ItemManifestCatalog catalog, out RuntimeItem item, out string error) =>
             TryRestoreRuntimeItem(snapshot, catalog, null, null, out item, out error);
 
@@ -139,7 +72,11 @@ namespace RPG4.Backpack.Items
         {
             int count = 0;
             if (!TryRestoreTree(snapshot, catalog, 0, batchIds ?? new HashSet<ulong>(), reissue, preserveValues,
-                ref count, out item, out error)) return false;
+                ref count, out item, out error))
+            {
+                ItemManifestCatalog.Warn($"物品清单 '{name}' 恢复快照失败：{error}");
+                return false;
+            }
             // 必须先恢复完整树，再校验父子结构与槽；失败时不返回部分结果。
             try
             {
@@ -166,50 +103,36 @@ namespace RPG4.Backpack.Items
         {
             item = null;
             if (depth > RuntimeItemSnapshot.MaxDepth || ++count > RuntimeItemSnapshot.MaxTreeItems
-                || (snapshot.ItemId.IsValid && !ids.Add(snapshot.ItemId.Value)) || (depth > 0 && !snapshot.ItemId.IsValid))
+                || !snapshot.ItemId.IsValid || !ids.Add(snapshot.ItemId.Value))
             { error = "物品树超限或有重复/无效子标识。"; return false; }
             if (!snapshot.ItemType.MatchesTagExact(itemType))
             {
                 error = $"快照物品类型 '{snapshot.ItemType}' 与清单类型 '{itemType}' 不一致。";
-                BackpackLog.Warn(LogModule.Inventory, $"物品清单 '{DisplayName}' 恢复快照失败：{error}");
                 return false;
             }
 
-            IReadOnlyList<FragmentNumberState> numbers = snapshot.Numbers;
+            // 出战只接受主机目录中的清单。入场重新生成数值，其余路径原样还原。
+            bool roll = reissue != null && !preserveValues;
+            if (roll && depth == 0 && (!catalog || !catalog.TryGet(itemType, out var registered) || registered != this))
+            { error = "出战物品清单不匹配。"; return false; }
             try
             {
                 ValidateConfiguration();
-                var id = snapshot.ItemId;
-                List<ItemFragment> restored;
-                if (reissue == null || preserveValues) restored = CloneFragments();
-                else
-                {
-                    // 根清单来自显示定义，子清单已按类型由目录解析。只使用目录清单的随机结果。
-                    var source = this;
-                    if (depth == 0 && (!catalog || !catalog.TryGet(itemType, out source)))
-                    { error = "出战物品清单不匹配。"; return false; }
-                    if (source != this) source.ValidateConfiguration();
-                    source.ValidateInitialStackCount(snapshot.StackCount);
-                    var generated = source.CloneFragments(UnityItemRandomSource.Instance);
-                    if (!RuntimeItemSnapshotCodec.TryCaptureNumbers(generated, out var rolled, out error)) return false;
-                    numbers = rolled;
-                    restored = source == this ? generated : CloneFragments();
-                }
-                if (reissue != null) id = reissue(id);
+                ValidateInitialStackCount(snapshot.StackCount);
+                var restored = CloneFragments(roll ? UnityItemRandomSource.Instance : null);
+                var id = reissue?.Invoke(snapshot.ItemId) ?? snapshot.ItemId;
                 item = new RuntimeItem(id, itemType, restored, snapshot.StackCount, false);
             }
             catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException)
             {
                 item = null;
                 error = exception.Message;
-                BackpackLog.Warn(LogModule.Inventory, $"物品清单 '{DisplayName}' 恢复快照失败：{error}");
                 return false;
             }
 
-            if (!RuntimeItemSnapshotCodec.TryApplyNumbers(item, numbers, out error))
+            if (!RuntimeItemSnapshotCodec.TryApplyNumbers(item, snapshot.Numbers, roll, out error))
             {
                 item = null;
-                BackpackLog.Warn(LogModule.Inventory, $"物品清单 '{DisplayName}' 恢复快照失败：{error}");
                 return false;
             }
 
@@ -220,20 +143,11 @@ namespace RPG4.Backpack.Items
             return true;
         }
 
-        // 按快照版本恢复枪械、弹匣以及装配树。
+        // 入场时重置射击序号，读档和结算沿用快照。完成全部子件后再统一核对装配规则。
         private static bool TryRestoreItemState(RuntimeItem item, RuntimeItemSnapshot snapshot, ItemManifestCatalog catalog,
             int depth, HashSet<ulong> ids, Func<ItemId, ItemId> reissue, bool preserveValues, ref int count, out string error)
         {
             error = null;
-            if (snapshot.Version != 1 && snapshot.Version != 2 && snapshot.Version != RuntimeItemSnapshot.CurrentVersion)
-            { error = "不支持的物品快照版本。"; return false; }
-            if (snapshot.Version == 1)
-            {
-                // v1 没有武器数值，恢复满耐久与空膛，并沿用恢复后的版本更新。
-                WeaponItemState weapon = item.WeaponState;
-                if (weapon != null) weapon.ApplyRuntime(weapon.Definition.MaxDurability, default, 0UL);
-                return true;
-            }
             if ((item.WeaponState != null) != (snapshot.Weapon != null) || (item.MagazineState != null) != (snapshot.Magazine != null))
             { error = "快照状态类型与清单不一致。"; return false; }
             if (item.MagazineState != null)
@@ -364,8 +278,6 @@ namespace RPG4.Backpack.Items
 
             return runtimeFragments;
         }
-
-        private string DisplayName => string.IsNullOrEmpty(name) ? nameof(ItemManifest) : name; // 用于日志的可读名称，缺省回退为类型名。
 
         /// <summary>校验物品类型标签非空且格式合法。</summary>
         private static void ValidateItemType(BackpackTag candidate)

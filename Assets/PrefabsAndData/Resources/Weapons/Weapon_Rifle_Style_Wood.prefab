@@ -268,7 +268,6 @@ MonoBehaviour:
   muzzle: {fileID: 1885447640288071287}
   supportHandGrip: {fileID: 7675421235036811142}
   shellEjectionPoint: {fileID: 7186611726796310780}
-  magazineSocket: {fileID: 6699815411382270933}
   muzzleFlash: {fileID: 784489914759441928}
   shellEjectionEffect: {fileID: 0}
   shotAudioSource: {fileID: 1142472434262294553}

@@ -1,4 +1,6 @@
 using System;
+using RPG4.Backpack.Items;
+using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
@@ -9,22 +11,34 @@ namespace RPG4.LoadoutTemplate
         internal LoadoutCommitCoordinator CommitCoordinator => commitCoordinator
             ?? (commitCoordinator = new LoadoutCommitCoordinator(this));
 
-        // 根据提交的端点编号判断手持装备是否需要同步，避免为筛选通知创建显示快照。
-        public bool AffectsEquippedWeapon(LoadoutCommitRecord commit)
+        internal LoadoutStateVersion CaptureStateVersion(LootSource source = null) => CommitCoordinator.Capture(source);
+
+        // 按回退后的实际手持记录槽位和实物，改选空槽不一定会切枪。
+        internal (InventoryEntry item, LoadoutSlotId slot) CaptureHand()
         {
-            if (commit.IsShotDelta) return false;
-            if (commit.SelectedWeaponChanged || !commit.DetailsComplete
-                || commit.RuntimeItemsChanged && commit.Changes.Count == 0) return true;
-            foreach (var slot in WeaponFallbackOrder)
-            {
-                string endpoint = GetRoleSlot(slot)?.Id;
-                foreach (LoadoutEndpointChange change in commit.Changes)
-                    if (change.EndpointId == endpoint) return true;
-            }
-            return false;
+            var item = CurrentWeaponEntry(out var slot);
+            return item == null ? default : (item, slot);
         }
 
-        internal LoadoutStateVersion CaptureStateVersion(LootSource source = null) => CommitCoordinator.Capture(source);
+        // 换工作副本需要本地重绑。装配未变的上膛等操作不需要向旁观者重发外观。
+        internal LoadoutCommitRecord DescribeCommit((InventoryEntry item, LoadoutSlotId slot) previous, int slots, int bodies)
+        {
+            var current = CaptureHand();
+            bool equipped = previous != current;
+            bool appearance = equipped && (previous.slot != current.slot || !ReferenceEquals(previous.item?.Definition, current.item?.Definition) ||
+                !ItemAssemblyTraversal.SameStructure(previous.item?.RuntimeItem, current.item?.RuntimeItem));
+            foreach (var id in Worn)
+                if ((bodies & LoadoutCommitRecord.Bit(id)) != 0) { appearance = true; break; }
+            return new LoadoutCommitRecord(slots, equipped, appearance);
+        }
+
+        // 外部来源通知结束后，窗口只需合并受影响的槽。
+        internal void PublishRuntimeChanged(LoadoutCommitRecord commit)
+        {
+            if (Changed == null) return;
+            foreach (Action<LoadoutCommitRecord> listener in Changed.GetInvocationList())
+                try { listener(commit); } catch (Exception error) { Debug.LogException(error); }
+        }
 
         private void PublishRuntimeTransaction(LoadoutCommitRecord commit, Action publishExternal)
         {
@@ -56,11 +70,10 @@ namespace RPG4.LoadoutTemplate
                 if (from == null || to == null)
                     return new LoadoutFailure(LoadoutResultCode.AccessDenied, "来源或目标不属于本次库存操作。");
 
-                var channel = source == null ? LoadoutOperationChannel.Inventory : LoadoutOperationChannel.Loot;
                 var before = CaptureStateVersion(source);
                 var operation = new PreparedLoadoutOperation();
                 if (!operation.TryMove(from, to, intent, out failure)) return failure;
-                if (!CommitCoordinator.TryCommit(operation, channel, before, source, out commit, out failure)) return failure;
+                if (!CommitCoordinator.TryCommit(operation, before, source, out commit, out failure)) return failure;
                 // 当前请求的回执先交由会话保存，外部通知可能立即触发翻页。
                 CommitCoordinator.Queue(commit, source == null ? null : source.Publish);
                 return default;

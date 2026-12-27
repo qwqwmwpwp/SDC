@@ -71,7 +71,7 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
         {
             Actor = id, State = Role.CaptureReplica(LoadoutAudience.Owner, commit)
         });
-        if (!Role.AffectsAppearance(commit) || !sync.Session.Server.Interest.HasRecipient(id, recipient)) return;
+        if (!commit.AffectsAppearance || !sync.Session.Server.Interest.HasRecipient(id, recipient)) return;
         sync.Session.Server.Interest.Send(id, new InventoryStateMessage
         {
             Actor = id, State = Role.CaptureReplica(LoadoutAudience.Observer)

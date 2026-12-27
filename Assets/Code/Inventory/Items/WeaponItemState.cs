@@ -55,17 +55,6 @@ namespace RPG4.Backpack.Items
         public BackpackTag ChamberAmmo { get; private set; }
         public ulong ShotSequence { get; private set; }
         public RuntimeItem Magazine => owner.Assembly.GetChild(ItemAssemblySlots.Magazine);
-        public IReadOnlyDictionary<WeaponAttachmentSlot, RuntimeItem> Attachments
-        {
-            get
-            {
-                var view = new Dictionary<WeaponAttachmentSlot, RuntimeItem>();
-                RuntimeItem muzzle = owner.Assembly.GetChild(ItemAssemblySlots.Muzzle);
-                if (muzzle != null) view.Add(WeaponAttachmentSlot.Muzzle, muzzle);
-                return new ReadOnlyDictionary<WeaponAttachmentSlot, RuntimeItem>(view);
-            }
-        }
-
         internal WeaponItemState(RuntimeItem owner)
         {
             this.owner = owner;

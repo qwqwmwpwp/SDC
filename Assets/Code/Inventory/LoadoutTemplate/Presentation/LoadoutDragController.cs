@@ -1,4 +1,3 @@
-using SDC.Events;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.EventSystems;
@@ -24,18 +23,16 @@ namespace RPG4.LoadoutTemplate
         private LoadoutSlotUI highlightedSlot;
         private ContainerUI highlightedGrid;
         private Vector2Int targetOrigin;
-        private LoadoutWindowSession session;
-        private EventSubscription receipt;
-        private int sequence, pending;
-        private double deadline;
         private bool previewed, previewRotation;
         internal bool AllowEquipment { get; set; } = true;
-        public bool IsDragging => active != null && pending == 0;
-        public bool IsWaiting => pending != 0;
         private int cancelled = -1;
-        public bool CancelledThisFrame => cancelled == Time.frameCount;
-        internal LoadoutWindowSession Session => session;
+        internal bool CancelledThisFrame => cancelled == Time.frameCount;
+        internal LoadoutWindowSession Session => screen ? screen.Session : null;
+        private bool IsWaiting => Session?.IsWaiting == true;
+        internal bool IsDragging => active != null && !IsWaiting;
         internal ItemDisplaySnapshot DraggedItem => item;
+
+        private void Awake() => screen = GetComponent<LoadoutWindowUI>();
 
         internal void Hover(Component source, ItemDisplaySnapshot value)
         {
@@ -69,7 +66,7 @@ namespace RPG4.LoadoutTemplate
             if (e.dragging || pressed != view || pointerId != e.pointerId || button != e.button) return;
             if (button == PointerEventData.InputButton.Right && pressSource?.IsReady == true &&
                 pressSource == SnapshotOf(view) && DataOf(view) is { IsGun: true } gun)
-                GetComponent<LoadoutWindowUI>()?.InspectWeapon(gun.Id);
+                screen?.InspectWeapon(gun.Id);
             else if (quick && Keyboard.current?.ctrlKey.isPressed == true) Begin(view, e, true);
             ClearPress();
         }
@@ -89,13 +86,10 @@ namespace RPG4.LoadoutTemplate
                 button != e.button || e.button != PointerEventData.InputButton.Left || pressSource?.IsReady != true || pressSource != SnapshotOf(view)) return;
             var window = view is LoadoutSlotUI slot ? slot.Session : ((ItemViewUI)view).Owner.Session;
             var selected = DataOf(view);
-            if (selected == null || window?.IsActive != true) return;
-            if (!screen) screen = GetComponent<LoadoutWindowUI>();
-            if (!screen || !screen.IsOpen) return;
+            if (selected == null || window?.IsActive != true || window != Session || !screen.IsOpen) return;
 
             HidePointer();
             active = view;
-            session = window;
             source = pressSource;
             ClearPress();
             item = selected;
@@ -103,7 +97,7 @@ namespace RPG4.LoadoutTemplate
             if (shortcut)
             {
                 Point(e.position);
-                plan = window.QuickTransfer(sequence + 1, source, item, AllowEquipment);
+                plan = window.QuickTransfer(source, item, AllowEquipment);
                 Submit();
             }
             else visual.Show(this, dragLayer, view, e);
@@ -146,7 +140,7 @@ namespace RPG4.LoadoutTemplate
                 pointer?.Action("移至可用位置", LoadoutArt.Muted);
                 return;
             }
-            plan = session.Preview(sequence + 1, source, item, target, origin);
+            plan = Session.Preview(source, item, target, origin);
             Color color = !plan.Allowed ? LoadoutArt.Red : plan.Action == DropAction.Swap ? LoadoutArt.Amber : LoadoutArt.Mint;
             if (plan.Action != DropAction.DropContainer)
             {
@@ -181,12 +175,10 @@ namespace RPG4.LoadoutTemplate
         // 预览阶段响应旋转、取消和窗口失效。
         private void Update()
         {
-            if (active == null && !IsWaiting) return;
-            if (session == null || !session.IsActive || IsDragging && Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            if (!IsDragging) return;
+            if (Session?.IsActive != true || Keyboard.current?.escapeKey.wasPressedThisFrame == true)
             { CancelDrag(); return; }
-            if (IsWaiting && Time.unscaledTimeAsDouble >= deadline)
-            { Finish("背包操作回执超时，请核对库存。"); return; }
-            if (IsDragging && Keyboard.current?.rKey.wasPressedThisFrame == true)
+            if (Keyboard.current?.rKey.wasPressedThisFrame == true)
             {
                 item = item.WithRotation(!item.Rotated);
                 visual.Rotate(item);
@@ -194,29 +186,21 @@ namespace RPG4.LoadoutTemplate
             if (IsDragging) visual.ScrollAtEdge(screen);
         }
 
-        // 鼠标松开后先占用操作编号，再发送唯一一次库存意图。
+        // 拖放和快捷存取都只提交预览通过的原计划。
         private void Submit()
         {
-            if (!session.IsActive) { Finish(); return; }
             if (!plan.Allowed)
             {
                 Finish(target == null && plan.Failure.Code == LoadoutResultCode.Unknown ? "没有有效落点。" : Describe(plan.Failure));
                 return;
             }
-            pending = sequence = plan.Intent.RequestId;
             pointer?.Action("等待确认…", LoadoutArt.Muted);
-            deadline = Time.unscaledTimeAsDouble + 8;
-            var bus = EventBus.Global;
-            receipt = bus.Subscribe<LoadoutOperationResult>(LoadoutChannels.OperationCompleted, session, this, OnResult);
-            bus.Publish(LoadoutChannels.OperationRequested, session, plan.Intent);
+            if (Session?.TrySubmit(plan) != true) Finish("背包操作已失效，请重新选择。");
         }
 
-        // 主机本机可以同步返回，远端等待同一会话和编号的回执。
-        private void OnResult(LoadoutOperationResult result)
-        {
-            if (pending == result.RequestId)
-                Finish(result.Code == LoadoutResultCode.Success ? null : result.Reason);
-        }
+        // 窗口只转交当前会话已核对过的结果。
+        internal void ShowResult(LoadoutOperationResult result) =>
+            Finish(result.Code == LoadoutResultCode.Success ? null : result.Reason);
 
         // 权威数据改变拖动的来源或当前目标时，撤回旧版本预览。
         internal void Invalidate(object address)
@@ -251,30 +235,24 @@ namespace RPG4.LoadoutTemplate
         public void CancelDrag()
         {
             ClearPress();
-            if (IsDragging || IsWaiting) cancelled = Time.frameCount;
-            Finish();
+            if (IsDragging) cancelled = Time.frameCount;
+            if (item != null) Finish();
         }
 
-        // 所有结束路径共用同一次解绑，后到的旧回执不再生效。
         private void Finish(string reason = null)
         {
-            if (active == null && !IsWaiting) return;
             EndVisual();
-            pending = 0;
-            receipt.Dispose();
             previewed = false;
             item = null;
             source = target = null;
-            session = null;
             plan = default;
             targetOrigin = default;
             HidePointer();
             if (!string.IsNullOrEmpty(reason)) pointer?.Action(reason, LoadoutArt.Red, 1.6f);
         }
 
-        // 失焦时释放拖动。
+        // 失焦或控件停用只撤销表现，已提交的操作继续由窗口会话等待。
         private void OnApplicationFocus(bool focused) { if (!focused) CancelDrag(); }
-        // 停用窗口控件时收起拖影和提示。
         private void OnDisable() { CancelDrag(); HidePointer(); }
         private void OnDestroy() => visual.Dispose();
     }

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using RPG4.Backpack.Core;
 
 namespace RPG4.Backpack.Items
 {
@@ -12,24 +11,13 @@ namespace RPG4.Backpack.Items
         private readonly SortedDictionary<string, RuntimeItem> children = new SortedDictionary<string, RuntimeItem>(StringComparer.Ordinal);
         private readonly ReadOnlyDictionary<string, RuntimeItem> readOnlyChildren;
         private readonly IReadOnlyList<ItemSlotDefinition> slots;
-        private readonly bool legacy;
         public IReadOnlyDictionary<string, RuntimeItem> InstalledChildren => readOnlyChildren;
         public IReadOnlyList<ItemSlotDefinition> Slots => slots;
         internal ItemAssemblyState(RuntimeItem owner)
         {
             this.owner = owner;
             readOnlyChildren = new ReadOnlyDictionary<string, RuntimeItem>(children);
-            ItemAssemblyDefinitionFragment definition = owner.GetFragment<ItemAssemblyDefinitionFragment>();
-            if (definition != null) { slots = definition.Slots; return; }
-            legacy = true;
-            var fallback = new List<ItemSlotDefinition>();
-            WeaponDefinitionFragment weapon = owner.GetFragment<WeaponDefinitionFragment>();
-            if (weapon != null)
-            {
-                if (!weapon.MagazineType.IsEmpty) fallback.Add(new ItemSlotDefinition(ItemAssemblySlots.Magazine, "弹匣", Array.Empty<BackpackTag>()));
-                if (weapon.AllowsSlot(WeaponAttachmentSlot.Muzzle)) fallback.Add(new ItemSlotDefinition(ItemAssemblySlots.Muzzle, "枪口", Array.Empty<BackpackTag>()));
-            }
-            slots = fallback.AsReadOnly();
+            slots = owner.GetFragment<ItemAssemblyDefinitionFragment>()?.Slots ?? Array.Empty<ItemSlotDefinition>();
         }
         public RuntimeItem GetChild(string slotId) => slotId != null && children.TryGetValue(slotId, out RuntimeItem item) ? item : null;
         public ItemSlotDefinition GetSlot(string slotId)
@@ -37,24 +25,17 @@ namespace RPG4.Backpack.Items
             foreach (ItemSlotDefinition slot in slots) if (string.Equals(slot.SlotId, slotId, StringComparison.Ordinal)) return slot;
             return null;
         }
-        public IEnumerable<ItemSlotDefinition> EnumerateSlots() => slots;
         // 结合槽允许表和武器定义校验候选装配件。
         public bool CanAccept(string slotId, RuntimeItem child, ItemManifestCatalog catalog)
         {
             ItemSlotDefinition slot = GetSlot(slotId);
-            if (slot == null || child == null || child.StackCount != 1) return false;
-            if (!legacy && !slot.Allows(child.ItemType)) return false;
+            if (slot == null || child == null || child.StackCount != 1 || !slot.Allows(child.ItemType)) return false;
             // 武器弹匣仍必须满足弹种与弹匣型号规则；普通物品槽只使用模板允许表。
             if (owner.WeaponState != null && slotId == ItemAssemblySlots.Magazine)
                 return FirearmAmmoRules.AcceptsMagazine(owner.WeaponState.Definition, child.MagazineState, catalog);
             if (owner.WeaponState != null && slotId == ItemAssemblySlots.Muzzle)
-            {
-                AttachmentDefinitionFragment attachment = child.GetFragment<AttachmentDefinitionFragment>();
-                return attachment != null && owner.WeaponState.Definition.AllowsSlot(WeaponAttachmentSlot.Muzzle)
-                    && attachment.Slot == WeaponAttachmentSlot.Muzzle
-                    && (attachment.WeaponType.IsEmpty || owner.ItemType.MatchesTagExact(attachment.WeaponType));
-            }
-            return !legacy;
+                return child.GetFragment<AttachmentDefinitionFragment>() != null;
+            return true;
         }
         internal void SetChild(string slotId, RuntimeItem item)
         {
@@ -75,6 +56,17 @@ namespace RPG4.Backpack.Items
 
     public static class ItemAssemblyTraversal
     {
+        // 独立草稿的编号和版本可能相同，逐个核对父槽、物品类型和实例。
+        public static bool SameStructure(RuntimeItem first, RuntimeItem second)
+        {
+            if (ReferenceEquals(first, second)) return true;
+            if (first == null || second == null || first.ItemId != second.ItemId || first.ItemType != second.ItemType ||
+                first.Assembly.InstalledChildren.Count != second.Assembly.InstalledChildren.Count) return false;
+            foreach (var pair in first.Assembly.InstalledChildren)
+                if (!SameStructure(pair.Value, second.Assembly.GetChild(pair.Key))) return false;
+            return true;
+        }
+
         public static IEnumerable<RuntimeItem> Enumerate(RuntimeItem root, bool includeRoot = true)
         {
             if (root == null) yield break;

@@ -73,14 +73,15 @@ namespace RPG4.LoadoutTemplate
             foreach (InventoryEntry item in source.Items)
                 items.Add(ItemDisplaySnapshot.Capture(item));
             Items = items.AsReadOnly();
-            ValidCells = source.ValidCells;
+            Grid = source.Grid;
             Rules = LoadoutRuleSnapshot.Capture(source, reserved);
         }
 
         public string Id => Rules.Id;
         public ContainerKind Kind => Rules.Kind;
         public IReadOnlyList<ItemDisplaySnapshot> Items { get; }
-        public IReadOnlyList<Vector2Int> ValidCells { get; }
+        public IReadOnlyList<Vector2Int> ValidCells => Rules.ValidCells;
+        public LoadoutGrid Grid { get; }
         public object EventSource { get; }
         public int Revision => Rules.Revision;
         public bool IsSlot => Rules.IsSlot;
@@ -90,20 +91,6 @@ namespace RPG4.LoadoutTemplate
         public bool IsGroundGrid => Rules.IsGroundGrid;
         public bool IsGroundBody => Rules.IsGroundBody;
         internal LoadoutRuleSnapshot Rules { get; }
-
-        // 首次查询才为本次不可变快照建立占格索引，格线绘制和快捷选位共用。
-        private LoadoutGrid index;
-        public bool TryGetGrid(out LoadoutGrid grid, out string error)
-        {
-            error = null;
-            grid = index;
-            if (grid != null) return true;
-            if (IsSlot || ValidCells == null) { error = "容器快照缺少网格。"; return false; }
-            if (!LoadoutOperations.ValidateRules(Rules, Rules.Items, out var failure, out var result))
-            { error = failure.Reason; return false; }
-            index = grid = result;
-            return true;
-        }
 
         // 比较位置、权限及嵌套物品规则，识别同版本下的预占变化。
         public bool HasSameState(ContainerDisplaySnapshot other) => other != null

@@ -8,12 +8,13 @@ using UnityEngine;
 // 出战期间保留整备原件。只有本机整备提交或本人战果才会更新档案。
 internal sealed class LocalProfile : IDisposable
 {
+    private const int SaveVersion = 2;
     private const int MaxArchiveBytes = 1024 * 1024;
 
     [Serializable]
     private sealed class SaveData
     {
-        public int version = 1;
+        public int version;
         public string nickname;
         public byte model;
         public float volume = 1f, sensitivity = 1f;
@@ -62,10 +63,11 @@ internal sealed class LocalProfile : IDisposable
     internal LocalProfile(LobbyAssets assets)
     {
         Assets = assets;
-        // 所有地图共用大厅整备模板。已有档案保留所选角色和库存，新档才使用默认角色。
+        // 只载入当前格式。主档损坏时尝试同版备份，两份都不可用时保留原文件。
         const byte defaultModel = 0;
         template = assets.Loadout;
         LoadoutKit kit = null;
+        SaveData settings = null;
         foreach (string source in new[] { path, path + ".bak" })
         {
             if (!File.Exists(source)) continue;
@@ -73,9 +75,11 @@ internal sealed class LocalProfile : IDisposable
             {
                 if (new FileInfo(source).Length > MaxArchiveBytes) throw new InvalidDataException("个人档案过大。");
                 var saved = JsonUtility.FromJson<SaveData>(File.ReadAllText(source));
-                if (saved == null || saved.version != 1 || !ValidName(saved.nickname) || !assets.ValidModel(saved.model) ||
+                if (saved == null || !ValidName(saved.nickname) || !assets.ValidModel(saved.model) ||
                     !(saved.volume >= 0f && saved.volume <= 1f && saved.sensitivity >= 0.2f && saved.sensitivity <= 3f))
                     throw new InvalidDataException("个人设置无效。");
+                if (saved.version != SaveVersion) throw new InvalidDataException("个人档案版本不受支持。");
+                settings ??= saved;
                 kit = LoadoutKit.RestoreArchive(template, Convert.FromBase64String(saved.inventory));
                 data = saved;
                 recovered = source != path;
@@ -90,9 +94,9 @@ internal sealed class LocalProfile : IDisposable
         }
         if (data == null)
         {
-            data = new SaveData
+            data = settings ?? new SaveData
             {
-                nickname = "乘员" + Guid.NewGuid().ToString("N").Substring(0, 5),
+                version = SaveVersion, nickname = "乘员" + Guid.NewGuid().ToString("N").Substring(0, 5),
                 model = defaultModel, quality = QualitySettings.GetQualityLevel()
             };
             if (readOnly) Notice = "存档无法读取，本次使用临时装备，原文件已保留。";
@@ -100,7 +104,6 @@ internal sealed class LocalProfile : IDisposable
         else readOnly = false;
 
         dirty = kit == null || recovered;
-        // 旧档没有标识时补发一次。昵称、模型和房间席位都不是档案身份。
         if (!Guid.TryParse(data.playerKey, out var key) || key == Guid.Empty)
         {
             key = Guid.NewGuid();
@@ -362,7 +365,8 @@ internal sealed class LocalProfile : IDisposable
             if (System.Text.Encoding.UTF8.GetByteCount(json) > MaxArchiveBytes)
                 throw new InvalidDataException("整备档案过大。");
             File.WriteAllText(path + ".tmp", json);
-            if (File.Exists(path)) File.Replace(path + ".tmp", path, recovered ? path + ".damaged" : path + ".bak");
+            if (File.Exists(path))
+                File.Replace(path + ".tmp", path, recovered ? path + ".damaged" : path + ".bak");
             else File.Move(path + ".tmp", path);
             dirty = recovered = false;
             if (Notice == SaveError) Notice = null;

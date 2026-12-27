@@ -55,7 +55,7 @@ public sealed class CharacterEquipment : MonoBehaviour
     // 仅处理可能改变手持身份或装备结构的事务。
     private void OnCommit(LoadoutCommitRecord commit)
     {
-        if (CurrentWeapon == null || Role.AffectsEquippedWeapon(commit)) SyncWeapon();
+        if (commit.AffectsEquippedWeapon) SyncWeapon();
     }
 
     // 合并换装和启停回调中的同步请求，每次重新从角色库存读取最新身份。

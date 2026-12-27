@@ -245,17 +245,7 @@ namespace RPG4.LoadoutTemplate
                 selected.Add(node.ItemId);
                 if (IsMissing(node.ItemId)) MissingCount++;
             }
-            IsDirty = !SameTree(next.RuntimeItem, Original.RuntimeItem);
-        }
-
-        private static bool SameTree(RuntimeItem a, RuntimeItem b)
-        {
-            if (a == b) return true;
-            if (b == null || a.ItemId != b.ItemId ||
-                a.Assembly.InstalledChildren.Count != b.Assembly.InstalledChildren.Count) return false;
-            foreach (var child in a.Assembly.InstalledChildren)
-                if (!SameTree(child.Value, b.Assembly.GetChild(child.Key))) return false;
-            return true;
+            IsDirty = !ItemAssemblyTraversal.SameStructure(next.RuntimeItem, Original.RuntimeItem);
         }
 
         public GunsmithPart[] Export()
@@ -333,7 +323,7 @@ namespace RPG4.LoadoutTemplate
             return null;
         }
 
-        public bool TryApply(out string error, bool preview = false, bool relocate = false, Vector2Int? preferredOrigin = null)
+        public bool TryApply(out string error, bool preview = false, Vector2Int? preferredOrigin = null)
         {
             SuggestedOrigin = null;
             ReturnSummary = string.Empty;
@@ -341,15 +331,14 @@ namespace RPG4.LoadoutTemplate
             for (int i = 0; i < pages.Length; i++)
                 if (pages[i].Revision != pageRevisions[i]) return Fail("仓库已变化，请重新打开改装。", out error);
             if (MissingCount != 0) return Fail($"还缺少 {MissingCount} 件配件。", out error);
-            if (preferredOrigin.HasValue && (!relocate || Location.IsSlot))
-                return Fail("当前不允许移动枪械。", out error);
+            if (preferredOrigin.HasValue && Location.IsSlot) return Fail("装备槽内的枪械不能挪位。", out error);
             if (!IsDirty)
             {
                 error = null;
                 return !preferredOrigin.HasValue || preferredOrigin.Value == Original.Origin
                     || Fail("没有改装变化，请在背包中移动枪械。", out error);
             }
-            bool result = role.TryGunsmith(Draft.RuntimeItem, pages, preview, relocate, preferredOrigin,
+            bool result = role.TryGunsmith(Draft.RuntimeItem, pages, preview, preferredOrigin,
                 out var suggestion, out var summary, out error);
             SuggestedOrigin = suggestion;
             if (result || NeedsRelocation) ReturnSummary = summary;

@@ -16,11 +16,12 @@ namespace RPG4.LoadoutTemplate
         internal bool ContainsCell(Vector2Int coordinate) => grid?.ContainsCell(coordinate) == true;
         internal IReadOnlyDictionary<string, ItemDisplaySnapshot> Items => items;
 
-        // 只为本次快照建索引。失败时整个候选投影丢弃，已展示的数据不会被部分覆盖。
+        // 直接使用这批物品在提交或接收副本时得到的占格，只建立显示查找表。
         internal static bool TryFromSnapshot(ContainerDisplaySnapshot snapshot, out ContainerDisplayProjection next, out string error)
         {
-            next = new ContainerDisplayProjection();
-            if (!snapshot.TryGetGrid(out next.grid, out error)) return false;
+            next = new ContainerDisplayProjection { grid = snapshot.Grid };
+            if (next.grid == null) { error = "容器快照缺少网格。"; return false; }
+            error = null;
             foreach (var item in snapshot.Items) next.items.Add(item.Id, item);
             return true;
         }
