@@ -7,9 +7,10 @@
 | 阶段 | 负责对象与数据 |
 | --- | --- |
 | 启动 | [MatchSession](../Assets/Code/Match/MatchSession.cs) 载入本机档案，组织切图和[菜单](../Assets/Code/UI/Lobby/MatchPanel.cs)。从大厅启动时按需加载战场。 |
-| 角色整备 | 在大厅切换默认角色或照小兔，整理[随身装备](Inventory.md#存档与出战)。仓库枪可直接[改装](Inventory.md#武器构建)，带入战场前须取到身上。 |
-| 组队 | [MatchRoom](../Assets/Code/Network/MatchRoom.cs) 管理席位、地图和准备状态。房间配置变更会撤销准备。主客机的 [OnlineSession.Protocol](../Assets/Code/Network/OnlineSession.cs) 必须一致。 |
-| 开局 | 大厅常驻，各端叠加载入地图。主机等首批在线成员载图完成，先分配真人出生点和观察范围，再登记 AI。首批在线客机都确认本人库存后才激活角色、启动巡逻计时并放行。 |
+| 角色整备 | 默认角色和照小兔共用[本机档案](../Assets/Code/UI/Lobby/LocalProfile.cs)的整备库存。仓库枪可直接[改装](Inventory.md#武器构建)，出战前须取到身上。开局用[随身清单](Inventory.md#存档与出战)建立独立的本局库存。 |
+| 组队 | [MatchRoom](../Assets/Code/Network/MatchRoom.cs) 管理席位、地图和准备状态。变更房间配置会撤销客机的准备。主客机的 [OnlineSession.Protocol](../Assets/Code/Network/OnlineSession.cs) 必须一致。 |
+| 开局 | 大厅常驻，各端叠加载入地图。主机等首批在线成员载图完成，先分配真人出生点和观察范围，再按模式登记 AI。首批在线客机都确认本人库存后才激活角色、启动巡逻计时并放行。 |
+| 补入与重连 | 不计入首批等待。新玩家确认本人库存后，主机按场上占用选定出生点，补齐[附近副本](LocalLoading.md#恢复与排查)再放行。已参战者重连沿用原角色和本局库存。 |
 | 战斗 | [BattleWorld](../Assets/Code/Match/BattleWorld.cs) 管理单机或主机的战场记录与 AI，[OnlineSession](../Assets/Code/Network/OnlineSession.cs) 按连接同步，[BattleClient](../Assets/Code/Match/BattleClient.cs) 管理本机玩家、镜头、界面和模型。三者的交接见[局部加载](LocalLoading.md)。 |
 | 个人结算 | [战局](../Assets/Code/Match/BattleRound.cs)判定撤离、阵亡、放弃或超时。玩家可从[结算页](../Assets/Code/Match/MatchSession.Raid.cs)返回整备。房主继续托管，客机可以离房。 |
 | 整局结束 | 所有参战玩家都有结果后停止对局。主机短暂等待在线玩家确认战果，再通知关房并卸载地图。保留当前结算页或整备操作，联机下一局重新建房。 |
@@ -36,7 +37,8 @@
 | 现象 | 排查顺序 |
 | --- | --- |
 | 看不到房间或进不去 | [局域网发现](../Assets/Code/Network/MatchDiscovery.cs) → [列表的版本、地图与席位判断](../Assets/Code/UI/Lobby/RoomBrowser.cs) → `MatchRoom.Admit`。用直连区分发现和入座问题。 |
-| 已准备但仍在等待 | 看 [Seat.Step](../Assets/Code/Network/MatchRoom.cs) 停在载图还是同步。沿 [Loaded → Attach → Confirmed → Release](../Assets/Code/Network/OnlineSession.cs) 查本人库存回执和 `EnterBattle`。Mirror 就绪只开放增量同步。 |
+| 已准备但仍在等待 | 查客机的 [Seat.Step](../Assets/Code/Network/MatchRoom.cs)。`Loading` 从主机发出载图通知起限 60 秒，`Syncing` 等[本人完整库存](../Assets/Code/Network/InventorySession.cs)确认限 30 秒。`Loaded` 和 `Confirmed` 等同伴时不计时。 |
+| 已看到副本却不能操作 | Mirror 就绪只开放同步。核对当前连接、房间号与配置版本，库存回执还须匹配本人角色号。沿 [Confirmed → Release → Enter](../Assets/Code/Network/OnlineSession.cs) 查放行，重连时再查控制权交还。 |
 | 取消开局后整备仍锁定 | 载图操作需等完成后卸载。查[撤销入场](../Assets/Code/Network/OnlineSession.cs)或[关房通知](../Assets/Code/Network/OnlineSession.Raid.cs)的局号和未放行角色号是否匹配。普通掉线仍保留出战记录。 |
 | 重连后找不到原角色 | 核对 [PendingRound、PendingActor](../Assets/Code/UI/Lobby/LocalProfile.cs) 和主机的离线席位或已结算记录。`returnKeys` 仅供列表判断。重启客户端会丢失内存中的重连凭据。 |
 | 有人还在撤离，自己却看到关闭 | [队列](../Assets/Code/Match/ExtractionQueue.cs)分别判断新到者和本批成员。[HUD](../Assets/Code/UI/RaidHud.cs) 只推算显示时间。训练场东门末班第 593 秒开始，第 598 秒发车，第 594 秒才到已赶不上。 |
@@ -57,13 +59,13 @@
 
 ## 验证范围
 
-下表按改动当时的检查记录列出。早期联机和背包实测未覆盖后来的搜打撤流程。
+入场、库存与射击重构后，已静态核对调用，10 个程序集通过 Editor 配置的 C# 离线编译。下表的早期实测未覆盖搜打撤流程和本次重构，仍待 Unity 与联机复验。
 
 | 范围 | 已有证据 | 尚待验证 |
 | --- | --- | --- |
-| 搜索、撤离与结算 | 对局改造后静态核对调用和配置，10 个程序集通过 Editor 配置的 C# 离线编译 | Unity 导入与 Play Mode、同帧致死和撤离、末班递补、房主取消载入或退回整备、客机重连补领、[物品恢复](Inventory.md#复验场景)与双端关房 |
-| 大厅与联机 | 本机副本检查过单机往返、取消载入、双端换图、慢端等待、补入和重连 | 跨机器网络和多人负载 |
-| 局部加载 | 本机无图形模式，训练场单机与 KCP 双端。客机与 AI 交火时，远处的房主端未加载这两者的模型。另查过击倒与控制交还、巡逻休眠与唤醒、生命与库存恢复、重连、房主死亡后补入及尸体重现 | 画面、性能收益与 Player 构建 |
+| 搜索、撤离与结算 | 已静态核对调用和配置 | Unity 导入与 Play Mode、同帧致死和撤离、末班递补、房主取消载入或退回整备、客机重连补领、[物品恢复](Inventory.md#复验场景)与双端关房 |
+| 大厅与联机 | 本机副本检查过单机往返、取消载入、双端换图、慢端等待、补入和重连 | 载图与库存确认分别超时、旧连接迟到回执、纯 PvP 无敌人模板开局、跨机器网络和多人负载 |
+| 局部加载 | 训练场无图形模式下检查过单机与 KCP 双端。客机与 AI 交火时，远处的房主端未加载两者的模型。另查过控制交还、巡逻休眠、生命与库存恢复、重连、房主死亡后补入及尸体重现 | 补入前后 AI 感知切换、休眠后库存版本与射击冷却、画面、性能收益与 Player 构建 |
 | 背包与改装 | 副本 Play Mode 用两款角色在 1920 × 1080 和 1366 × 768 检查过健康页、跨栏拖放、旋转与取消、拖动中关窗再开、快捷拾取和仓库存取。地面物资为临时样本 | [整包落地与跨页改装](Inventory.md#复验场景)、多人存取与 Player 构建 |
 | 角色与动画 | 两款模型的控制器、遮罩、片段源骨骼和 Rig 引用已静态核对 | [转向距离](Decisions.md#移动与转向)、连续动作手感、[受击时的位移、姿势与射击](Animation.md#受击复验)、[输入与库存边界](../Assets/Code/Behavior/README.md#输入与库存复验) |
 | 镜头与射击 | 镜头改造时核对过资源引用，完成 Editor 配置的 C# 离线编译及部分 Direct3D 渐隐 Shader 变体编译 | [换肩避障和退镜回伸](Camera.md#复验场景)、两款角色渐隐与回放、双端近距命中和音画反馈 |

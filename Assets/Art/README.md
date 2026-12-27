@@ -17,7 +17,7 @@
 | 要替换的画面 | 来源与[界面绑定](../PrefabsAndData/README.md#背包界面) |
 | --- | --- |
 | 战斗背景 | [FieldStation.png](UI/Inventory/FieldStation.png) 为静态虚化图，左侧提亮角色，中右保持低对比。整备沿用大厅背景 |
-| 容器本体 | [FieldContainers.png](UI/Inventory/FieldContainers.png) 按 `ChestRig`、`Pocket`、`Backpack`、`SafeBox` 切片，绑定到容器定义的 `icon`。`containerIcon` 只在缺定义时供初始显示，[读档与出战](../../Docs/Inventory.md#存档与出战)仍需定义 |
+| 容器本体 | [FieldContainers.png](UI/Inventory/FieldContainers.png) 按 `ChestRig`、`Pocket`、`Backpack`、`SafeBox` 切片，绑定到[对应物品定义](../PrefabsAndData/Inventory/Definitions/)的 `icon`。更换后核对穿戴和入库时的图标，弹挂与背包还要核对整包落地时的显示 |
 | 物品图标 | 弹匣、弹药和配件用 [Inventory](UI/Inventory/) 下的 `Field_*.png`。更换定义的 `icon` 时，核对清单中的 `ImageFragment` 是否也要更新 |
 | 标题与空槽 | `ContainerUI.headerIcons` 按 `ContainerKind` 取[容器符号](UI/Inventory/ContainerPictograms.png)和[背包图标](UI/Inventory/icon_backpack.png)。`LoadoutTemplateUI.emptySlots` 使用[装备剪影](UI/Inventory/EquipmentSilhouettes.png)和[主武器剪影](UI/WeaponHUD/Modules/Weapon-Silhouette.png) |
 

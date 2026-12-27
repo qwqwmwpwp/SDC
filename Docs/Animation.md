@@ -8,7 +8,7 @@
 | 根节点已停，脚仍滑动 | [移动动画](../Assets/Code/Animation/Locomotion/LocomotionAnimation.cs)的步幅、相位和跑停占比 |
 | 动作选对了，姿势或权重不对 | [播放提交](../Assets/Code/Animation/Playback/AnimationPlayback.cs)、[骨骼约束](../Assets/Code/Animation/Rig/CharacterRigPose.cs)与[资源绑定](../Assets/PrefabsAndData/README.md#动画标定与绑定) |
 | 扣血后没动作、反应方向不对或射击被打断 | 先查[受击与控制](../Assets/Code/Behavior/README.md#受击与控制)是否已进入硬直、击倒或死亡，再查[局部受击](#局部受击)的选片、权重和模型是否在场 |
-| 近墙枪身反转、换配件后偏离目标 | [武器挂点](../Assets/Code/Animation/Rig/CharacterWeaponMount.cs)提供目标、视线和当前枪长。[武器约束](../Assets/Code/Animation/Rig/WeaponAimConstraint.cs)在躯干转动后重读枪托位置。实际接触查[帧末射击](../Assets/Code/Behavior/README.md#开火与换弹) |
+| 近墙枪身反转、换配件后偏离目标 | 换件后先查 [WeaponView.Bind](../Assets/Code/Inventory/Combat/WeaponView.cs) 是否取到新配件的枪口。[武器挂点](../Assets/Code/Animation/Rig/CharacterWeaponMount.cs)据此计算枪长，[武器约束](../Assets/Code/Animation/Rig/WeaponAimConstraint.cs)在躯干转动后重读枪托位置。实际接触查[帧末射击](../Assets/Code/Behavior/README.md#开火与换弹) |
 
 [Player.AdvancePose](../Assets/Code/Player.cs) 分开读取目标与实速。运动副本从 [MotionSync.Sample](../Assets/Code/Network/MotionSync.cs) 取插值观测，全身接管时改用行为输出的目标。预计停步距离沿用物理固定步的制动规则。
 

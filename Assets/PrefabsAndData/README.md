@@ -1,87 +1,70 @@
 # 预制体与数据
 
-预制体按对象命名，配置按对象与用途命名。类型定义放在 [Code](../Code/README.md)，源素材放在 [Art](../Art/README.md)。改共享配置前，用 `.meta` 中的 GUID 查引用，再看变体与场景覆盖。
+预制体按对象命名，配置按对象与用途命名。共用结构和默认值放在基底，变体与场景只覆盖确有差异的部分。改基底前用 `.meta` 的 GUID 核对引用，既要防止覆盖挡住改动，也要避免把单个场景的调整带给所有实例。
 
 ## 大厅与整备
 
-[大厅场景](../Scenes/Lobby.unity)独立放置[输入系统](UI/InventoryEventSystem.prefab)，由 [LobbyCanvas](../Code/UI/Lobby/LobbyCanvas.cs) 引用[各页面](UI/大厅/)。[车站大厅.asset](UI/车站大厅.asset) 的 `runtime` 指向[角色基底](Characters/角色基底.prefab)，`characters` 登记[战斗模型](#角色配置)的名称和资源路径。存档和房间使用角色下标，新增角色放在列表末尾。
+[大厅](../Scenes/Lobby.unity)常驻，统一持有页面、输入系统和角色目录。战场与背包预览都沿用档案选择。
 
-- **按钮错位**　[主菜单](UI/大厅/主菜单.prefab)的 `TitleMenu.entries` 依次为开始、联机、设置、退出、创建、加入。逐项核对点击区域 `area`、标签 `label` 和高亮图 `highlighted`。
-- **初始物品不符**　[本地档案](../Code/UI/Lobby/LocalProfile.cs)优先读 `Loadout.json`，再读备份。新档默认选择第 0 个模型，随身装备取角色基底中[角色装备控制器](Inventory/角色装备控制器.prefab)的槽位和容器覆盖。`startingStock` 只填充新档仓库的第一页。
+- [主菜单](UI/大厅/主菜单.prefab)按 `TitleMenu.entries` 对应操作，调整按钮时同步核对点击区域、标签和高亮图。
+- 存档和房间以[角色目录](UI/车站大厅.asset)下标识别角色。新角色在末尾追加，重排前须处理已有编号。新档默认选首项。
+- [角色基底](Characters/角色基底.prefab)提供初始穿戴。[装备控制器](Inventory/角色装备控制器.prefab)的普通槽使用 `initialItem`，储物槽有容器才可配内装。`startingStock` 只填新档仓库第一页。[已有档案](../../Docs/Inventory.md#存档与出战)中的空槽是有效状态，不能按初始配置补发。
 
 ## 背包界面
 
-打开[背包UI管理器](UI/背包UI管理器.prefab)调整共用三栏，参考分辨率为 1920 × 1080。大厅和战场的差异分别在[角色整备](UI/大厅/角色整备.prefab)和[战斗界面](UI/战斗界面.prefab)的嵌套实例上调整。
+[三栏背包](UI/背包UI管理器.prefab)共用布局、格线和拖放规则。[角色整备](UI/大厅/角色整备.prefab)与[战斗界面](UI/战斗界面.prefab)在各自嵌套实例上控制预览、装饰和页签差异。布局和样式由预制体决定，运行时按窗口来源和库存状态刷新。
 
-| 要改什么 | 修改位置与生效条件 |
-| --- | --- |
-| 角色和装备 | 大厅只复用装备槽。战斗背包在[背包UI管理器](UI/背包UI管理器.prefab)绑定[展示台](UI/角色展示台.prefab)和待机片段，在[角色展示](UI/角色展示.prefab)调整画面、阴影和生命条。六个装备槽共用[通用物品槽UI](UI/通用物品槽UI.prefab) |
-| 标题和格距 | [背包](UI/背包.prefab)的 [ContainerUI](../Code/Inventory/LoadoutTemplate/Presentation/ContainerUI.cs) 管理标题、容量和本体槽。随身和落地容器内格用 `cellSize`（68 × 68），地面散物、仓库等 `ContainerKind.None` 格用 `externalCellSize`（边长 96）。格间距 `spacing` 为 1，均按画布单位计 |
-| 边框和反馈 | `ContainerUI → Grid View` 调整外线、内线宽度，默认 2 和 1.5。格线颜色在 `ItemLayer → LoadoutFrame`，底色与放置反馈在[单元格](UI/单元格.prefab)。[物品UI](UI/物品UI.prefab) 单独控制物品整框、名称和数量 |
-| 提示和页签 | [物品信息](UI/物品信息.prefab) 显示悬浮详情和操作结果。[LoadoutLeftTabsUI](../Code/Inventory/LoadoutTemplate/Presentation/LoadoutLeftTabsUI.cs) 控制页签。改键时核对[战斗提示](UI/战斗标识与操作提示.prefab)和 `Workshop` 的整备提示 |
+- **格距跟随容器类型。** 包落地后内格仍用随身格距。地面散物和仓库用外部格距。拖放按指针所在容器换算落点，预览和提交须对准同一格。
+- **物品与网格共用左上原点。** `ItemLayer` 直接挂在 `gridRoot` 下，格子根节点关闭自动布局。格线贴合有效格，跨格物品只显示完整外框。格线、拖动残影和浮窗不截获指针事件。
+- **多分区显示一致。** [右栏](../Code/Inventory/LoadoutTemplate/Presentation/LootContainerListUI.cs)首个分区复用现有视图，后续分区从模板创建。改公用样式时同时核对首个分区和追加分区。
 
-**改容量**　`LoadoutFrame.previewGrid` 只画编辑器示例。运行时标题显示已占格数与有效格总数。在[角色装备控制器](Inventory/角色装备控制器.prefab)的 `BackpackContainerController` 上选 `layoutMode`，矩形用 `gridSize`，异形用 `validCells`，最多 5 列。地面散物行数见 [LootSource](../Code/Inventory/LoadoutTemplate/LootSource.cs)，仓库页数和行数见 [LoadoutKit](../Code/Inventory/LoadoutTemplate/LoadoutKit.cs)。改容器形状或仓库容量前先查[旧档兼容](../../Docs/Inventory.md#存档与出战)。
+### 容器容量
 
-**改层级**　`ItemLayer` 直接挂在 `gridRoot` 下，共用左上原点。格子根节点关闭自动布局，格线、拖动残影和浮窗关闭射线检测。[右栏列表](../Code/Inventory/LoadoutTemplate/Presentation/LootContainerListUI.cs)复用 `firstView`，追加分区从 `containerPrefab` 实例化。
+[容器定义](Inventory/Definitions/Backpack.asset)的有效格决定内部容量，`size` 决定本体占地。编辑器示例和界面格距都不改变容量。矩形用 `gridSize`，异形用 `validCells`，坐标须唯一，列限 0～4。
 
-**整备**　角色整备的预制体覆盖控制战斗装饰、角色预览和页签的显隐。[Workshop](../Code/UI/Lobby/Workshop.cs) 在 `Awake` 中用 `ConfigureLobby` 绑定窗口地址和仓库标题，进入页面时启用窗口，右栏显示当前仓库页。存取规则见[背包交互](../../Docs/Inventory.md#背包交互)。
+缩格或改形前核对[旧档](../../Docs/Inventory.md#旧档兼容)物品占用的每一格。即使总格数不变，移掉跨格物品覆盖的一格也会使原布局失效。地面散物和仓库有独立的网格，修改仓库页数还要保留旧页顺序的读取方式。
 
 ## 武器构建
 
-[角色整备](UI/大厅/角色整备.prefab)的 `Workshop.buildButton` 绑定入口按钮，`gunsmithPrefab` 指向[武器构建](UI/大厅/武器构建.prefab)。在构建预制体上调整模型视口、卡片模板、引线和属性面板。试装与应用规则见[武器构建流程](../../Docs/Inventory.md#武器构建)。
+让装配规则、模型挂点和[改装界面](UI/大厅/武器构建.prefab)沿用同一套槽位标识。父件清单决定允许安装的类型，父模型用相同的 `slotId` 绑定挂点。瞄具槽属于镜座，卸下镜座时瞄具应随父件一起移走。
 
-- **新增槽位**　先在父物品的[清单](Inventory/Manifests/)配置 `slotId` 和允许类型，再在父模型的 [ItemAssemblyModelView](../Code/Inventory/Combat/ItemAssemblyModelView.cs) 上以同名 `slotId` 绑定 `slotMounts` 挂点。枪身提供 `magazine`、`muzzle`、`rail`，[基础镜座](Resources/Weapons/Basic_Optic_Mount.prefab)提供 `optic`。装上镜座才会出现瞄具槽。
-- **卡片与引线**　`GunsmithView.slots.styles` 按槽名配置图标、锚点、引线颜色和卡片偏移。样式缺失时使用默认值。模型或挂点缺失先查[手持模型](#物品与手持模型)，再核对父件上的挂点和配件模型。
+卡片和引线通过 `GunsmithView.slots.styles` 按槽名取样式，缺样式可用默认值。缺少槽位或挂点要修正父件绑定，调整引线不能补齐装配关系。[试装和应用](../../Docs/Inventory.md#武器构建)遵守库存的版本和提交规则。
 
 ## 战场装配
 
-[大厅](../Scenes/Lobby.unity)的 [MatchSession](../Code/Match/MatchSession.cs) 通过 `lobby` 取得角色基底和模型目录。单机及需要 AI 的联机主机还通过 `enemyPrefab` 引用[敌人](Characters/Enemy.prefab)的输入组件。编辑器直接从战场启动也沿用档案选择。
+地图提供[出生点、撤离点、物资和本机视图](../Code/Match/Battlefield.cs)，角色基底和模型目录由大厅提供。撤离点与物资标记按数组下标同步，变更顺序须同步更新两端地图。
 
-在地图根节点的 [Battlefield](../Code/Match/Battlefield.cs) 上检查以下引用。
+- **出生点**　单机和主机须有主出生点。合作队友在附近选位，敌对玩家先从敌对锚点及外围选择远离存活者的空位，无解再回主出生点附近。补入者在库存确认后选点，重连者沿用原角色。
+- **敌人**　只有生成 AI 的一端依赖敌人模板与出生点。单机、合作及混合模式主机须有有效模板，每个出生点须有起点。纯对抗和客机跳过这两项校验。
+- **物资**　每条独立决定生成概率，使用[已登记的定义](#物品与手持模型)。枪械预装弹匣须兼容且有弹，首发从弹匣取出上膛。容器单件投放，排除口袋和保险箱。
+- **本机视图**　镜头和[战斗界面](UI/战斗界面.prefab)绑定本图实例。准星与枪口受阻提示跟随镜头。战斗界面须启用，背包、预览、生命、武器或撤离提示绑定不全会阻止打开本机视图。
 
-| 字段 | 装配方式 |
-| --- | --- |
-| `playerSpawn`、`rivalSpawns` | 单机和房主使用主出生点，合作队友在附近选位。对战和混合模式的对手优先在敌对锚点及外围找远离存活者的空位，无解再回主出生点附近。补入者确认库存后选点，重连沿用原角色 |
-| `enemySpawns` | 每项的 `origin` 指定出生位姿，`patrolPoints` 按巡逻顺序排列。纯对抗可留空数组，不生成 AI，但主机初始化仍会检查已有条目的 `origin`，缺失会阻止载入 |
-| `duration`、`exits` | 局时按秒配置，训练场 600 秒，工厂 900 秒。至少配置一个[撤离点](../Code/Match/RaidState.cs)，每项的半径和等待时间都须为正。用世界坐标标记脚下位置，垂直距离须小于 1.8 米 |
-| `loot` | 每个[物资点](../Code/Inventory/InventoryGround.cs)填世界坐标、名称与条目。每条指定已登记的物品定义、数量和独立生成概率。枪械可填兼容弹匣。容器每件单独投放，不能投放口袋或保险箱。生成规则见 [MapLoot](../Code/Inventory/LoadoutTemplate/MapLoot.cs) |
-| `cameraRig` | 指向本图[战斗镜头](战斗镜头.prefab)实例中 `Camera Target` 上的 `ShoulderCameraRig`。主相机、虚拟相机、准星和渐隐 Shader 随预制体配置，见[镜头调参](../../Docs/Camera.md#调整镜头) |
-| `battleUI` | 指向本图[战斗界面](UI/战斗界面.prefab)的 [BattleUI](../Code/UI/BattleUI.cs)，由它绑定生命与武器 HUD、背包、角色预览和健康面板。准星与枪口受阻标志由战斗镜头管理 |
+### 远距巡逻
 
-**远距巡逻。** 要让存活的敌人[进入休眠](../../Docs/LocalLoading.md#巡逻与休眠)，敌人模板的 `inputPipelines` 只配一个 `EnemyInputPipeline`。检查起点脚下支撑和胶囊空间。有路点且步速大于零时，起点与各路点要能在 0.45 米内采到 NavMesh，整条路线可达且通畅。[路线校验](../Code/Input/PatrolJourney.cs)失败时保留活动实例。无路点或步速为零时可原地等待。
+[休眠](../../Docs/LocalLoading.md#巡逻与休眠)依赖可恢复的路线。敌人模板只接一个 `EnemyInputPipeline`，起点须有支撑和胶囊净空。无路点或步速为零时可原地等待。移动巡逻时起点和各路点须在 0.45 米内采到 NavMesh，全程可达且通畅。[路线校验](../Code/Input/PatrolJourney.cs)失败时保留活动实例，避免越过障碍。
 
-**撤离点配置。** `opensAfter` 是开局至首次开放的秒数，`wait` 是连续停留时间，`capacity` 是每批名额，0 表示不限人数。`interval` 从本批发车起算。设置名额、间隔或公共凭证都会启用批次。`pass` 可选无凭证、个人或公共。公共凭证另用 `boarding` 设置交票后的上车时间。凭证查[定义](Inventory/Definitions/ExtractionPass.asset)和[清单](Inventory/Manifests/撤离凭证.asset)，实际班次见[训练场示例](../../Docs/Project.md#搜索与撤离)。
+### 撤离点配置
 
-**本机装配。** 检查 `BattleUI` 已启用，除生命、武器、背包、预览和健康面板外，[raid](../Code/UI/RaidHud.cs) 的 `root`、`action`、`clock`、`routes`、`hint`、`marker` 也须绑定。缺项会阻止本机视图打开。两端按场景数组下标对应撤离点和物资标记，修改顺序时同步更新地图。
+每张地图至少有一个[撤离点](../Code/Match/RaidState.cs)，半径和连续停留时间须为正。判定使用脚下世界坐标，垂直距离须小于 1.8 米。
 
-[ActorVisibility](../Code/Match/ActorVisibility.cs) 同步装配本人模型，异步加载视距内的其他模型。载入期间使用[轮廓材质](Characters/载入轮廓.mat)，存活角色首次提交动画后才一起切换外形和受击区。
+名额或间隔大于零，或使用公共凭证时，启用批次。名额为零只表示人数不限。首次开放从开局起算，间隔从上批发车起算，公共凭证的上车时间从交票起算。按[候补和截止规则](../../Docs/Project.md#搜索与撤离)，局时归零只保留已获名额且正在倒计时的玩家。
 
 ## 角色配置
 
-- **逻辑模板**　玩家和客机副本使用[角色基底](Characters/角色基底.prefab)。单机和主机的 AI 使用基底变体[敌人](Characters/Enemy.prefab)，替换输入组件和 `inputPipelines[0]`。两种模板都不挂模型。`Player.Configure` 从[战场角色记录](../Code/Match/BattleActor.cs)接入阵营和生命数据。
-- **战斗模型**　[默认角色](Resources/Characters/player.prefab)和[照小兔](Resources/Characters/player_照小兔.prefab)的根节点挂 [ActorModel](../Code/Models/ActorModel.cs)，各自绑定骨骼、[战斗 Rig](Characters/战斗Rig.prefab)、受击区和布娃娃。登记到大厅时，`resource` 填相对 `Resources` 的无扩展名路径，如 `Characters/player`。名称须与外观的 `DisplayName` 一致。
-- **纯外观**　[外观预制体](Characters/外观/)保留 Animator 和角色装饰，在战斗模型的嵌套实例上配置控制器、Rig 和碰撞体。[装配检查](../Code/Animation/Editor/CharacterPrefabBindings.cs)从嵌套实例更新 `ActorModel.Appearance`。[背包预览](../Code/UI/LoadoutCharacterPreview.cs)通过 `Player.Appearance` 取已入场角色的纯外观，名称、取景和持枪偏移在 [CharacterAppearance](../Code/Models/CharacterAppearance.cs) 上调。
-
-| 要改什么 | 配置入口 |
-| --- | --- |
-| 输入来源 | 在角色根节点挂载输入组件，按采集顺序填入 `Player.inputPipelines`。基底上的玩家输入绑定 [PlayerActions](../Code/Input/PlayerActions.inputactions)。改动数组后核对敌人变体的槽位和引用，见[替换规则](../Code/Behavior/README.md#输入源接入与替换) |
-| 刚体速度、加速、制动和转向 | 在角色基底的 [Player](../Code/Player.cs) 上修改，再检查敌人变体的覆盖 |
-| 走跑参考速度、弧线跑转速与倒地时序 | 角色基底与两款战斗模型的 `gaitSettings` 共用 [PlayerAnimations.asset](Characters/PlayerAnimations.asset)。换标定时核对两端，角色未加载模型时也要推进倒地和起身 |
-| 状态、片段、混合树 | 共用 [player.controller](Characters/player.controller) |
-| 生命、部位容量、伤害倍率和受击门槛 | 共用 [CharacterCombatStats.asset](Characters/CharacterCombatStats.asset) |
+- **逻辑模板能脱离模型运行。** 玩家和客机副本用[角色基底](Characters/角色基底.prefab)，主机和单机 AI 用替换输入源的[敌人变体](Characters/Enemy.prefab)，均不挂模型。改输入数组后核对变体引用和采集顺序。共用移动和[伤害规则](Characters/CharacterCombatStats.asset)在基底与共享配置维护。
+- **战斗模型负责骨骼和战斗绑定。** 根节点的 `ActorModel` 绑定骨骼、[战斗 Rig](Characters/战斗Rig.prefab)、受击区和布娃娃。大厅登记相对 `Resources` 的无扩展名路径，角色名须与外观 `DisplayName` 一致。
+- **纯外观能独立预览。** [外观预制体](Characters/外观/)保留 Animator 和装饰。控制器、Rig 和碰撞体配在战斗模型的嵌套实例上，避免背包预览引入战斗组件。[装配检查](../Code/Animation/Editor/CharacterPrefabBindings.cs)从嵌套实例更新 `ActorModel.Appearance`。
 
 ## 动画标定与绑定
 
-[绑定工具](../Code/Animation/Editor/CharacterControllerBindings.cs)随相关资源导入校验战斗模型和大厅目录。也可在 `ActorModel` 组件菜单选择「更新动画状态与步态」。同一份标定只能对应一个控制器。进入 Play Mode 和构建时还会检查场景覆盖，校验失败会阻止运行或构建。
+角色无模型时仍要推进倒地和起身。基底与战斗模型共用[步态标定](Characters/PlayerAnimations.asset)，每份标定只对应一个控制器。[绑定检查](../Code/Animation/Editor/CharacterControllerBindings.cs)在导入时核对[控制器约定](../../Docs/Animation.md#当前控制器约定)，进入 Play Mode 和构建时还会核对场景覆盖。必需项校验失败保留原标定并阻止运行或构建。
 
-- **战斗 Rig**　`RigBuilder` 依次启用 `Foot Grounding`、`Upper Body Offset`、`Weapon and Hands`、`Legs and Feet`。脚底探测使用的移动胶囊由角色装配时绑定。武器挂点放在 `spine_05` 下，避开锁骨、颈和头的子树，先求瞄准再求双臂 IK。
-- **受击绑定**　使用[局部受击](../../Docs/Animation.md#局部受击)时，`rigPose.torsoBend` 绑定 `Upper Body Offset/Torso` 的 `OverrideTransform`。约束目标为 `root/pelvis/spine_01`，空间用 `Pivot`，来源留空，位置权重为零。单改[受击片段](../Art/README.md#制作局部受击片段)或遮罩只校验局部层，缺片只跳过对应反馈。
-- **共享标定**　[FootTrackBaker](../Code/Animation/Editor/FootTrackBaker.cs) 按 [CharacterMotion](../Code/Animation/CharacterMotion.cs) 编号保存双脚承重和相对位置，按片段依赖更新。重排编号时同步迁移轨迹。[InjuryTrackBaker](../Code/Animation/Editor/InjuryTrackBaker.cs) 合并同组模型的倒地与起身采样，只保存需要修正的部位轨迹。
-- **绑定失败**　先查[控制器布局](../../Docs/Animation.md#当前控制器约定)、必需状态、支撑通道和速度标定。必需项失败保留原标定。单个跑停或掉头槽缺片时先用其他有效候选，全缺才回到普通步态。
+- 战斗 Rig 依次求脚底支撑、上身偏移、武器与双手、腿脚。武器挂点放在 `spine_05` 下，避开锁骨、颈和头的子树，先求瞄准再求双臂 IK。
+- [局部受击](../../Docs/Animation.md#局部受击)的躯干约束用 `Pivot` 旋转 `root/pelvis/spine_01`，来源留空，位置权重为零。只改局部受击片段或遮罩时校验局部层，缺少可选片段只跳过对应反馈。跑停或掉头缺片先用有效候选，全缺才回普通步态。
+- 重排 `CharacterMotion` 编号时同步迁移双脚承重和位置轨迹。倒地与起身的修正轨迹合并同组模型采样，调整一个模型后也要核对共享标定的其他模型。
 
 ## 物品与手持模型
 
-- **显示与占格**　[Definitions](Inventory/Definitions/) 配置名称、[图标](../Art/README.md#背包素材)和装备类型，[SlotRules](Inventory/SlotRules/) 控制可放位置。[创建物品](../Code/Inventory/LoadoutTemplate/LoadoutItemDefinition.cs)时，有运行时实例就按[装配结果](../Code/Inventory/Items/ItemAssemblySizeCalculator.cs)取尺寸，否则用定义的 `size`。
-- **恢复与登记**　[恢复物品](../Code/Inventory/LoadoutTemplate/LoadoutReplicaItems.cs)时，`definitionId` 须能从初始槽位、容器本体与内容或 `runtimeItemDefinitions` 查到。留空时用资产名，改名前须保留[旧档使用的编号](../../Docs/Inventory.md#存档与出战)。[清单](Inventory/Manifests/)定义运行时片段，按类型恢复时还须用完整类型标签在[物品清单目录](Inventory/物品清单目录.asset)登记。
-- **手持与改装预览**　[ResolveGrips](../Code/Inventory/CharacterEquipment.cs) 依次查物品显示数据的 `HeldModel`、清单的 `HeldModel` 和装备片段的 `EquipModel`。[MetalRifle](Inventory/Definitions/MetalRifle.asset) 与 [AK47](Inventory/Definitions/AK47.asset) 共用[金属步枪清单](Inventory/Manifests/金属步枪_写实.asset)。前者沿用[清单模型](Resources/Weapons/Weapon_Rifle_Real_Metal_Held.prefab)，后者在定义的 `heldModel.path` 填 `Weapons/AK47`，指向 [AK47 模型](Resources/Weapons/AK47.prefab)。
-- **预览缺失**　[展示台](../Code/UI/Lobby/GunsmithStage.cs)读取枪械根节点的 `WeaponGrips`，检查 `AimAxis`、`ShotView` 和 `ShotView` 同节点的 `ItemAssemblyModelView`。配件优先取自身模型，缺省时取父槽的 `fallbackModel`。AK47 和金属步枪的弹匣分别绑定[AK47 弹匣](Resources/Weapons/AK47_Magazine.prefab)和[步枪弹匣](Resources/Weapons/Rifle_30_Magazine.prefab)。
+- **编号稳定，类型允许多种外观。** `definitionId` 在[物品定义目录](Inventory/物品定义目录.asset)内唯一。留空时用资产名，改名前先保留[旧档编号](../../Docs/Inventory.md#旧档兼容)。改装和退件按类型取默认定义，`assemblyDefinitions` 每种类型限一个，容器及其他外观放入 `otherDefinitions`。
+- **定义和清单一致。** 引用的清单须按完整类型标签登记到[物品清单目录](Inventory/物品清单目录.asset)。有运行时实例按装配结果取尺寸，否则用定义的 `size`。储物容器单件创建，不挂运行时清单。空槽也受容器类别和[标签规则](Inventory/SlotRules/)约束。
+- **手持与预览共用模型规则。** [选取模型](../Code/Inventory/CharacterEquipment.cs)依次用显示定义、清单和装备片段。只换外观时由显示定义覆盖，避免改动共用清单的其他枪。改装预览要求枪械根节点有 `WeaponGrips`，配置 `AimAxis` 与 `ShotView`，后者同节点绑定 `ItemAssemblyModelView`。配件缺少自身模型才取父槽的备用模型。

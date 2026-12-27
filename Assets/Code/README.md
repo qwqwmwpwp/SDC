@@ -1,44 +1,50 @@
-# 代码目录
+# SDC 代码与架构规范
 
-按功能归档。跨模块排查从[项目概览](../../Docs/Project.md)进入，配置实例见[预制体与数据](../PrefabsAndData/README.md)。
+## 职责与依赖
 
-| 改动 | 入口 |
-| --- | --- |
-| 大厅、房间、切图与同步 | [UI/Lobby](UI/Lobby/) 组织页面，[Match](Match/) 负责对局与战场装配，[Network](Network/) 管理连接、房间和同步 |
-| 搜索、撤离与结算 | [InventoryGround](Inventory/InventoryGround.cs) 管物资来源，[ExtractionQueue](Match/ExtractionQueue.cs) 管名额和凭证，[BattleRound](Match/BattleRound.cs) 判定个人结果。[联机传输](Network/OnlineSession.Raid.cs)和[本机结算页](Match/MatchSession.Raid.cs)读取同一份战果 |
-| [局部加载](../../Docs/LocalLoading.md) | [BattleWorld](Match/BattleWorld.cs) 调度 AI 和实例，[ActorInterest](Network/ActorInterest.cs) 管理各席位的订阅，[BattleClient](Match/BattleClient.cs) 管理本机视图 |
-| 角色与输入 | [Player](Player.cs) 装配并调度角色，接入新功能先看[角色模块协作](#角色模块协作)和[输入源接入与替换](Behavior/README.md#输入源接入与替换) |
-| 战斗镜头与准星 | [镜头调参](../../Docs/Camera.md#调整镜头)与[命中反馈](../../Docs/Camera.md#准星与命中反馈)分开排查。枪管阻挡和伤害复核见[开火与换弹](Behavior/README.md#开火与换弹) |
-| 行为与物理 | [Behavior](Behavior/README.md) 决定身体占用和运动目标，[Physics](Physics/) 处理刚体、支撑、弹道及布娃娃 |
-| 受击与死亡 | [受击与控制](Behavior/README.md#受击与控制)决定操作能否继续，[局部受击](../../Docs/Animation.md#局部受击)负责肩颈选片与躯干响应。击倒、起身与死亡走全身动作 |
-| 动画与模型 | [CharacterAnimation](Animation/CharacterAnimation.cs) 组合动作，[AnimationPlayback](Animation/Playback/AnimationPlayback.cs) 统一写入 Animator，[ActorModel](Models/ActorModel.cs) 绑定骨骼、武器挂点与布娃娃 |
-| 库存与显示 | [Inventory](Inventory/) 管理装备和事务，[UI](UI/) 管理预览和 HUD。按任务查[存档与出战](../../Docs/Inventory.md#存档与出战)、[背包交互](../../Docs/Inventory.md#背包交互)或[武器构建](../../Docs/Inventory.md#武器构建) |
-| 公共能力 | [Foundation/Events](Foundation/Events/) 提供事件总线，[Foundation/Tags](Foundation/Tags/) 提供游戏标签 |
+**先找谁决定结果。** 从输入追到状态写入。入口负责把各自的数据转成操作意图，共用规则在执行处维护。预览或预测需要相同判断时，复用判定逻辑，执行时用最新状态复核。
+
+**封装完整操作。** 多个调用方都要按固定顺序校验、修改和清理时，把这些步骤收回负责该操作的模块。跨模块时由掌握流程的模块安排先后，各参与方保留自己的规则。例如[个人结算](../../Docs/Decisions.md#事件与数据归属)由战局决定结果，库存负责物品去向，结算页关闭不影响战果。
+
+**控制依赖方向。** 界面和网络可以调用业务规则。业务规则只接收必要的数据或能力，避免反向依赖具体页面、连接或模型。固定依赖在装配时传入，可替换的来源由所属模块管理。出现双向调用时，先看能否归并同一职责或把顺序交给流程的组织者。
+
+**明确生效和失败的界线。** 调用方要能区分已受理与已生效，知道何时可读结果、失败后能否重试。一次库存转移被拒，来源和目标保持原状。物品已转移而通知失败时，按已提交状态恢复显示。重发通知前还要确认接收方能处理重复消息。
 
 ## 角色模块协作
 
-- **安排执行时机。** 需要同帧交接的逻辑由 `Player` 按[角色时序](Behavior/README.md#从申请到执行)调用。子模块由所属模块组织。独立回调要说明所读结果何时可用，例如武器 HUD 在角色扣弹后刷新。
-- **确定数据归属。** 每份状态由一处维护。AI 的目标记忆和点射计数留在输入源内，换枪后仍有效的射速冷却由[装备模块](Inventory/CharacterEquipment.cs)按物品身份保留。固定依赖在装配时传入，需要替换的来源由所属模块提供查找和切换。
-- **按存续时间放置状态。** 跨 AI 休眠仍需使用的数据放入[战场记录](Match/BattleActor.cs)或[本局库存](Inventory/BattleInventory.cs)。未完成的操作要能阻止回收。只在实例存活时持有行为计划，使用时再取当前武器挂点，避免引用已卸载的骨骼。
-- **分开读取与执行。** AI 和武器 HUD 通过 `Player.Combat.Status` 获取[当次读数](Behavior/CharacterCombatStatus.cs)，用完即弃。执行开火、换弹和撤销时走[战斗入口](Behavior/CharacterCombat.cs)复核，不缓存攻击行为或用上次读数代替授权。预测被拒时即使没有库存提交通知，HUD 也要能恢复余弹。
+- **时序**　单个角色内部由 [Player](Player.cs) 按依赖顺序协调，子模块由所属模块组织。跨角色的判断须等依赖的结果就绪。例如[下一轮规划](Behavior/README.md#从申请到执行)要等所有角色完成帧末提交，避免漏掉同帧射击。独立回调也要明确所读结果何时可用。
+- **状态**　用替换、卸载和重入判断归属。AI 的目标记忆和点射计数留在输入源内，换枪仍有效的射速冷却按物品保留，跨[休眠](../../Docs/LocalLoading.md#巡逻与休眠)的数据交给战场记录或本局库存。未完成且无法恢复的操作须阻止回收。模型可能卸载，武器挂点用时再取。
+- **读取与执行**　AI 和 HUD 按需读 [Player.Combat.Status](Behavior/CharacterCombatStatus.cs)，读数只代表当时状态。开火、换弹和撤销由[战斗模块](Behavior/CharacterCombat.cs)复核。预测被拒即使没有库存提交，HUD 也要恢复余弹。
 
 ## 跨系统事件
 
-[EventBus](Foundation/Events/EventBus.cs) 在本机主线程同步派发。业务模块定义频道和载荷，按需引用 [SDC.Events](Foundation/Events/SDC.Events.asmdef)。模块内部计算直接调用，跨端传输交给网络层。
+按协作关系选择通信方式。持有明确执行方、需要立即得到结果时优先直接调用。独立模块按来源接收请求或监听变化时用[本机事件](Foundation/Events/EventBus.cs)。跨端传输由网络层负责，业务模块定义频道和载荷，按需引用 [SDC.Events](Foundation/Events/SDC.Events.asmdef)。
 
-- **命令与通知**　`SubscribeExclusive` 限定同一频道和来源只有一个命令执行者。无参通知用 `Subscribe`，有参通知用 `Subscribe<T>`，载荷类型与发布端一致。
-- **按引用匹配来源**　[背包频道](Inventory/LoadoutTemplate/LoadoutChannels.cs)按角色或窗口地址投递开关与状态，按开窗会话投递操作与回执，按角色库存实例发布 `Committed`。副本同步也会触发 `Committed`，避免重复执行交易。
-- **先订阅再发布**　本机请求可能同步完成。先登记请求号并监听回执，回调后复核会话，操作结束或窗口停用时释放订阅。
+- **命令有明确执行者。** `SubscribeExclusive` 限定同一频道和来源只有一个命令执行者。通知用 `Subscribe` 或 `Subscribe<T>`，载荷类型与发布端一致。
+- **通知只说明已发生的变化。** [背包频道](Inventory/LoadoutTemplate/LoadoutChannels.cs)按引用匹配来源。开关与状态用角色或窗口地址，操作与回执用开窗会话，`Committed` 用库存实例。副本同步也会触发 `Committed`，请求结果按[原会话和请求号](../../Docs/Inventory.md#提交与回执)确认。
+- **先订阅再发布。** 本机事件在主线程同步派发。发布前登记请求号并监听回执，回调可能切换会话，返回后复核，操作结束或窗口停用时释放订阅。
+
+## 库存操作
+
+[角色组件](Inventory/LoadoutTemplate/RoleLoadoutController.cs)负责模板和绑定，业务逻辑读写当前 [RoleInventory](Inventory/LoadoutTemplate/RoleInventory.cs)。结算或领取待领物品可能替换大厅库存，绑定窗口前取最新实例。AI 唤醒则接回原库存。
+
+**共用提交规则，按操作范围准备变更。** [提交协调器](Inventory/LoadoutTemplate/LoadoutCommitCoordinator.cs)统一复核版本并安排通知。新增操作时先判断涉及哪些物品、哪些库存必须一起成功。
+
+- 拖放和快捷存取按窗口快照预览，提交时用[同一规则](Inventory/LoadoutTemplate/LoadoutOperations.cs)复核。取空可能切页，通知前须保存请求结果。
+- 补弹、换件和改装在[工作副本](Inventory/LoadoutTemplate/InventoryWorkspace.cs)内处理，只加入本次允许访问的库存。高频扣弹只准备[本发差量](Inventory/LoadoutTemplate/PreparedFirearmShot.cs)。
+- [物品片段](Inventory/Items/ItemFragment.cs)的 `DeepCopy` 返回同类型的独立实例。消耗品与装备的修饰器按配置顺序复制、校验和初始化。增删或重排数值项前核对[旧档下标](../../Docs/Inventory.md#旧档兼容)。
+- 手持、背包预览和改装共用 [WeaponView.Bind](Inventory/Combat/WeaponView.cs)。同一实例按结构版本判断是否重建。切换独立草稿时，即使编号和版本相同也要[逐槽核对装配树](Inventory/Combat/ItemAssemblyModelView.cs)。
 
 ## 编写与精简
 
-- 类型用 PascalCase，可挂载组件与文件同名。类型和方法上方用一句中文说明职责。源码文件接近或超过 500 行时，检查是否混入可独立变化的职责。拆分以减少依赖和重复为准，避免为凑行数增加转发。
-- 编辑器工具放对应功能的 `Editor` 目录。需要挂到运行对象的[回放采样时钟](Animation/AnimationStudyFrameClock.cs)放在目录外，用 `UNITY_EDITOR` 限定。跨目录移动先查 `.asmdef` 的归属和引用方向。
-- 可独立变化的参数分开维护。共享标定在编辑期生成，运行时只维护角色自身状态。缓存要有失效与释放时机。
-- 评估精简效果或统计规模时，以实施前的工作区为基线，计入新增、删除和未跟踪文件。运行时与编辑器源码分开统计，资源和生成数据单列。区分调用次数、内存估算与实测耗时。
+- **复用前检查差异。** 同一项玩法调整应同时生效的地方，共用一份判定。若公共方法要逐个辨认调用方，检查能否将输入转换、结果展示等差异留在各自入口。抽象接口应有实际替换需求或能隔离具体依赖，避免只增加转发。
+- 按功能归档。类型用 PascalCase，可挂载组件与文件同名。类型和方法上方用一句中文说明职责。源码文件接近或超过 500 行时检查是否混入独立职责，拆分以减少依赖和重复为准。
+- 编辑器工具放对应功能的 `Editor` 目录。需挂到运行对象的[回放采样时钟](Animation/AnimationStudyFrameClock.cs)放在目录外，用 `UNITY_EDITOR` 限定。跨目录移动前查 `.asmdef` 的归属和引用方向。
+- 独立变化的参数分开维护。共享标定在编辑期生成，运行时只维护角色自身状态。逐帧工作量要考虑角色数量。缓存须明确何时失效、由谁释放。
+- 量化精简效果时，以改动前的工作区为基线，按相同口径计入新增、删除和未跟踪文件。运行时与编辑器源码分开统计，资源和生成数据单列。区分调用次数、内存估算与实测耗时。
 
 ## 删除与替换
 
-1. **划定范围。** 从入口追到最终写入，查清共用方和退出后仍要保留的状态。删除序列化字段或资源前，按字段名和 GUID 查预制体、变体、场景覆盖及旧档读取，先保留迁移所需数据。
-2. **解除引用后删除。** 先断开调用、订阅和资源绑定，再删除被替代的分支、重复状态及失效配置。删除 Unity 资产时一并移除对应 `.meta`，移动或改名则随资产保留。核对旧入口和残留引用后再接入新实现。
-3. **沿原路径复核。** 检查初始化、运行、退出和再次进入，确认同一结果只由一处写入。例如替换战场调度时，既要移除大厅的旧调用，也要保留没有本地 `BattleWorld` 的客机运动采样。
+1. 从入口追到最终写入，核对共用方和退出后仍需保留的状态。涉及序列化字段或资源时，按字段名和 GUID 查预制体、变体、场景覆盖及旧档读取，保留迁移所需数据。
+2. 先解除调用、订阅和资源绑定，再移除旧分支、重复状态及失效配置。删除资产一并删除 `.meta`，移动或改名则随资产保留。核对残留引用后再接入新实现。
+3. 通过原调用方检查初始化、运行、退出与重入。确认旧路径不再写入，保留的调用方仍能得到原有结果。例如替换战场调度时，移除大厅的旧调用，同时保留没有本地 `BattleWorld` 的客机运动采样。
