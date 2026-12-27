@@ -42,7 +42,7 @@ namespace RPG4.LoadoutTemplate
         public string Chamber;
     }
 
-    public sealed partial class RoleLoadoutController
+    public sealed partial class RoleInventory
     {
         private LoadoutAudience? replicaAudience;
         private IWeaponSelection selectionRequests;
@@ -51,15 +51,8 @@ namespace RPG4.LoadoutTemplate
         public LoadoutSlotId? PendingSelection => selectionRequests?.PendingSelection;
         public bool SelectionPending => PendingSelection.HasValue;
 
-        internal RoleSlotConfiguration RequireSlot(LoadoutSlotId id)
-        {
-            foreach (var config in slots)
-                if (config != null && config.slotId == id && config.rule) return config;
-            throw new InvalidDataException("库存槽位配置不一致。");
-        }
-
         // 本机角色能发出选槽请求，远端角色只需要手持和穿戴外观。
-        public void BindReplica(uint actorId, LoadoutAudience audience, IWeaponSelection requests = null)
+        internal void BindReplica(uint actorId, LoadoutAudience audience, IWeaponSelection requests = null)
         {
             if (initialized || replicaAudience.HasValue) throw new InvalidOperationException("库存身份已绑定。");
             ActorId = actorId;
@@ -75,29 +68,27 @@ namespace RPG4.LoadoutTemplate
             if (visibleOnly)
             {
                 var weapon = CurrentWeaponEndpoint(out selection);
-                if (weapon != null) values.Add(CaptureSlot(selection, weapon, null, true));
+                if (weapon != null) values.Add(CaptureSlot(weapon, true));
                 foreach (var id in Worn)
                 {
                     var body = endpoints[id];
-                    if (body.Item != null) values.Add(CaptureSlot(id, body, null, true));
+                    if (body.Item != null) values.Add(CaptureSlot(body, true));
                 }
             }
             else
             {
-                foreach (var config in slots)
+                foreach (var body in OwnedSlots)
                 {
-                    var body = endpoints[config.slotId];
-                    var grid = config.containerController;
-                    if (commit != null && commit.DetailsComplete && !Contains(commit, body.Id, grid?.Container?.Id))
+                    if (commit != null && commit.DetailsComplete && !Contains(commit, body.Id, body.Storage?.Container?.Id))
                         continue;
-                    values.Add(CaptureSlot(config.slotId, body, grid, false));
+                    values.Add(CaptureSlot(body, false));
                 }
             }
             return new LoadoutReplica
             {
                 Full = visibleOnly || commit == null || !commit.DetailsComplete,
                 Public = visibleOnly, Selection = selection, Revision = CommitCoordinator.Revision,
-                Channel = commit?.Key.Channel ?? LoadoutOperationChannel.System, Slots = values.ToArray()
+                Channel = commit?.Channel ?? LoadoutOperationChannel.System, Slots = values.ToArray()
             };
         }
 
@@ -125,11 +116,10 @@ namespace RPG4.LoadoutTemplate
             return false;
         }
 
-        private static LoadoutSlotValue CaptureSlot(LoadoutSlotId id, LoadoutSlotEndpoint body,
-            IRoleDisplayEndpoint grid, bool visibleOnly) => new LoadoutSlotValue
+        private static LoadoutSlotValue CaptureSlot(LoadoutSlotEndpoint body, bool visibleOnly) => new LoadoutSlotValue
         {
-            Slot = id, Endpoint = body.Id, Revision = body.Revision,
-            GridRevision = grid?.DisplayVersion.revision ?? 0,
+            Slot = body.SlotId, Endpoint = body.Id, Revision = body.Revision,
+            GridRevision = visibleOnly ? 0 : body.Storage?.Revision ?? 0,
             Entry = LoadoutEntryValue.Capture(body.Item, visibleOnly)
         };
 
@@ -140,29 +130,30 @@ namespace RPG4.LoadoutTemplate
                 return false;
             if (update.Revision < replicaRevision || !update.Full && update.Revision == replicaRevision) return true;
             if (!update.Full && (!initialized || update.Revision != replicaRevision + 1)) return false;
-            if (update.Full && !update.Public && update.Slots.Length != slots.Length)
+            if (update.Full && !update.Public && update.Slots.Length != Setup.Slots.Length)
                 throw new InvalidDataException("个人库存快照缺少槽位。");
 
-            var prepared = new List<(RoleSlotConfiguration config, LoadoutSlotValue value, ItemDisplayData item)>(update.Slots.Length);
+            var prepared = new List<(LoadoutSetup.Slot config, LoadoutSlotValue value, InventoryEntry item)>(update.Slots.Length);
+            int seen = 0;
             foreach (var value in update.Slots)
             {
-                var config = RequireSlot(value.Slot);
+                var config = Setup.RequireSlot(value.Slot);
+                int bit = 1 << (int)value.Slot;
+                if ((seen & bit) != 0) throw new InvalidDataException("库存副本含有重复槽位。");
+                seen |= bit;
                 if (update.Public && value.Slot != update.Selection && Array.IndexOf(Worn, value.Slot) < 0)
                     throw new InvalidDataException("库存槽位配置不一致。");
-                prepared.Add((config, value, RestoreEntry(value.Entry)));
+                prepared.Add((config, value, value.Entry.Restore(Catalog)));
             }
             if (update.Public) endpoints.Clear();
             foreach (var (config, value, item) in prepared)
             {
-                if (!endpoints.TryGetValue(config.slotId, out var endpoint) || endpoint.Id != value.Endpoint)
+                if (!endpoints.TryGetValue(config.Id, out var endpoint) || endpoint.Id != value.Endpoint)
                 {
-                    endpoint = new LoadoutSlotEndpoint(value.Endpoint, config.rule, null, () => this && isActiveAndEnabled);
-                    endpoint.AttachRole(this, config.rule);
-                    endpoints[config.slotId] = endpoint;
+                    endpoint = new LoadoutSlotEndpoint(config, value.Endpoint, null, this, update.Public);
+                    endpoints[config.Id] = endpoint;
                 }
-                endpoint.Restore(item, value.Revision);
-                if (!update.Public && config.slotId.HasStorage())
-                    config.containerController.Bind(endpoint, value.GridRevision);
+                endpoint.Restore(item, value.Revision, value.GridRevision);
             }
             selectedWeaponSlot = update.Selection;
             initialized = true;
@@ -202,20 +193,20 @@ namespace RPG4.LoadoutTemplate
                 (count > 0 ? !magazine.Rounds[0].Equals(chamber) : !chamber.IsEmpty)) return false;
             if (count > 0) magazine.RemoveFirst();
             state.ApplyRuntime(delta.Durability, chamber, delta.Sequence);
+            var change = new LoadoutEndpointChange(slot.Id, slot.Revision, delta.SlotRevision);
             slot.AdvanceShotRevision();
-            PublishReplica(delta.Revision, LoadoutOperationChannel.FirearmShot);
+            PublishReplica(delta.Revision, LoadoutOperationChannel.FirearmShot, change);
             return true;
         }
 
         // 副本不执行库存事务，沿用原有提交事件让装备、HUD 和窗口一起观察新版本。
-        private void PublishReplica(long revision, LoadoutOperationChannel channel)
+        private void PublishReplica(long revision, LoadoutOperationChannel channel, LoadoutEndpointChange? shot = null)
         {
-            var key = CreateOperationKey(channel);
-            var before = new LoadoutStateVersion(key.Epoch, replicaRevision, null, 0);
             replicaRevision = revision;
-            var after = new LoadoutStateVersion(key.Epoch, revision, null, 0);
-            PublishRuntimeTransaction(new LoadoutCommitRecord(key, before, after, null,
-                runtimeItemsChanged: true, detailsComplete: false), null);
+            var commit = shot.HasValue
+                ? LoadoutCommitRecord.Shot(shot.Value)
+                : new LoadoutCommitRecord(channel, null, runtimeItemsChanged: true, detailsComplete: false);
+            PublishRuntimeTransaction(commit, null);
         }
     }
 }

@@ -1,6 +1,7 @@
 using SDC.Events;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.EventSystems;
 
 namespace RPG4.LoadoutTemplate
 {
@@ -11,10 +12,15 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private RectTransform dragLayer;
         [SerializeField] private LoadoutPointer pointer;
         private LoadoutWindowUI screen;
-        private bool fromOutside;
-        private LoadoutDragVisual active;
+        private readonly LoadoutDragVisual visual = new();
+        private MonoBehaviour active, pressed;
+        private ContainerDisplaySnapshot pressSource;
+        private int pointerId;
+        private PointerEventData.InputButton button;
+        private bool quick;
         private ContainerDisplaySnapshot source, target;
-        private ItemDisplaySnapshot item, targetItem;
+        private ItemDisplaySnapshot item;
+        private LoadoutDropPlan plan;
         private LoadoutSlotUI highlightedSlot;
         private ContainerUI highlightedGrid;
         private Vector2Int targetOrigin;
@@ -22,13 +28,13 @@ namespace RPG4.LoadoutTemplate
         private EventSubscription receipt;
         private int sequence, pending;
         private double deadline;
-        private bool canDrop, previewed, previewRotation;
+        private bool previewed, previewRotation;
+        internal bool AllowEquipment { get; set; } = true;
         public bool IsDragging => active != null && pending == 0;
         public bool IsWaiting => pending != 0;
         private int cancelled = -1;
         public bool CancelledThisFrame => cancelled == Time.frameCount;
-        private string failureReason;
-        internal RectTransform Layer => dragLayer;
+        internal LoadoutWindowSession Session => session;
         internal ItemDisplaySnapshot DraggedItem => item;
 
         internal void Hover(Component source, ItemDisplaySnapshot value)
@@ -40,91 +46,75 @@ namespace RPG4.LoadoutTemplate
         internal void HidePointer() => pointer?.Clear();
         internal void Point(Vector2 position) => pointer?.Point(position);
 
-        // 仅用已显示的来源快照取得本次拖动的控制权。
-        internal bool Begin(LoadoutDragVisual view, LoadoutWindowSession window, ContainerDisplaySnapshot from, ItemDisplaySnapshot selected)
+        // 按下的位置和快照必须匹配。来源换页或被重绑后，旧指针不能操作新物品。
+        private static ContainerDisplaySnapshot SnapshotOf(MonoBehaviour view) => view switch
         {
-            if (!isActiveAndEnabled || active != null || IsWaiting || window == null || !window.IsActive || from == null || !from.IsReady || selected == null)
-                return false;
+            ItemViewUI cell when cell.Owner && cell.Owner.IsReady => cell.Owner.Snapshot,
+            LoadoutSlotUI slot => slot.Snapshot,
+            _ => null
+        };
+
+        internal void Press(MonoBehaviour view, PointerEventData e)
+        {
+            if (IsDragging || IsWaiting) return;
+            pressed = view;
+            pointerId = e.pointerId;
+            button = e.button;
+            pressSource = SnapshotOf(view);
+            quick = Keyboard.current?.ctrlKey.isPressed == true;
+        }
+
+        internal void Click(MonoBehaviour view, PointerEventData e)
+        {
+            if (e.dragging || pressed != view || pointerId != e.pointerId || button != e.button) return;
+            if (button == PointerEventData.InputButton.Right && pressSource?.IsReady == true &&
+                pressSource == SnapshotOf(view) && DataOf(view) is { IsGun: true } gun)
+                GetComponent<LoadoutWindowUI>()?.InspectWeapon(gun.Id);
+            else if (quick && Keyboard.current?.ctrlKey.isPressed == true) Begin(view, e, true);
+            ClearPress();
+        }
+
+        private static ItemDisplaySnapshot DataOf(MonoBehaviour view) =>
+            view is LoadoutSlotUI slot ? slot.Data : ((ItemViewUI)view).Data;
+
+        private void ClearPress()
+        {
+            pressed = null;
+            pressSource = null;
+        }
+
+        internal void Begin(MonoBehaviour view, PointerEventData e, bool shortcut = false)
+        {
+            if (!isActiveAndEnabled || IsDragging || IsWaiting || view != pressed || pointerId != e.pointerId ||
+                button != e.button || e.button != PointerEventData.InputButton.Left || pressSource?.IsReady != true || pressSource != SnapshotOf(view)) return;
+            var window = view is LoadoutSlotUI slot ? slot.Session : ((ItemViewUI)view).Owner.Session;
+            var selected = DataOf(view);
+            if (selected == null || window?.IsActive != true) return;
             if (!screen) screen = GetComponent<LoadoutWindowUI>();
-            fromOutside = screen && screen.IsExternal(view.Source);
+            if (!screen || !screen.IsOpen) return;
+
             HidePointer();
             active = view;
             session = window;
-            source = from;
+            source = pressSource;
+            ClearPress();
             item = selected;
-            failureReason = null;
-            return true;
-        }
-
-        // 快捷存取复用拖放的会话、校验与回执。只选空位，局内丢弃始终需要主动拖到地面。
-        internal void QuickTransfer(LoadoutDragVisual view, LoadoutWindowSession window, ContainerDisplaySnapshot from,
-            ItemDisplaySnapshot selected, Vector2 position)
-        {
-            if (!Begin(view, window, from, selected)) return;
-            Point(position);
-            if (!screen || !screen.IsOpen) { Finish(); return; }
-            if (!fromOutside && !screen.IsLobby) { Finish("快捷拾取仅用于地面和战利品"); return; }
-            if (!fromOutside && !LoadoutOperations.CanEnterWarehouse(source.Rules, item.Id, out var failure))
-            { Finish(Describe(failure)); return; }
-            canDrop = FindQuickTarget();
-            if (!canDrop && failureReason == null)
-                failureReason = !fromOutside ? "本页仓库没有足够的连续空格"
-                    : item.IsContainer ? "没有对应的空容器槽" : "随身空间不足，请整理或手动放置";
-            Submit(view);
-        }
-
-        // 保险箱由玩家手动管理。None 是整备仓库的无本体网格，仅在入库时参与。
-        private static readonly ContainerKind[] QuickStorage =
-            { ContainerKind.Backpack, ContainerKind.ChestRig, ContainerKind.Pocket, ContainerKind.None };
-
-        private bool FindQuickTarget()
-        {
-            var grids = GetComponentsInChildren<ContainerUI>();
-            foreach (var kind in QuickStorage)
-            foreach (var grid in grids)
+            plan = default;
+            if (shortcut)
             {
-                if (!grid.IsReady || !ReferenceEquals(grid.Session, session) || grid.Snapshot.Kind != kind
-                    || screen.IsExternal(grid) == fromOutside) continue;
-                target = grid.Snapshot;
-                if (target.WithdrawalOnly || target.RejectContainers && item.IsContainer) continue;
-                if (FindSpace()) return true;
-                if (item.Size.x == item.Size.y) continue;
-                var original = item;
-                item = original.WithRotation(!original.Rotated);
-                if (FindSpace()) return true;
-                item = original;
+                Point(e.position);
+                plan = window.QuickTransfer(sequence + 1, source, item, AllowEquipment);
+                Submit();
             }
-            if (!fromOutside) return false;
-            // 格子放不下时才考虑空装备槽，绝不替换已装备物品。
-            targetOrigin = Vector2Int.zero;
-            foreach (var slot in GetComponentsInChildren<LoadoutSlotUI>())
-            {
-                if (!slot.isActiveAndEnabled || !ReferenceEquals(slot.Session, session) || screen.IsExternal(slot)
-                    || slot.Snapshot?.IsReady != true || slot.Data != null) continue;
-                target = slot.Snapshot;
-                if (Evaluate(out var failure)) return true;
-                if (failure.Code != LoadoutResultCode.RuleRejected) failureReason = Describe(failure);
-            }
-            return false;
+            else visual.Show(this, dragLayer, view, e);
         }
 
-        private bool FindSpace()
+        internal void Move(MonoBehaviour view, PointerEventData e, bool end = false)
         {
-            foreach (var origin in target.ValidCells)
-            {
-                if (FindTargetItem(target, origin) != null) continue;
-                targetOrigin = origin;
-                if (Evaluate(out var failure)) return true;
-                if (failure.Code == LoadoutResultCode.CapacityExceeded) continue;
-                // 占用、权限和标签限制不会随候选坐标改变。
-                if (failure.Code != LoadoutResultCode.RuleRejected) failureReason = Describe(failure);
-                break;
-            }
-            return false;
+            if (active != view || !IsDragging || e.pointerId != pointerId || e.button != PointerEventData.InputButton.Left) return;
+            visual.Move(e.position);
+            if (end && IsDragging) Submit();
         }
-
-        private bool Evaluate(out LoadoutFailure failure) =>
-            LoadoutOperations.TryEvaluateDetailed(source.Rules, target.Rules, CreateIntent(0), out failure);
 
         private static string Describe(LoadoutFailure failure) => failure.Code switch
         {
@@ -150,36 +140,34 @@ namespace RPG4.LoadoutTemplate
             highlightedGrid = grid;
             target = snapshot;
             targetOrigin = origin;
-            targetItem = null;
-            canDrop = false;
+            plan = default;
             if (target == null || !target.IsReady)
             {
-                failureReason = "没有有效落点。";
                 pointer?.Action("移至可用位置", LoadoutArt.Muted);
                 return;
             }
-            // 整包落地创建独立本体槽，指针下已有的散物不作为交换对象。
-            bool dropContainer = item.IsContainer && target.Rules.IsGroundGrid;
-            if (!dropContainer) targetItem = FindTargetItem(target, origin);
-            canDrop = Evaluate(out var failure);
-            failureReason = canDrop ? null : Describe(failure);
-            if (dropContainer)
+            plan = session.Preview(sequence + 1, source, item, target, origin);
+            Color color = !plan.Allowed ? LoadoutArt.Red : plan.Action == DropAction.Swap ? LoadoutArt.Amber : LoadoutArt.Mint;
+            if (plan.Action != DropAction.DropContainer)
             {
-                pointer?.Action(canDrop ? "松开放下容器" : failureReason, canDrop ? LoadoutArt.Mint : LoadoutArt.Red);
-                return;
+                var preview = new PlacementPreview(plan.Allowed, origin, item.Size);
+                highlightedSlot?.Preview(preview);
+                highlightedGrid?.ShowPlacement(preview, color);
+                highlightedSlot?.Outline(color);
             }
-            var preview = new PlacementPreview(canDrop, origin, item.Size);
-            highlightedSlot?.Preview(preview);
-            bool swap = canDrop && targetItem != null;
-            Color color = !canDrop ? LoadoutArt.Red : swap ? LoadoutArt.Amber : LoadoutArt.Mint;
-            highlightedGrid?.ShowPlacement(preview, color);
-            highlightedSlot?.Outline(color);
-            bool toOutside = screen && screen.IsExternal(slot ? (Component)slot : grid);
-            string verb = swap ? "交换" : fromOutside == toOutside ? "放置"
-                : toOutside ? (screen.IsLobby ? "入库" : "丢弃")
-                : screen.IsLobby ? "取出" : "拾取";
-            pointer?.Action(canDrop ? "松开" + verb : failureReason, color);
+            pointer?.Action(plan.Allowed ? Hint(plan.Action) : Describe(plan.Failure), color);
         }
+
+        private static string Hint(DropAction action) => action switch
+        {
+            DropAction.Swap => "松开交换",
+            DropAction.DropContainer => "松开放下容器",
+            DropAction.PickUp => "松开拾取",
+            DropAction.Store => "松开入库",
+            DropAction.Withdraw => "松开取出",
+            DropAction.Discard => "松开丢弃",
+            _ => "松开放置"
+        };
 
         // 清除上一个槽位或容器的落点反馈。
         private void ClearHighlight()
@@ -201,22 +189,26 @@ namespace RPG4.LoadoutTemplate
             if (IsDragging && Keyboard.current?.rKey.wasPressedThisFrame == true)
             {
                 item = item.WithRotation(!item.Rotated);
-                active.Rotate(item);
+                visual.Rotate(item);
             }
-            if (IsDragging) active.ScrollAtEdge(screen);
+            if (IsDragging) visual.ScrollAtEdge(screen);
         }
 
         // 鼠标松开后先占用操作编号，再发送唯一一次库存意图。
-        internal void Submit(LoadoutDragVisual view)
+        private void Submit()
         {
-            if (!ReferenceEquals(view, active) || !IsDragging) return;
-            if (!canDrop || !session.IsActive) { Finish(failureReason); return; }
-            pending = ++sequence;
+            if (!session.IsActive) { Finish(); return; }
+            if (!plan.Allowed)
+            {
+                Finish(target == null && plan.Failure.Code == LoadoutResultCode.Unknown ? "没有有效落点。" : Describe(plan.Failure));
+                return;
+            }
+            pending = sequence = plan.Intent.RequestId;
             pointer?.Action("等待确认…", LoadoutArt.Muted);
             deadline = Time.unscaledTimeAsDouble + 8;
             var bus = EventBus.Global;
             receipt = bus.Subscribe<LoadoutOperationResult>(LoadoutChannels.OperationCompleted, session, this, OnResult);
-            bus.Publish(LoadoutChannels.OperationRequested, session, CreateIntent(pending));
+            bus.Publish(LoadoutChannels.OperationRequested, session, plan.Intent);
         }
 
         // 主机本机可以同步返回，远端等待同一会话和编号的回执。
@@ -229,72 +221,61 @@ namespace RPG4.LoadoutTemplate
         // 权威数据改变拖动的来源或当前目标时，撤回旧版本预览。
         internal void Invalidate(object address)
         {
-            if (IsDragging && address != null && (ReferenceEquals(source.EventSource, address)
-                || ReferenceEquals(target?.EventSource, address))) CancelDrag();
+            if (!active || address == null || !ReferenceEquals(source.EventSource, address) &&
+                !ReferenceEquals(target?.EventSource, address)) return;
+            ReleaseVisual();
         }
 
-        // 主机的状态包可能先于回执移除来源视图。释放图标后继续等待操作结果，不能把成功移动误报为取消。
-        internal void ReleaseVisual(LoadoutDragVisual view)
+        // 先到的库存更新可能移除来源图标。提交后只撤销表现，继续等原会话和请求号的回执。
+        internal void Detach(MonoBehaviour view)
         {
-            if (!ReferenceEquals(view, active)) return;
-            if (!IsWaiting) { CancelDrag(); return; }
+            Leave(view);
+            if (pressed == view) ClearPress();
+            if (active == view) ReleaseVisual();
+        }
+
+        private void ReleaseVisual()
+        {
+            if (IsWaiting) EndVisual();
+            else CancelDrag();
+        }
+
+        private void EndVisual()
+        {
             active = null;
             ClearHighlight();
-            view.Restore();
+            visual.Hide();
         }
 
         // 外部刷新或用户取消时撤销当前拖动。
         public void CancelDrag()
         {
+            ClearPress();
             if (IsDragging || IsWaiting) cancelled = Time.frameCount;
             Finish();
         }
 
-        // 先释放交互，再还原布局，防止还原引发重复提交。
+        // 所有结束路径共用同一次解绑，后到的旧回执不再生效。
         private void Finish(string reason = null)
         {
             if (active == null && !IsWaiting) return;
-            LoadoutDragVisual view = active;
-            active = null;
+            EndVisual();
             pending = 0;
             receipt.Dispose();
             previewed = false;
-            ClearHighlight();
-            item = targetItem = null;
+            item = null;
             source = target = null;
             session = null;
-            canDrop = false;
+            plan = default;
             targetOrigin = default;
-            view?.Restore();
             HidePointer();
             if (!string.IsNullOrEmpty(reason)) pointer?.Action(reason, LoadoutArt.Red, 1.6f);
         }
 
         // 失焦时释放拖动。
         private void OnApplicationFocus(bool focused) { if (!focused) CancelDrag(); }
-        // 停用窗口控件时恢复布局。
+        // 停用窗口控件时收起拖影和提示。
         private void OnDisable() { CancelDrag(); HidePointer(); }
-
-        /// <summary>排除拖动物品自身，在目标槽位或完整占格范围内查找交换对象。</summary>
-        private ItemDisplaySnapshot FindTargetItem(ContainerDisplaySnapshot snapshot, Vector2Int origin)
-        {
-            if (snapshot.IsSlot) return snapshot.Items.Count > 0
-                && !(ReferenceEquals(source.EventSource, snapshot.EventSource) && snapshot.Items[0].Id == item.Id) ? snapshot.Items[0] : null;
-            foreach (ItemDisplaySnapshot candidate in snapshot.Items)
-            {
-                if (ReferenceEquals(source.EventSource, snapshot.EventSource) && candidate.Id == item.Id) continue;
-                if (Overlaps(origin, item.Size, candidate.Origin, candidate.Size)) return candidate;
-            }
-            return null;
-        }
-
-        /// <summary>按当前物品朝向、目标位置和两端版本构造放置意图。</summary>
-        private LoadoutDropIntent CreateIntent(int requestId) => new LoadoutDropIntent(requestId,
-            source.Id, target.Id, item.Id, targetItem?.Id,
-            item.Origin, targetOrigin, targetItem?.Origin ?? Vector2Int.zero, source.Revision, target.Revision, item.Rotated);
-
-        private static bool Overlaps(Vector2Int a, Vector2Int aSize, Vector2Int b, Vector2Int bSize) =>
-            (long)a.x < (long)b.x + bSize.x && (long)b.x < (long)a.x + aSize.x
-            && (long)a.y < (long)b.y + bSize.y && (long)b.y < (long)a.y + aSize.y;
+        private void OnDestroy() => visual.Dispose();
     }
 }

@@ -11,15 +11,15 @@ public sealed class LocalRoleBackpack : MonoBehaviour
     [SerializeField, Min(.1f)] private float interactionDistance = 3f;
     private ILoadoutConnection connection;
     private LocalLoadoutWindow window;
-    public RoleLoadoutController Role => role;
+    public RoleInventory Role => role ? role.Inventory : null;
     internal float InteractionDistance => Mathf.Clamp(interactionDistance, .1f, 20f);
     public bool IsOpen => window?.IsWindowOpen == true;
     public event Action WindowOpened;
 
     // 战场在激活角色前传入本人的库存连接，停用再启用仍沿用同一连接。
-    internal void Bind(RoleLoadoutController owner, ILoadoutConnection inventory)
+    internal void Bind(RoleInventory owner, ILoadoutConnection inventory)
     {
-        if (owner != role) throw new InvalidOperationException("背包和角色装备引用的库存不一致。");
+        if (owner == null || owner != Role) throw new InvalidOperationException("背包和角色装备引用的库存不一致。");
         connection = inventory;
     }
 
@@ -37,10 +37,10 @@ public sealed class LocalRoleBackpack : MonoBehaviour
         {
             if (GetComponentInParent<Player>()) return;
             if (string.IsNullOrWhiteSpace(ownerKey)) { Debug.LogError("独立背包缺少窗口标识。", this); return; }
-            if (!role.InitializeAuthority(0, out string error)) { Debug.LogError(error, this); return; }
+            if (Role == null) role.Attach(0, null, null);
             route = string.Intern(ownerKey);
         }
-        window = new LocalLoadoutWindow(role, route, connection);
+        window = new LocalLoadoutWindow(Role, route, connection);
         window.WindowOpened += OnWindowOpened;
         window.Connect();
     }

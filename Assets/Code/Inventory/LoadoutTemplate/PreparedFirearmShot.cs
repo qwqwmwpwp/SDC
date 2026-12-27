@@ -17,7 +17,7 @@ namespace RPG4.LoadoutTemplate
         internal readonly LoadoutEndpointChange Change;
 
         // 捕获所有提交前需要复核的值，并在写入前生成端点变更详情。
-        private PreparedFirearmShot(LoadoutSlotEndpoint slot, WeaponCombatParameters parameters)
+        private PreparedFirearmShot(LoadoutSlotEndpoint slot, ConsumedRound round)
         {
             this.slot = slot;
             weapon = slot.Item.RuntimeItem;
@@ -28,34 +28,11 @@ namespace RPG4.LoadoutTemplate
             magazineRevision = magazine?.Revision ?? 0;
             durability = state.Durability;
             remainingDurability = durability - state.Definition.DurabilityPerShot;
-            Round = new ConsumedRound(state, parameters);
+            Round = round;
             var rounds = magazine?.MagazineState;
             feedsRound = rounds != null && rounds.RoundCount > 0;
             nextChamber = feedsRound ? rounds.Rounds[0] : default;
-            Change = new LoadoutEndpointChange(slot.Id, slotRevision, slotRevision + 1,
-                CaptureIds(slot.Item));
-        }
-
-        // 沿用装备提交记录的编号顺序，包括装配节点和随身储物内容。
-        private static IEnumerable<string> CaptureIds(ItemDisplayData item)
-        {
-            if (item.Storage != null)
-            {
-                // 带储物的特殊武器沿用快照的环检测和去重；普通枪只读取装配编号。
-                var snapshot = LoadoutRuleItem.Capture(item, new HashSet<BackpackContainerData>());
-                if (!snapshot.StorageValid || !snapshot.RuntimeValid)
-                    throw new System.InvalidOperationException("武器的储物或装配状态无效。");
-                var ids = new List<string>();
-                PreparedLoadoutOperation.AddItemIds(new[] { snapshot }, new HashSet<string>(), ids);
-                foreach (var id in ids) yield return id;
-                yield break;
-            }
-            yield return item.Id;
-            foreach (RuntimeItem child in ItemAssemblyTraversal.Enumerate(item.RuntimeItem, false))
-            {
-                if (!child.ItemId.IsValid) throw new System.InvalidOperationException("配件缺少运行标识。");
-                yield return "runtime/" + child.ItemId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            }
+            Change = new LoadoutEndpointChange(slot.Id, slotRevision, slotRevision + 1);
         }
 
         // 确认手持身份、预占、耐久、膛弹和实际供弹状态均有效。
@@ -70,14 +47,21 @@ namespace RPG4.LoadoutTemplate
             if (catalog == null || !catalog.TryGet(weapon.ItemType, out _) || slot.Rule == null)
             { error = "手持武器缺少清单或装备槽规则。"; return false; }
             if (!slot.Rule.Accepts(slot.Item, out error)) return false;
-            if (LoadoutRuntimeItems.IsReserved(weapon) ||
-                !FirearmAmmoRules.TryGetShotParameters(weapon, catalog, out WeaponCombatParameters parameters))
+            if (slot.IsReserved ||
+                !FirearmAmmoRules.TryPreviewShot(weapon, catalog, 0, out var round))
             { error = "武器被占用、损坏或没有可用弹药。"; return false; }
             var state = weapon.WeaponState;
             var magazine = state.Magazine?.MagazineState;
             if (magazine?.RoundCount > 0 && !FirearmAmmoRules.AcceptsAmmo(state.Definition.AmmoType, magazine.Rounds[0], catalog))
             { error = "下一发弹药与武器不兼容。"; return false; }
-            shot = new PreparedFirearmShot(slot, parameters);
+            // 普通枪的装配身份已在计算本发参数时核查。带储物的武器另验内格和容器环。
+            if (slot.Item.Storage != null)
+            {
+                var snapshot = LoadoutRuleItem.Capture(slot.Item, new HashSet<BackpackContainerData>());
+                if (!snapshot.StorageValid || !snapshot.RuntimeValid)
+                { error = "武器的储物或装配状态无效。"; return false; }
+            }
+            shot = new PreparedFirearmShot(slot, round);
             error = null;
             return true;
         }
@@ -87,7 +71,7 @@ namespace RPG4.LoadoutTemplate
         {
             if (current != slot || !slot.IsAvailable || slot.Revision != slotRevision ||
                 slot.Item?.RuntimeItem != weapon || weapon.Revision != weaponRevision ||
-                LoadoutRuntimeItems.IsReserved(weapon)) return false;
+                slot.IsReserved) return false;
             var state = weapon.WeaponState;
             return state.Magazine == magazine && (magazine?.Revision ?? 0) == magazineRevision &&
                 state.Durability == durability && state.ChamberAmmo.Equals(Round.AmmoItemType) &&

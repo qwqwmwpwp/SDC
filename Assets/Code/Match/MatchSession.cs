@@ -77,7 +77,7 @@ public sealed partial class MatchSession : MonoBehaviour
         active = this;
         var preview = Battlefield.Find(SceneManager.GetActiveScene());
         if (preview) defaultMap = preview.gameObject.scene.name;
-        Profile = new LocalProfile(lobby, transform);
+        Profile = new LocalProfile(lobby);
         panel = new MatchPanel(this, lobbyCanvas);
         lobbyCamera.SetActive(!preview);
         panel.Home();

@@ -3,6 +3,16 @@ using System.Collections.Generic;
 
 namespace RPG4.LoadoutTemplate
 {
+    // 保留资产中的数值，0 曾用于由界面预置格子决定形状。
+    public enum ContainerLayoutMode { Rectangle = 1, Coordinates = 2 }
+    public enum ContainerKind { None = 0, ChestRig = 1, Pocket = 2, Backpack = 3, SafeBox = 4 }
+    // 序列化编号同时用于预制体与已保存的十槽装备数据。
+    public enum LoadoutSlotId
+    {
+        ChestRig = 0, Pocket = 1, Backpack = 2, SafeBox = 3, Helmet = 4, BodyArmor = 5,
+        SecondaryWeapon = 6, MeleeWeapon = 7, PrimaryWeapon1 = 8, PrimaryWeapon2 = 9
+    }
+
     // 描述装备槽在库存、手持选择和尸体战利品中的用途。
     public readonly struct LoadoutSlotLayout
     {

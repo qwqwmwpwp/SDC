@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 720704e7775448d9975e76fb8ee27359, type: 3}
+  m_Name: 物品定义目录
+  m_EditorClassIdentifier:
+  manifestCatalog: {fileID: 11400000, guid: 30764ee9304076d49882ee9672e4fab9, type: 2}
+  assemblyDefinitions:
+  - {fileID: 11400000, guid: 24150e1572cd41c19785d34f79f73958, type: 2}
+  - {fileID: 11400000, guid: 1ede7fa861e2419fb65aecf2a9c8df86, type: 2}
+  - {fileID: 11400000, guid: 6e2c1f769fb04120b08355e6f442dd3c, type: 2}
+  - {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
+  - {fileID: 11400000, guid: 5f8bbf9999fb497ebc14bbcb774866f9, type: 2}
+  - {fileID: 11400000, guid: 825d65d52c4840c4a87150e1c09dc6bb, type: 2}
+  - {fileID: 11400000, guid: 05840fb2ae12474ba79cc1dd4ad05030, type: 2}
+  - {fileID: 11400000, guid: c7add37cb49e4bec99f59d75c70fd69c, type: 2}
+  otherDefinitions:
+  - {fileID: 11400000, guid: 67a32bf570b847b3ad59c3ad44ad353e, type: 2}
+  - {fileID: 11400000, guid: 8f4771852f054defbfc1dd11b9132e36, type: 2}
+  - {fileID: 11400000, guid: 0880fceb0174441291deef694a9151f5, type: 2}
+  - {fileID: 11400000, guid: 6e8fd83e531046ddb6bd0157ca612943, type: 2}
+  - {fileID: 11400000, guid: 98721bdefaf748dbb64cf505b9a8e29e, type: 2}

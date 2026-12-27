@@ -63,17 +63,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e73b06bfab4f4dfeb2ac474f7761481b, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  manifestCatalog: {fileID: 11400000, guid: 30764ee9304076d49882ee9672e4fab9, type: 2}
+  catalog: {fileID: 11400000, guid: 5d3f6f27e40d483fb0d88015f1c7ce2e, type: 2}
   selectedWeaponSlot: 8
-  runtimeItemDefinitions:
-  - {fileID: 11400000, guid: 24150e1572cd41c19785d34f79f73958, type: 2}
-  - {fileID: 11400000, guid: 1ede7fa861e2419fb65aecf2a9c8df86, type: 2}
-  - {fileID: 11400000, guid: 6e2c1f769fb04120b08355e6f442dd3c, type: 2}
-  - {fileID: 11400000, guid: 24b8934052384af99b62f108677445b3, type: 2}
-  - {fileID: 11400000, guid: 5f8bbf9999fb497ebc14bbcb774866f9, type: 2}
-  - {fileID: 11400000, guid: 825d65d52c4840c4a87150e1c09dc6bb, type: 2}
-  - {fileID: 11400000, guid: 05840fb2ae12474ba79cc1dd4ad05030, type: 2}
-  - {fileID: 11400000, guid: c7add37cb49e4bec99f59d75c70fd69c, type: 2}
   slots:
   - slotId: 0
     containerController: {fileID: 501003}
@@ -168,15 +159,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 63239f695149499b8e4b572002056bb4, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  containerId: chestrig
-  autoGenerateInstanceId: 1
-  containerType: 1
-  gridSize: {x: 4, y: 3}
-  layoutMode: 1
-  validCells: []
-  containerIcon: {fileID: 21300002, guid: e1177319e59742aba07d703331529e56, type: 3}
   containerItemDefinition: {fileID: 11400000, guid: 0880fceb0174441291deef694a9151f5, type: 2}
-  containerSlotRule: {fileID: 11400000, guid: db833065044a49e6b26cf0583e7b9f56, type: 2}
   contents: []
 --- !u!1 &502001
 GameObject:
@@ -221,15 +204,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 63239f695149499b8e4b572002056bb4, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  containerId: pocket
-  autoGenerateInstanceId: 1
-  containerType: 2
-  gridSize: {x: 4, y: 1}
-  layoutMode: 1
-  validCells: []
-  containerIcon: {fileID: 21300004, guid: e1177319e59742aba07d703331529e56, type: 3}
   containerItemDefinition: {fileID: 11400000, guid: 6e8fd83e531046ddb6bd0157ca612943, type: 2}
-  containerSlotRule: {fileID: 11400000, guid: 391a2ed8340643a984ab9b2eabb9cbe7, type: 2}
   contents: []
 --- !u!1 &503001
 GameObject:
@@ -274,15 +249,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 63239f695149499b8e4b572002056bb4, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  containerId: backpack
-  autoGenerateInstanceId: 1
-  containerType: 3
-  gridSize: {x: 5, y: 3}
-  layoutMode: 1
-  validCells: []
-  containerIcon: {fileID: 21300006, guid: e1177319e59742aba07d703331529e56, type: 3}
   containerItemDefinition: {fileID: 11400000, guid: 8f4771852f054defbfc1dd11b9132e36, type: 2}
-  containerSlotRule: {fileID: 11400000, guid: 3c8ec33f027d4953ad83021611d47852, type: 2}
   contents: []
 --- !u!1 &504001
 GameObject:
@@ -327,13 +294,5 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 63239f695149499b8e4b572002056bb4, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  containerId: safebox
-  autoGenerateInstanceId: 1
-  containerType: 4
-  gridSize: {x: 2, y: 2}
-  layoutMode: 1
-  validCells: []
-  containerIcon: {fileID: 21300008, guid: e1177319e59742aba07d703331529e56, type: 3}
   containerItemDefinition: {fileID: 11400000, guid: 98721bdefaf748dbb64cf505b9a8e29e, type: 2}
-  containerSlotRule: {fileID: 11400000, guid: 8d9bf8d13ee04526aafae57532717135, type: 2}
   contents: []

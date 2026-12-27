@@ -5,37 +5,28 @@ using RPG4.Backpack.Items;
 using RPG4.LoadoutTemplate;
 using UnityEngine;
 
-// 随战场角色记录存活。首次建库消费出战清单，之后只接回本局已提交的库存。
+// 战场记录持有库存。远处 AI 首次实体化才创建，恢复时直接接回原物品和事务版本。
 internal sealed class BattleLoadout
 {
     private LoadoutKit kit;
-    private RoleLoadoutController.SuspendedLoadout stored;
+    private RoleInventory inventory;
     private List<FirearmRuntime> cooldowns;
-    private bool attached;
 
     internal BattleLoadout(LoadoutKit kit) => this.kit = kit;
 
-    internal void Attach(uint actorId, CharacterEquipment equipment)
+    internal RoleInventory Attach(uint actorId, CharacterEquipment equipment)
     {
-        if (attached) throw new InvalidOperationException("战场库存已经绑定。");
-        if (stored != null)
-        {
-            stored.Resume(equipment.Role, actorId);
-            equipment.ResumeCooldowns(cooldowns);
-            stored = null;
-            cooldowns = null;
-        }
-        else if (!equipment.Role.InitializeAuthority(actorId, out string error, kit))
-            throw new InvalidOperationException(error);
+        inventory = equipment.Loadout.Attach(actorId, kit, inventory);
         kit = null;
-        attached = true;
+        equipment.ResumeCooldowns(cooldowns);
+        cooldowns = null;
+        return inventory;
     }
 
     internal void Suspend(CharacterEquipment equipment)
     {
         cooldowns = equipment.CaptureCooldowns();
-        stored = equipment.Role.Suspend();
-        attached = false;
+        equipment.Loadout.Suspend(inventory);
     }
 }
 
@@ -55,11 +46,11 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
     private Vector3 lastSearchPosition;
     private LoadoutTransferSession transfers;
     private LocalLoadoutWindow window;
-    private string active;
+    private string ActiveSession => transfers?.Session;
     private bool disposed;
 
-    internal readonly RoleLoadoutController Role;
-    internal bool IsOpen => active != null;
+    internal readonly RoleInventory Role;
+    internal bool IsOpen => ActiveSession != null;
     internal bool HasNearbyLoot => !disposed && ground.HasLoot(player.InteractionPosition, range);
     public bool CanOpen => !disposed && CanAccess(player, Role);
 
@@ -67,12 +58,12 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
     internal event Action<string, LootSource, LootPage> GroundChanged;
 
     // 按角色已有的槽位和内格顺序查找，保险箱最后使用，预占与最终扣除由撤离流程控制。
-    internal static bool TryFindPass(RoleLoadoutController role, out ItemId id)
+    internal static bool TryFindPass(RoleInventory role, out ItemId id)
     {
         id = ItemId.None;
-        if (!role || !role.EnsureInitialized(out _)) return false;
+        if (role == null || !role.EnsureInitialized(out _)) return false;
         foreach (var item in role.EnumerateOwnedRootItems())
-            if (item.ItemType.Name == RoleLoadoutController.ExtractionPassType)
+            if (item.ItemType.Name == LoadoutItemTypes.ExtractionPass)
             {
                 id = item.ItemId;
                 return true;
@@ -86,8 +77,7 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
         this.ground = ground;
         this.loadout = loadout;
         var equipment = RequireEquipment(player);
-        Role = equipment.Role;
-        loadout.Attach(player.ActorId, equipment);
+        Role = loadout.Attach(player.ActorId, equipment);
         var backpack = player.GetComponent<LocalRoleBackpack>();
         range = backpack ? backpack.InteractionDistance : 3f;
     }
@@ -101,17 +91,17 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
     }
 
     // 角色装备和背包始终引用同一份库存。
-    internal static RoleLoadoutController RequireRole(Player actor) => RequireEquipment(actor).Role;
+    internal static RoleLoadoutController RequireLoadout(Player actor) => RequireEquipment(actor).Loadout;
 
     private static CharacterEquipment RequireEquipment(Player actor)
     {
         var equipment = actor.GetComponent<CharacterEquipment>();
-        if (!equipment || !equipment.Role) throw new InvalidOperationException("对局角色缺少装备或库存。");
+        if (!equipment || !equipment.Loadout) throw new InvalidOperationException("对局角色缺少装备或库存。");
         return equipment;
     }
 
-    internal static bool CanAccess(Player actor, RoleLoadoutController role) =>
-        actor && actor.isActiveAndEnabled && !actor.IsDead && role && role.isActiveAndEnabled && role.EnsureInitialized(out _);
+    internal static bool CanAccess(Player actor, RoleInventory role) =>
+        actor && actor.isActiveAndEnabled && !actor.IsDead && role != null && role.IsActive && role.EnsureInitialized(out _);
 
     // 主机收到选槽申请时复核占用。即使空槽回退到同一支枪，改选本身也会中断旧操作。
     internal bool TrySelectWeapon(LoadoutSlotId slot)
@@ -127,31 +117,29 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
     public void Open(LocalLoadoutWindow localWindow, string session)
     {
         if (disposed) return;
-        bool opening = active != session;
+        bool opening = ActiveSession != session;
         if (opening)
         {
             CloseWindow();
-            active = session;
             transfers = new LoadoutTransferSession(Role, session);
         }
         window = localWindow;
         CheckAccess(force: true);
         // 本机由开窗事件撤销武器输入。远端不创建窗口，开关包同帧到达也要立即中断换弹。
-        if (opening && active == session && !player.IsLocal) player.CancelWeaponInput();
+        if (opening && ActiveSession == session && !player.IsLocal) player.CancelWeaponInput();
     }
 
     public void Close(string session)
     {
-        if (active == session) CloseWindow();
+        if (ActiveSession == session) CloseWindow();
     }
 
     // 断线只结束当前访问，角色的装备与已提交的交易仍然保留。
     internal void CloseWindow()
     {
         var closing = window;
-        string session = active;
+        string session = ActiveSession;
         window = null;
-        active = null;
         transfers = null;
         if (pile != null) pile.Source.Changed -= OnLootChanged;
         pile = null;
@@ -171,9 +159,9 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
     // 提交时按当前位置复核，只从当前可访问的来源解析端点。
     internal LoadoutOperationOutcome Transfer(string session, LoadoutDropIntent intent)
     {
-        if (active != session || transfers == null) return null;
+        if (ActiveSession != session || transfers == null) return null;
         CheckAccess();
-        if (active != session) return null;
+        if (ActiveSession != session) return null;
         return transfers.Submit(intent, pile.Source);
     }
 
@@ -183,7 +171,7 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
         if (!IsOpen) return;
         if (!CanOpen)
         {
-            string session = active;
+            string session = ActiveSession;
             CloseWindow();
             GroundChanged?.Invoke(session, null, default);
             return;
@@ -219,7 +207,7 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
     // 以原页为基准翻页。移动、被抢先取空或重开窗口时旧请求不会落到新来源上。
     public void CycleLoot(string session, string source, bool forward)
     {
-        if (active == null || session != active) return;
+        if (ActiveSession == null || session != ActiveSession) return;
         CheckAccess();
         if (pile == null || source != pile.Source.Id || nearby.Count < 2) return;
         int index = (nearby.IndexOf(pile) + (forward ? 1 : nearby.Count - 1)) % nearby.Count;
@@ -258,8 +246,8 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
         {
             Id = pile.Source.Id, Label = pile.Label, Index = nearby.IndexOf(pile), Count = nearby.Count
         };
-        if (window != null) window.SetGround(active, pile.Source, page);
-        else GroundChanged?.Invoke(active, pile.Source, page);
+        if (window != null) window.SetGround(ActiveSession, pile.Source, page);
+        else GroundChanged?.Invoke(ActiveSession, pile.Source, page);
     }
 
     public void Dispose()

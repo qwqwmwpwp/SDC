@@ -4,7 +4,6 @@ using System.IO;
 using RPG4.LoadoutTemplate;
 using SDC.Events;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 // 出战期间保留整备原件。只有本机整备提交或本人战果才会更新档案。
 internal sealed class LocalProfile : IDisposable
@@ -35,16 +34,17 @@ internal sealed class LocalProfile : IDisposable
 
     private readonly string path = Path.Combine(Application.persistentDataPath, "Loadout.json");
     private SaveData data;
+    private readonly LoadoutSetup template;
     internal LobbyAssets Assets { get; }
     private EventSubscription inventoryChanges;
     private HashSet<string> excluded;
-    private IReadOnlyList<ItemDisplayData> pendingItems = Array.Empty<ItemDisplayData>();
+    private IReadOnlyList<InventoryEntry> pendingItems = Array.Empty<InventoryEntry>();
     private readonly HashSet<Guid> aborted = new();
     private bool dirty, readOnly, recovered;
     private byte[] equipment;
     private double nextSave;
     private const string SaveError = "本机保存失败，请检查存储空间和写入权限。";
-    internal RoleLoadoutController Role { get; private set; }
+    internal RoleInventory Role { get; private set; }
     internal LootSource[] Pages { get; private set; }
     internal Guid PlayerKey { get; }
     internal Guid PendingRound { get; private set; }
@@ -59,12 +59,12 @@ internal sealed class LocalProfile : IDisposable
     internal string Notice { get; private set; }
     internal IReadOnlyList<WeaponPreset> Presets => data.presets ??= new List<WeaponPreset>();
 
-    internal LocalProfile(LobbyAssets assets, Transform parent)
+    internal LocalProfile(LobbyAssets assets)
     {
         Assets = assets;
         // 所有地图共用大厅整备模板。已有档案保留所选角色和库存，新档才使用默认角色。
         const byte defaultModel = 0;
-        var template = assets.Runtime.GetComponent<CharacterEquipment>().Role;
+        template = assets.Loadout;
         LoadoutKit kit = null;
         foreach (string source in new[] { path, path + ".bak" })
         {
@@ -108,49 +108,38 @@ internal sealed class LocalProfile : IDisposable
             dirty = true;
         }
         PlayerKey = key;
-        BindInventory(parent, kit);
+        BindInventory(kit);
         ApplySettings();
         Flush();
     }
 
-    // 整备窗口关闭期间整批换绑。初始化、存档编码和订阅都成功后才释放旧库存。
-    private void BindInventory(Transform parent, LoadoutKit kit)
+    // 先建好整套新数据并确认能编码，再切换订阅。个人战果不替换仓库及待领清单。
+    private void BindInventory(LoadoutKit kit)
     {
-        var next = Object.Instantiate(Assets.Runtime.GetComponent<CharacterEquipment>().Role, parent);
+        var next = RoleInventory.CreateLocal(template, kit);
         var previous = Role;
-        try
-        {
-            next.gameObject.name = "本机整备";
-            if (!next.InitializeAuthority(0, out var reason, kit)) throw new InvalidDataException(reason);
-            var pages = kit?.Warehouse ?? Pages ?? InitialStock(Assets.startingStock);
-            // 普通结算仅替换随身清单。仓库与未领取物只在整档恢复时一起替换。
-            var returns = kit?.Warehouse == null ? pendingItems : kit.Pending;
-            var encoded = previous ? Convert.ToBase64String(LoadoutKit.Capture(next, pages, returns)) : data.inventory;
-            var subscription = EventBus.Global.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, next, this, Changed);
-            inventoryChanges.Dispose();
-            inventoryChanges = subscription;
-            Role = next;
-            Pages = pages;
-            pendingItems = returns;
-            data.inventory = encoded;
-            equipment = null;
-        }
-        catch
-        {
-            Object.Destroy(next.gameObject);
-            throw;
-        }
-        if (previous) Object.Destroy(previous.gameObject);
+        var pages = kit?.Warehouse ?? Pages ?? InitialStock(Assets.startingStock);
+        var returns = kit?.Warehouse == null ? pendingItems : kit.Pending;
+        var encoded = previous == null ? data.inventory : Convert.ToBase64String(LoadoutKit.Capture(next, pages, returns));
+        var subscription = EventBus.Global.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, next, this, Changed);
+        inventoryChanges.Dispose();
+        inventoryChanges = subscription;
+        Role = next;
+        Pages = pages;
+        pendingItems = returns;
+        data.inventory = encoded;
+        equipment = null;
+        previous?.CloseLocal();
     }
 
-    private static LootSource[] InitialStock(ContainerInitialContent[] entries)
+    private LootSource[] InitialStock(ContainerInitialContent[] entries)
     {
-        var stock = new List<ItemDisplayData>();
+        var stock = new List<InventoryEntry>();
         foreach (var entry in entries)
-            stock.Add(entry.definition.Create(Guid.NewGuid().ToString("N"), entry.origin, entry.count));
+            stock.Add(template.Catalog.CreateItem(entry.definition, Guid.NewGuid().ToString("N"), entry.origin, entry.count));
         var pages = new LootSource[LoadoutKit.PageCount];
         pages[0] = LoadoutKit.CreatePage(stock);
-        for (int i = 1; i < pages.Length; ++i) pages[i] = LoadoutKit.CreatePage(Array.Empty<ItemDisplayData>());
+        for (int i = 1; i < pages.Length; ++i) pages[i] = LoadoutKit.CreatePage(Array.Empty<InventoryEntry>());
         return pages;
     }
 
@@ -226,7 +215,7 @@ internal sealed class LocalProfile : IDisposable
         if (!RaidPending || round != PendingRound || actor != PendingActor) return false;
         try
         {
-            BindInventory(Role.transform.parent, LoadoutKit.RestoreResult(Role, kit));
+            BindInventory(LoadoutKit.RestoreResult(Role, kit));
         }
         catch (Exception error)
         {
@@ -268,7 +257,7 @@ internal sealed class LocalProfile : IDisposable
         {
             if (excluded == null || excluded.Count == 0) return;
             var kit = LoadoutKit.Recover(Role, Pages, pendingItems, excluded);
-            BindInventory(Role.transform.parent, kit);
+            BindInventory(kit);
             dirty = true;
             Flush();
         }
@@ -291,7 +280,7 @@ internal sealed class LocalProfile : IDisposable
             var kit = LoadoutKit.Recover(Role, Pages, pendingItems);
             if (kit.Pending.Count == before)
                 return $"有 {before} 件回档物品待领取，腾出空间后重新进入整备。";
-            BindInventory(Role.transform.parent, kit);
+            BindInventory(kit);
             dirty = true;
             Flush();
             if (dirty) return SaveError;
@@ -389,11 +378,12 @@ internal sealed class LocalProfile : IDisposable
 
     public void Dispose()
     {
-        if (Role) AbortRaid();
+        if (Role == null) return;
+        AbortRaid();
         inventoryChanges.Dispose();
-        if (!Role) return;
         nextSave = 0;
         Flush();
-        Object.Destroy(Role.gameObject);
+        Role.CloseLocal();
+        Role = null;
     }
 }

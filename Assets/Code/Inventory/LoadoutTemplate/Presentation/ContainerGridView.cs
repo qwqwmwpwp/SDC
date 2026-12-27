@@ -21,13 +21,6 @@ namespace RPG4.LoadoutTemplate
         internal bool HasPlacementPreview { get; private set; }
         internal bool HasGridLines => gridLines != null;
 
-        /// <summary>取消各物品视图正在进行的交互。</summary>
-        internal void CancelInteractions()
-        {
-            foreach (ItemViewUI view in itemViews.Values)
-                if (view != null) view.CancelInteraction();
-        }
-
         /// <summary>隐藏格子和物品，保留池和物品视图供下次绑定复用。</summary>
         internal void Hide()
         {
@@ -130,26 +123,11 @@ namespace RPG4.LoadoutTemplate
                     view = UnityEngine.Object.Instantiate(itemPrefab, layout.ItemLayer);
                     itemViews[item.Id] = view;
                 }
-                PlaceItem(owner, layout, view, item);
+                Vector2 size = layout.GetItemPixelSize(item.Size);
+                ContainerGridLayout.SetRect(view.RectTransform, layout.ToPixel(item.Origin), size);
+                view.Bind(owner, item, size);
                 if (!view.gameObject.activeSelf) view.gameObject.SetActive(true);
             }
-        }
-
-        /// <summary>用当前投影恢复拖拽物品的父节点、位置、朝向和交互状态。</summary>
-        internal void RestoreItem(ContainerUI owner, ContainerGridLayout layout, ItemDisplaySnapshot item)
-        {
-            if (!itemViews.TryGetValue(item.Id, out var view) || !view) return;
-            PlaceItem(owner, layout, view, item);
-            view.SetDragState(false);
-        }
-
-        /// <summary>共用快照的尺寸和朝向，将物品定位到物品层。</summary>
-        private static void PlaceItem(ContainerUI owner, ContainerGridLayout layout, ItemViewUI view, ItemDisplaySnapshot item)
-        {
-            if (view.transform.parent != layout.ItemLayer) view.transform.SetParent(layout.ItemLayer, false);
-            Vector2 size = layout.GetItemPixelSize(item.Size);
-            ContainerGridLayout.SetRect(view.RectTransform, layout.ToPixel(item.Origin), size);
-            view.Bind(owner, item, size);
         }
 
         /// <summary>刷新有效格上的放置结果，并清除新占格范围外的反馈。</summary>

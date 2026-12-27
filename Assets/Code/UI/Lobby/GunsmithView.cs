@@ -24,7 +24,7 @@ internal sealed class GunsmithView : MonoBehaviour
     private LocalProfile profile;
     private GunsmithStage stage;
     private GunsmithSession session;
-    private ItemDisplayData displayed;
+    private InventoryEntry displayed;
     private Action close;
     private Action<string> notify;
     private RectTransform canvas, layer;
@@ -64,10 +64,10 @@ internal sealed class GunsmithView : MonoBehaviour
         notify(id == null ? "随身和仓库中没有枪械。" : "枪械位置已改变，请重新选择。");
     }
 
-    private void Select(ItemDisplayData gun)
+    private void Select(InventoryEntry gun)
     {
         var next = new GunsmithSession(profile.Role, profile.Pages, gun.RuntimeItem.ItemId);
-        var preview = new GunsmithStage(viewport, profile.Role, next.Original);
+        var preview = new GunsmithStage(viewport, next.Original);
         stage?.Dispose();
         stage = orbit.Stage = preview;
         session = next;
@@ -91,19 +91,19 @@ internal sealed class GunsmithView : MonoBehaviour
         status.text = info;
     }
 
-    private void Present(ItemDisplayData entry)
+    private void Present(InventoryEntry entry)
     {
         // 关闭候选和刷新草稿可能指向同一快照。按住或松开 Tab 仍由 Tick 直接切换。
         if (comparing || displayed == entry) return;
         Show(entry);
     }
 
-    private void Show(ItemDisplayData entry)
+    private void Show(InventoryEntry entry)
     {
         stage.Show(entry.RuntimeItem);
         stats.Show(entry);
         displayed = entry;
-        subtitle.text = entry.Name + "　·　" + (comparing ? "原枪" : session.Source);
+        subtitle.text = entry.Definition.DisplayName + "　·　" + (comparing ? "原枪" : session.Source);
     }
 
     private void LateUpdate()
@@ -198,7 +198,7 @@ internal sealed class GunsmithView : MonoBehaviour
             var item = gun.Item;
             var mag = item.RuntimeItem.WeaponState.Magazine?.MagazineState;
             string rounds = mag == null ? "无弹匣" : $"{mag.RoundCount}/{mag.Capacity}";
-            labels.Add($"{item.Name}　·　{gun.Source}　·　{rounds}");
+            labels.Add($"{item.Definition.DisplayName}　·　{gun.Source}　·　{rounds}");
         }
         dialog.List("选择武器", labels, i =>
         {
@@ -225,7 +225,7 @@ internal sealed class GunsmithView : MonoBehaviour
             labels.Add($"{preset.name}　·　{preset.parts.Length} 件");
         }
         if (choices.Count == 0) { notify("这款枪还没有预设。"); return; }
-        dialog.List("打开预设　·　" + session.Original.Name, labels,
+        dialog.List("打开预设　·　" + session.Original.Definition.DisplayName, labels,
             i => ReplaceDraft(() =>
             {
                 if (Load(choices[i].parts)) presetName.text = choices[i].name;

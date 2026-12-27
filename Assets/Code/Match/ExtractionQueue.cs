@@ -11,7 +11,7 @@ internal sealed class ExtractionQueue
     private sealed class Entry
     {
         internal readonly RaidParticipant Member;
-        internal readonly RoleLoadoutController Role;
+        internal readonly RoleInventory Role;
         internal readonly double Arrival;
         internal double Due;
         internal ItemId Pass;
@@ -91,7 +91,7 @@ internal sealed class ExtractionQueue
     // 预占本身会触发库存规则通知。通知若异常，仍要按原实例号撤销可能已成功的占用。
     private static bool Reserve(Entry entry)
     {
-        if (!entry.Role || entry.MissingAt == entry.Role.Revision) return false;
+        if (entry.Role == null || entry.MissingAt == entry.Role.Revision) return false;
         if (!BattleInventory.TryFindPass(entry.Role, out var id))
         {
             entry.MissingAt = entry.Role.Revision;
@@ -116,25 +116,16 @@ internal sealed class ExtractionQueue
     {
         var id = entry.Pass;
         entry.Pass = default;
-        if (!id.IsValid || !entry.Role) return;
+        if (!id.IsValid || entry.Role == null) return;
         try { entry.Role.ReleaseConsumableReservation(id, entry.Member.Id); }
         catch (Exception error) { Debug.LogException(error); }
-    }
-
-    // 状态只在库存提交成功后变化，因此库存回调无需提前发布出场结果或补发物品。
-    private sealed class Ticket : IReservedConsumeEffect
-    {
-        internal static readonly Ticket Instance = new();
-        public bool TryCommit(out string error) { error = null; return true; }
-        public void Rollback() { }
-        public void Publish() { }
     }
 
     private static bool Consume(Entry entry)
     {
         try
         {
-            if (!entry.Role.TryConsumeReserved(entry.Pass, entry.Member.Id, Ticket.Instance, out _)) return false;
+            if (!entry.Role.TryConsumeReserved(entry.Pass, entry.Member.Id, out _)) return false;
             entry.Pass = default;
             return true;
         }

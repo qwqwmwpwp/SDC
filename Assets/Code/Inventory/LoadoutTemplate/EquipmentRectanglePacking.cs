@@ -11,29 +11,29 @@ namespace RPG4.LoadoutTemplate
     {
         private const int MaxNodes = 2000000;
         private sealed class Box { internal int width, height; internal long Area => (long)width * height; }
-        internal static bool TryPack(List<ItemDisplayData> input, out Vector2Int size, out List<ItemDisplayData> result, out string error)
+        internal static bool TryPack(List<InventoryEntry> input, out Vector2Int size, out List<InventoryEntry> result, out string error)
         {
-            size = Vector2Int.zero; result = new List<ItemDisplayData>(); error = null;
+            size = Vector2Int.zero; result = new List<InventoryEntry>(); error = null;
             if (input.Count == 0) return true;
             if (input.Count > 256) { error = "临时网格最多支持 256 件物品。"; return false; }
             int area = 0, stackWidth = 0, stackHeight = 0;
-            foreach (ItemDisplayData item in input)
+            foreach (InventoryEntry item in input)
             {
                 Vector2Int s = item.OriginalSize;
                 if (s.x < 1 || s.y < 1 || s.x > 64 || s.y > 64 || (long)s.x * s.y + area > 1024)
                 { error = "装备尺寸超出装箱支持范围（单边 64 格、总面积 1024 格）。"; return false; }
                 int narrowSide = Math.Min(s.x, s.y);
-                if (narrowSide > BackpackContainerData.MaxColumns)
+                if (narrowSide > LoadoutGrid.MaxColumns)
                 { error = "物品旋转后仍超过临时网格最多 5 列的宽度，未生成布局。"; return false; }
                 area += s.x * s.y;
                 stackWidth = Math.Max(stackWidth, narrowSide);
                 stackHeight += Math.Max(s.x, s.y);
             }
-            var ordered = new List<ItemDisplayData>(input);
+            var ordered = new List<InventoryEntry>(input);
             ordered.Sort((a, b) => { int c = ((long)b.Size.x * b.Size.y).CompareTo((long)a.Size.x * a.Size.y); return c != 0 ? c : string.CompareOrdinal(a.Id, b.Id); });
             int nodes = 0;
             var sums = new HashSet<int> { 0 };
-            foreach (ItemDisplayData item in ordered)
+            foreach (InventoryEntry item in ordered)
             {
                 var before = new List<int>(sums);
                 foreach (int value in before)
@@ -48,7 +48,7 @@ namespace RPG4.LoadoutTemplate
             // 协议最多 1024 格；宽为 w 的候选高度至多 upper / w。
             // 宽高不可互换：5x2 这样的横矩形同样必须枚举。
             var boxes = new List<Box>(); long upper = Math.Min(1024L, (long)stackWidth * stackHeight);
-            for (int w = 1; w <= BackpackContainerData.MaxColumns; w++)
+            for (int w = 1; w <= LoadoutGrid.MaxColumns; w++)
             foreach (int h in coordinates)
             {
                 if (++nodes >= MaxNodes) { error = "精确装箱候选枚举达到预算，未生成布局。"; return false; }
@@ -65,20 +65,20 @@ namespace RPG4.LoadoutTemplate
             });
             foreach (Box box in boxes)
             {
-                var placed = new List<ItemDisplayData>();
+                var placed = new List<InventoryEntry>();
                 if (Search(ordered, coordinates, box, placed, ref nodes))
                 { size = new Vector2Int(box.width, box.height); result = placed; return true; }
                 if (nodes >= MaxNodes) { error = "精确装箱达到搜索预算；未提交转移或生成会话，不返回近似布局。"; return false; }
             }
             error = "装备无法在最多 5 列、1024 格范围内生成合法临时矩形。"; return false;
         }
-        private static bool Search(List<ItemDisplayData> items, List<int> coordinates, Box box, List<ItemDisplayData> placed, ref int nodes)
+        private static bool Search(List<InventoryEntry> items, List<int> coordinates, Box box, List<InventoryEntry> placed, ref int nodes)
         {
             if (placed.Count == items.Count) return true;
-            ItemDisplayData item = items[placed.Count];
+            InventoryEntry item = items[placed.Count];
             for (int rotation = 0; rotation < (item.OriginalSize.x == item.OriginalSize.y ? 1 : 2); rotation++)
             {
-                ItemDisplayData rotated = item.WithRotation(rotation != 0); Vector2Int size = rotated.Size;
+                InventoryEntry rotated = item.WithRotation(rotation != 0); Vector2Int size = rotated.Size;
                 if (size.x > box.width || size.y > box.height) continue;
                 foreach (int y in coordinates)
                 {
@@ -88,7 +88,7 @@ namespace RPG4.LoadoutTemplate
                         if (x + size.x > box.width) break;
                         if (++nodes >= MaxNodes) return false;
                         bool free = true;
-                        foreach (ItemDisplayData other in placed)
+                        foreach (InventoryEntry other in placed)
                             if (x < other.Origin.x + other.Size.x && other.Origin.x < x + size.x
                                 && y < other.Origin.y + other.Size.y && other.Origin.y < y + size.y) { free = false; break; }
                         if (!free) continue;

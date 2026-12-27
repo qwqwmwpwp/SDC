@@ -46,7 +46,7 @@ public sealed class Battlefield : MonoBehaviour
     private bool running;
     internal event Action FramePublished;
     internal BattleWorld World { get; private set; }
-    internal RoleLoadoutController Template => human.GetComponent<CharacterEquipment>().Role;
+    internal LoadoutCatalog Catalog => human.GetComponent<CharacterEquipment>().Loadout.Catalog;
     internal BattleClient Client => client;
     internal Camera ViewCamera => cameraRig.OutputCamera;
     internal float ViewRadius { get; private set; }

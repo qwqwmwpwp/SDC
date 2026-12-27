@@ -17,17 +17,18 @@ public sealed class LobbyAssets : ScriptableObject
     [SerializeField] private Character[] characters;
     public ContainerInitialContent[] startingStock;
 
-    public bool HasModels => standInMaterial && runtime && runtime.TryGetComponent<CharacterEquipment>(out var gear) && gear.Role &&
+    public bool HasModels => standInMaterial && runtime && runtime.TryGetComponent<CharacterEquipment>(out var gear) && gear.Loadout && gear.Loadout.Catalog &&
         characters is { Length: > 0 and <= 256 } && System.Array.TrueForAll(characters,
             c => !string.IsNullOrWhiteSpace(c.name) && !string.IsNullOrWhiteSpace(c.resource));
     internal Player Runtime => runtime;
+    internal LoadoutSetup Loadout => runtime.GetComponent<CharacterEquipment>().Loadout.Setup;
     internal bool ValidModel(byte id) => id < characters.Length;
     internal string ModelName(byte id) => ValidModel(id) ? characters[id].name : "未知角色";
     internal string Resource(byte id) => characters[id].resource;
     internal byte Step(byte id, int direction) => (byte)((id + direction + characters.Length) % characters.Length);
 
     internal bool PrepareKit(byte[] data, out LoadoutKit kit, out string error) =>
-        LoadoutKit.TryPrepare(runtime.GetComponent<CharacterEquipment>().Role, data, out kit, out error);
+        LoadoutKit.TryPrepare(Loadout, data, out kit, out error);
 
 #if UNITY_EDITOR
     // 编辑器在导入和构建时查资源键，运行中的大厅不会为了列出角色而加载模型。

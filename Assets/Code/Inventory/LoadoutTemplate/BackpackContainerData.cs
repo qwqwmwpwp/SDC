@@ -7,23 +7,17 @@ namespace RPG4.LoadoutTemplate
     /// <summary>独立储物数据。格子形状、占用和物品实例由此持有。</summary>
     public sealed class BackpackContainerData
     {
-        public const int MaxColumns = 5;
-        public static bool IsSupportedCoordinate(Vector2Int coordinate) => coordinate.x >= 0
-            && coordinate.x < MaxColumns && coordinate.y >= 0 && coordinate.y < int.MaxValue;
-
         internal sealed class PreparedContents
         {
-            internal readonly Dictionary<string, ItemDisplayData> ById = new Dictionary<string, ItemDisplayData>(StringComparer.Ordinal);
-            internal readonly Dictionary<Vector2Int, string> Occupied = new Dictionary<Vector2Int, string>();
-            internal IReadOnlyList<ItemDisplayData> Items;
+            internal readonly Dictionary<string, InventoryEntry> ById = new Dictionary<string, InventoryEntry>(StringComparer.Ordinal);
+            internal LoadoutGrid Grid;
+            internal IReadOnlyList<InventoryEntry> Items;
         }
-        private readonly HashSet<Vector2Int> cells;
         private PreparedContents contents;
         private BackpackContainerData(string id, ContainerKind kind, Sprite icon,
-            List<Vector2Int> shape, HashSet<Vector2Int> cells, bool rejectContainers)
+            List<Vector2Int> shape, bool rejectContainers)
         {
             Id = id; Kind = kind; Icon = icon; RejectContainers = rejectContainers;
-            this.cells = cells;
             ValidCells = shape.AsReadOnly();
         }
         public string Id { get; }
@@ -32,46 +26,55 @@ namespace RPG4.LoadoutTemplate
         public bool RejectContainers { get; }
         public int Revision { get; private set; }
         public IReadOnlyList<Vector2Int> ValidCells { get; }
-        public IReadOnlyList<ItemDisplayData> Items => contents.Items;
-        public bool IsValidCell(Vector2Int coordinate) => cells.Contains(coordinate);
-        public bool TryGetItem(string id, out ItemDisplayData item)
+        public IReadOnlyList<InventoryEntry> Items => contents.Items;
+        public bool IsValidCell(Vector2Int coordinate) => contents.Grid.ContainsCell(coordinate);
+        public bool TryGetItem(string id, out InventoryEntry item)
         { item = null; return id != null && contents.ById.TryGetValue(id, out item); }
-        public bool TryGetItemAt(Vector2Int coordinate, out ItemDisplayData item)
-        { item = null; return contents.Occupied.TryGetValue(coordinate, out string id) && contents.ById.TryGetValue(id, out item); }
+        public bool TryGetItemAt(Vector2Int coordinate, out InventoryEntry item)
+        { item = null; return contents.Grid.TryGetId(coordinate, out string id) && contents.ById.TryGetValue(id, out item); }
         public static bool TryCreate(string id, ContainerKind kind, Sprite icon,
-            IEnumerable<Vector2Int> validCells, IEnumerable<ItemDisplayData> items,
+            IEnumerable<Vector2Int> validCells, IEnumerable<InventoryEntry> items,
             out BackpackContainerData data, out string error, bool rejectContainers = true)
         {
             data = null; error = null;
             if (string.IsNullOrWhiteSpace(id) || (int)kind < (int)ContainerKind.None || (int)kind > (int)ContainerKind.SafeBox)
                 return Fail("容器编号或类别无效。", out error);
-            var shape = new List<Vector2Int>(); var unique = new HashSet<Vector2Int>();
             if (validCells == null) return Fail("未提供容器有效格。", out error);
-            foreach (Vector2Int cell in validCells)
-            {
-                if (!IsSupportedCoordinate(cell) || !unique.Add(cell))
-                    return Fail("容器有效格坐标无效或重复；列坐标必须在 0 到 4 之间。", out error);
-                shape.Add(cell);
-            }
-            var candidate = new BackpackContainerData(id, kind, icon, shape, unique, rejectContainers);
+            var candidate = new BackpackContainerData(id, kind, icon, new List<Vector2Int>(validCells), rejectContainers);
             if (!candidate.TryPrepare(items, out PreparedContents prepared, out error)) return false;
             candidate.contents = prepared; data = candidate; return true;
         }
-        internal bool TryPrepare(IEnumerable<ItemDisplayData> items, out PreparedContents prepared, out string error)
+        internal bool TryPrepare(IEnumerable<InventoryEntry> items, out PreparedContents prepared, out string error)
         {
-            var ordered = new List<ItemDisplayData>(items ?? Array.Empty<ItemDisplayData>());
+            var ordered = new List<InventoryEntry>(items ?? Array.Empty<InventoryEntry>());
             prepared = null;
             var snapshot = new ContainerSnapshot(Id, Kind, Icon, validCells: ValidCells, rejectContainers: RejectContainers);
-            if (!LoadoutOperations.Validate(snapshot, ordered, out error)) return false;
-            prepared = new PreparedContents();
-            foreach (ItemDisplayData item in ordered)
-            {
-                prepared.ById.Add(item.Id, item);
-                for (int y = 0; y < item.Size.y; y++)
-                for (int x = 0; x < item.Size.x; x++) prepared.Occupied.Add(item.Origin + new Vector2Int(x, y), item.Id);
-            }
-            prepared.Items = ordered.AsReadOnly(); return true;
+            if (!LoadoutOperations.Validate(snapshot, ordered, out error, out var grid)) return false;
+            prepared = new PreparedContents { Grid = grid, Items = ordered.AsReadOnly() };
+            foreach (InventoryEntry item in ordered) prepared.ById.Add(item.Id, item);
+            return true;
         }
+        internal IEnumerable<InventoryEntry> FreePlacements(InventoryEntry item) => Placements(contents.Grid, item, true);
+
+        private static IEnumerable<InventoryEntry> Placements(LoadoutGrid grid, InventoryEntry item, bool allowRotation)
+        {
+            foreach (var (origin, turned) in grid.FindSpace(item.Size, allowRotation, false))
+                yield return item.Place(origin, item.Rotated ^ turned);
+        }
+
+        // 使用事务副本中的实际装配尺寸。取件、挪枪、退件会逐步改变占用，不能读提交前的格子。
+        internal static IEnumerable<InventoryEntry> FreePlacements(IReadOnlyList<Vector2Int> cells,
+            IReadOnlyList<InventoryEntry> current, InventoryEntry item, bool allowRotation = true)
+        {
+            if (!LoadoutGrid.TryCreate(cells, out var grid, out _)) yield break;
+            foreach (var entry in current)
+            {
+                var placed = entry.RuntimeItem == null ? entry : entry.WithRuntime(entry.RuntimeItem);
+                if (!grid.TryFit(placed.Origin, placed.Size, out _, placed.Id)) yield break;
+            }
+            foreach (var candidate in Placements(grid, item, allowRotation)) yield return candidate;
+        }
+
         internal void Commit(PreparedContents prepared) { contents = prepared; Revision++; }
         internal void RestoreRevision(int revision) => Revision = revision;
         private static bool Fail(string message, out string error) { error = message; return false; }

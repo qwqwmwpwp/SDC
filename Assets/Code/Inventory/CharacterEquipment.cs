@@ -18,7 +18,8 @@ public sealed class CharacterEquipment : MonoBehaviour
     internal CharacterFirearmInventory FirearmInventory { get; private set; }
     private readonly Dictionary<ItemId, FirearmRuntime> coolingWeapons = new Dictionary<ItemId, FirearmRuntime>();
     private readonly List<ItemId> expired = new List<ItemId>();
-    public RoleLoadoutController Role => role;
+    internal RoleLoadoutController Loadout => role;
+    public RoleInventory Role => role ? role.Inventory : null;
     // 角色当前武器槽只暴露实际手持的枪械实例。空手时为 null，同一物品重绑定时保留实例。
     public FirearmRuntime CurrentWeapon { get; private set; }
     public event Action WeaponChanged;
@@ -26,13 +27,13 @@ public sealed class CharacterEquipment : MonoBehaviour
     // 检查本角色的装备接线并绑定枪械库存操作。
     private void Awake()
     {
-        if (!role)
+        if (Role == null)
         {
             Debug.LogError("角色装备缺少库存。", this);
             enabled = false;
             return;
         }
-        FirearmInventory = new CharacterFirearmInventory(role);
+        FirearmInventory = new CharacterFirearmInventory(Role);
     }
 
     // 只替换显示。即使同一帧先卸载再进入视距，也不能触发换枪回调。
@@ -41,20 +42,20 @@ public sealed class CharacterEquipment : MonoBehaviour
         if (ReferenceEquals(mount, value)) return;
         ReleaseModel();
         mount = value;
-        if (mount && CurrentWeapon != null && isActiveAndEnabled) ShowModel(role.CurrentWeaponEntry());
+        if (mount && CurrentWeapon != null && isActiveAndEnabled) ShowModel(Role.CurrentWeaponEntry());
     }
 
     // 先收库存的首批在放行时立即装备，后收库存的副本由首次提交补齐手持。
     private void OnEnable()
     {
-        inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, role, this, OnCommit);
-        if (role.EnsureInitialized(out _)) SyncWeapon();
+        inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(LoadoutChannels.Committed, Role, this, OnCommit);
+        if (Role.EnsureInitialized(out _)) SyncWeapon();
     }
 
     // 仅处理可能改变手持身份或装备结构的事务。
     private void OnCommit(LoadoutCommitRecord commit)
     {
-        if (CurrentWeapon == null || role.AffectsEquippedWeapon(commit)) SyncWeapon();
+        if (CurrentWeapon == null || Role.AffectsEquippedWeapon(commit)) SyncWeapon();
     }
 
     // 合并换装和启停回调中的同步请求，每次重新从角色库存读取最新身份。
@@ -68,14 +69,14 @@ public sealed class CharacterEquipment : MonoBehaviour
             while (syncRequested)
             {
                 syncRequested = false;
-                ApplyWeapon(isActiveAndEnabled ? role.CurrentWeaponEntry() : null);
+                ApplyWeapon(isActiveAndEnabled ? Role.CurrentWeaponEntry() : null);
             }
         }
         finally { syncing = false; }
     }
 
     // 重绑同身份的工作副本，只在换装时替换枪械。表现缺失不影响权威库存。
-    private void ApplyWeapon(ItemDisplayData entry)
+    private void ApplyWeapon(InventoryEntry entry)
     {
         RuntimeItem item = entry?.RuntimeItem;
         if (item == null) { ClearWeapon(); return; }
@@ -92,11 +93,11 @@ public sealed class CharacterEquipment : MonoBehaviour
         if (mount) ShowModel(entry);
     }
 
-    private void ShowModel(ItemDisplayData entry)
+    private void ShowModel(InventoryEntry entry)
     {
         RuntimeItem item = entry?.RuntimeItem;
         if (item == null || CurrentWeapon?.ItemId != item.ItemId) return;
-        var grips = ResolveGrips(role, entry);
+        var grips = ResolveGrips(entry);
         if (!grips || !grips.ShotView || !grips.ShotView.BaseMuzzle || !grips.AimAxis || !mount.TryEquip(grips))
         {
             Debug.LogError("手持物品缺少可用的模型、视图或握点：" + entry.DefinitionId, this);
@@ -113,13 +114,12 @@ public sealed class CharacterEquipment : MonoBehaviour
     }
 
     // 战场和背包展示按同一优先级选模型，预览不接管手持实例。
-    internal static WeaponGrips ResolveGrips(RoleLoadoutController role, ItemDisplayData entry)
+    internal static WeaponGrips ResolveGrips(InventoryEntry entry)
     {
         var item = entry?.RuntimeItem;
         if (item == null) return null;
-        GameObject prefab = entry.HeldModel.Load();
-        if (!prefab && role.ManifestCatalog && role.ManifestCatalog.TryGet(item.ItemType, out ItemManifest manifest))
-            prefab = manifest.HeldModel.Load();
+        GameObject prefab = entry.Definition.HeldModel.Load();
+        if (!prefab && entry.Definition.Manifest) prefab = entry.Definition.Manifest.HeldModel.Load();
         if (!prefab) prefab = item.GetFragment<EquipmentFragment>()?.EquipModel.Load();
         return prefab ? prefab.GetComponent<WeaponGrips>() : null;
     }

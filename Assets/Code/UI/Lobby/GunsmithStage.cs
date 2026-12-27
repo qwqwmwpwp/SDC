@@ -26,10 +26,10 @@ internal sealed class GunsmithStage : IDisposable
     private float yaw, pitch, zoom = 1f;
     private bool dirty;
 
-    internal GunsmithStage(RawImage target, RoleLoadoutController role, ItemDisplayData entry)
+    internal GunsmithStage(RawImage target, InventoryEntry entry)
     {
         this.target = target;
-        var source = CharacterEquipment.ResolveGrips(role, entry);
+        var source = CharacterEquipment.ResolveGrips(entry);
         if (!source || !source.AimAxis || !source.ShotView)
             throw new InvalidOperationException("该武器缺少手持外观、瞄准轴或武器视图。");
 

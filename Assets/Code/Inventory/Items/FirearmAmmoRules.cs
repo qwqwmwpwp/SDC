@@ -43,14 +43,6 @@ namespace RPG4.Backpack.Items
                 && AcceptsAmmo(weapon.Definition.AmmoType, magazine.Rounds[0], catalog);
         }
 
-        // 预检和事务提交都从膛内弹与当前配件计算本发参数。
-        internal static bool TryGetShotParameters(RuntimeItem item, ItemManifestCatalog catalog, out WeaponCombatParameters parameters)
-        {
-            bool ready = TryPreviewShot(item, catalog, 0, out ConsumedRound round);
-            parameters = round.Parameters;
-            return ready;
-        }
-
         // 跳过尚未收到主机回执的射击，按供弹顺序预读下一发。不会改动枪膛、弹匣或物品版本。
         public static bool TryPreviewShot(RuntimeItem item, ItemManifestCatalog catalog, int pending, out ConsumedRound round)
         {
@@ -67,7 +59,7 @@ namespace RPG4.Backpack.Items
             for (int i = 0; i < pending; i++) durability -= definition.DurabilityPerShot;
             if (!(durability > 0f && durability >= definition.DurabilityPerShot) ||
                 !AcceptsAmmo(definition.AmmoType, ammo, catalog) ||
-                !WeaponParameterCalculator.TryCalculate(item, catalog, ammo, out var parameters)) return false;
+                !WeaponParameterCalculator.TryCalculate(item, catalog, ammo, out var parameters, requireIds: true)) return false;
             round = new ConsumedRound(weapon, parameters, ammo, weapon.ShotSequence + (ulong)pending + 1);
             return true;
         }
@@ -82,9 +74,6 @@ namespace RPG4.Backpack.Items
         public readonly float Range, RecoilPitch, RecoilYaw, ShotDuration;
 
         // 在供下一发之前固定当前工作副本的射击参数。
-        internal ConsumedRound(WeaponItemState weapon, WeaponCombatParameters parameters)
-            : this(weapon, parameters, weapon.ChamberAmmo, weapon.ShotSequence + 1) { }
-
         internal ConsumedRound(WeaponItemState weapon, WeaponCombatParameters parameters, BackpackTag ammo, ulong sequence)
         {
             AmmoItemType = ammo;

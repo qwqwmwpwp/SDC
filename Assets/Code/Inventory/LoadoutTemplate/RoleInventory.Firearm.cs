@@ -5,13 +5,13 @@ using RPG4.Backpack.Items;
 namespace RPG4.LoadoutTemplate
 {
     // 解析实际手持武器，并在其装备槽内提交扣弹和上膛。
-    public sealed partial class RoleLoadoutController
+    public sealed partial class RoleInventory
     {
         // 读取当前实际手持的条目，包括所选槽为空时的回退武器。
-        public ItemDisplayData CurrentWeaponEntry() => CurrentWeaponEndpoint()?.Item;
+        public InventoryEntry CurrentWeaponEntry() => CurrentWeaponEndpoint()?.Item;
 
         // 同时返回实际手持条目及其所在槽，供界面正确显示空槽回退结果。
-        public ItemDisplayData CurrentWeaponEntry(out LoadoutSlotId actualSlot) => CurrentWeaponEndpoint(out actualSlot)?.Item;
+        public InventoryEntry CurrentWeaponEntry(out LoadoutSlotId actualSlot) => CurrentWeaponEndpoint(out actualSlot)?.Item;
 
         // 为只需要读写装备端点的调用方沿用同一次选择规则。
         private LoadoutSlotEndpoint CurrentWeaponEndpoint() => CurrentWeaponEndpoint(out _);
@@ -41,7 +41,7 @@ namespace RPG4.LoadoutTemplate
         // 只接受有手持行为的装备端点，不制作容器快照。
         private LoadoutSlotEndpoint ReadWeapon(LoadoutSlotId slot)
         {
-            var endpoint = GetSlot(slot) as LoadoutSlotEndpoint;
+            var endpoint = GetRoleSlot(slot);
             EquipmentFragment equipment = endpoint?.Item?.RuntimeItem?.GetFragment<EquipmentFragment>();
             return equipment != null && equipment.HeldWeaponKind != HeldWeaponKind.None ? endpoint : null;
         }
@@ -50,8 +50,8 @@ namespace RPG4.LoadoutTemplate
         public bool CanFire(ItemId id)
         {
             RuntimeItem item = CurrentWeaponEntry()?.RuntimeItem;
-            return item != null && item.ItemId == id && !LoadoutRuntimeItems.IsReserved(item)
-                && FirearmAmmoRules.TryGetShotParameters(item, manifestCatalog, out _);
+            return item != null && item.ItemId == id && !IsReserved(item)
+                && FirearmAmmoRules.TryPreviewShot(item, ManifestCatalog, 0, out _);
         }
 
         // 用同一角色事务提交单发差量，成功后返回扣弹前固定的弹种与参数。
@@ -70,13 +70,12 @@ namespace RPG4.LoadoutTemplate
                 {
                     try
                     {
-                        if (!PreparedFirearmShot.TryPrepare(CurrentWeaponEndpoint(), weaponId, manifestCatalog, out shot, out error))
+                        if (!PreparedFirearmShot.TryPrepare(CurrentWeaponEndpoint(), weaponId, ManifestCatalog, out shot, out error))
                             return false;
                     }
                     catch (Exception invalid) { return Fail(invalid.Message, out error); }
                 }
-                var key = CreateOperationKey(LoadoutOperationChannel.FirearmShot);
-                if (!coordinator.TryCommitShot(shot, CurrentWeaponEndpoint(), key, before, out failure))
+                if (!coordinator.TryCommitShot(shot, CurrentWeaponEndpoint(), before, out failure))
                     return Fail(failure.Reason, out error);
                 round = shot.Round;
                 coordinator.Flush();
@@ -89,7 +88,7 @@ namespace RPG4.LoadoutTemplate
         {
             RuntimeItem weapon = work.Find(weaponId);
             WeaponItemState state = weapon?.WeaponState;
-            if (state == null || LoadoutRuntimeItems.IsReserved(weapon) || !FirearmAmmoRules.CanChamber(state, manifestCatalog))
+            if (state == null || IsReserved(weapon) || !FirearmAmmoRules.CanChamber(state, ManifestCatalog))
                 return "武器不可用、已上膛或弹匣没有兼容弹药。";
             BackpackTag next = state.Magazine.MagazineState.RemoveFirst();
             state.ApplyRuntime(state.Durability, next, state.ShotSequence);

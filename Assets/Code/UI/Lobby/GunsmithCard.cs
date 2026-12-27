@@ -17,19 +17,19 @@ internal sealed class GunsmithCard : MonoBehaviour
     internal GunsmithButton Button => button;
     internal RectTransform Rect => (RectTransform)transform;
 
-    internal void Bind(ItemDisplayData data, Sprite symbol, string slotTitle, bool current, bool unavailable)
+    internal void Bind(InventoryEntry data, Sprite symbol, string slotTitle, bool current, bool unavailable)
     {
         bool mag = data?.RuntimeItem?.MagazineState != null;
         background.sprite = data == null ? empty : mag ? magazine : part;
         header.SetActive(slotTitle != null);
         title.text = slotTitle ?? "";
         category.sprite = symbol;
-        icon.sprite = data?.Icon;
+        icon.sprite = data?.Definition.Icon;
         icon.enabled = icon.sprite;
         badge.sprite = mag ? magazineBadge : partBadge;
         badge.gameObject.SetActive(data != null);
         badgeIcon.sprite = symbol;
-        itemName.text = data?.Name ?? (slotTitle == null ? "卸下" : "无");
+        itemName.text = data?.Definition.DisplayName ?? (slotTitle == null ? "卸下" : "无");
         amount.text = mag && !unavailable ? data.RuntimeItem.MagazineState.RoundCount.ToString() : "";
         mark.enabled = data != null && (!mag || unavailable);
         mark.sprite = unavailable ? missing : current ? installed : added;

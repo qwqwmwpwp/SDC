@@ -19,21 +19,11 @@ namespace RPG4.LoadoutTemplate
             new LoadoutRuleConstraint(tagSource, matchMode, allowedTags, deniedTags);
 
         // 以当前槽位配置直接检查条目的标签。
-        public bool Accepts(ItemDisplayData item, out string reason)
+        public bool Accepts(InventoryEntry item, out string reason)
         {
             reason = null;
             return item == null || LoadoutRuleConstraint.Accepts(tagSource, matchMode,
-                allowedTags ?? Array.Empty<BackpackTag>(), deniedTags ?? Array.Empty<BackpackTag>(), item.ItemType, item.EquipmentType, out reason);
+                allowedTags ?? Array.Empty<BackpackTag>(), deniedTags ?? Array.Empty<BackpackTag>(), item.Definition.ItemType, item.Definition.EquipmentType, out reason);
         }
-
-        internal static LoadoutSlotRule CreateRuntime(BackpackTag allowedTag)
-        {
-            var rule = CreateInstance<LoadoutSlotRule>();
-            rule.hideFlags = HideFlags.DontSave;
-            rule.allowedTags = new[] { allowedTag };
-            return rule;
-        }
-
     }
 }
-

@@ -4,11 +4,10 @@ using UnityEngine.UI;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>显示格子反馈，将空白格上的拖动交给滚动区。</summary>
+    /// <summary>格子只显示反馈，空白处的拖动由事件系统交给上层滚动区。</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(RectTransform), typeof(Image))]
-    public sealed class CellUI : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IBeginDragHandler,
-        IDragHandler, IEndDragHandler, IPointerEnterHandler, IPointerExitHandler
+    public sealed class CellUI : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
     {
         [SerializeField] private Image background;
         [SerializeField] private Color hoveredColor = new Color(0.65f, 0.8f, 1f, 0.25f);
@@ -17,10 +16,6 @@ namespace RPG4.LoadoutTemplate
         private RectTransform rect;
         private Color normalColor;
         private bool cachedColor;
-        private ScrollRect scroll;
-        private int scrollPointerId = int.MinValue;
-        private PointerEventData lastScrollPointer;
-
         public ContainerUI Owner { get; private set; }
         public RectTransform RectTransform => rect != null ? rect : (rect = (RectTransform)transform);
 
@@ -28,14 +23,6 @@ namespace RPG4.LoadoutTemplate
         {
             if (background != null) background.raycastTarget = true;
             SetFeedback(CellFeedback.Normal);
-        }
-
-        private void OnDisable()
-        {
-            if (scroll != null && lastScrollPointer != null) scroll.OnEndDrag(lastScrollPointer);
-            scroll = null;
-            lastScrollPointer = null;
-            scrollPointerId = int.MinValue;
         }
 
         internal void Bind(ContainerUI owner) => Owner = owner;
@@ -56,31 +43,6 @@ namespace RPG4.LoadoutTemplate
             cachedColor = true;
         }
 
-        public void OnPointerDown(PointerEventData e) { }
-        public void OnPointerUp(PointerEventData e) { }
-        public void OnBeginDrag(PointerEventData e)
-        {
-            if (e.button != PointerEventData.InputButton.Left) return;
-            scroll = GetComponentInParent<ScrollRect>();
-            if (scroll == null || !scroll.isActiveAndEnabled) { scroll = null; return; }
-            scrollPointerId = e.pointerId;
-            lastScrollPointer = e;
-            scroll.OnBeginDrag(e);
-        }
-        public void OnDrag(PointerEventData e)
-        {
-            if (scroll == null || e.pointerId != scrollPointerId) return;
-            lastScrollPointer = e;
-            scroll.OnDrag(e);
-        }
-        public void OnEndDrag(PointerEventData e)
-        {
-            if (scroll == null || e.pointerId != scrollPointerId) return;
-            scroll.OnEndDrag(e);
-            scroll = null;
-            lastScrollPointer = null;
-            scrollPointerId = int.MinValue;
-        }
         public void OnPointerEnter(PointerEventData e)
         {
             if (Owner == null || !Owner.HasPlacementPreview) SetFeedback(CellFeedback.Hovered);

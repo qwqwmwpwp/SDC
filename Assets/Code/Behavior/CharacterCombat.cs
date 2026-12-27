@@ -75,10 +75,10 @@ internal sealed class CharacterCombat
         if (selection.HasValue && execution.AllowsWeapon && equipment.isActiveAndEnabled)
         {
             if (actor.Inventory != null) actor.Inventory.TrySelectWeapon(selection.Value);
-            else if (equipment.Role && equipment.Role.isActiveAndEnabled)
+            else if (equipment.Role != null && equipment.Role.IsActive)
                 equipment.Role.TrySelectWeapon(selection.Value, out _);
         }
-        if (!token.IsRunning || !equipment || !equipment.Role) return;
+        if (!token.IsRunning || !equipment || equipment.Role == null) return;
         var role = equipment.Role;
         var requested = input.Frame.Selection;
         if (input.AllowsWeapon && requested.HasValue &&

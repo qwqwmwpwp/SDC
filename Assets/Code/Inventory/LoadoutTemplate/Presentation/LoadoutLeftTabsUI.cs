@@ -51,6 +51,8 @@ namespace RPG4.LoadoutTemplate
         // 同步两个内容根的显隐和对应按钮的底图。
         private void Display(bool showHealth)
         {
+            // 健康页仍可存取容器，但不把物品自动装备到隐藏的六个槽位。
+            dragController.AllowEquipment = !showHealth;
             equipmentPage.SetActive(!showHealth);
             healthPage.SetActive(showHealth);
             Style(equipmentTab, equipmentMark, equipmentLabel, !showHealth);

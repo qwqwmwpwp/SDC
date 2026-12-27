@@ -45,7 +45,7 @@ internal sealed class InventoryGround
         }
     }
 
-    internal void Populate(LootSpawn[] points, RoleLoadoutController template)
+    internal void Populate(LootSpawn[] points, LoadoutCatalog catalog)
     {
         if (points == null) return;
         LootAvailability = new byte[points.Length];
@@ -53,15 +53,15 @@ internal sealed class InventoryGround
         {
             var point = points[index];
             if (point?.items == null) continue;
-            var items = new List<ItemDisplayData>();
+            var items = new List<InventoryEntry>();
             foreach (var entry in point.items)
             {
                 if (entry == null || entry.chance <= 0f ||
                     entry.chance < 1f && UnityEngine.Random.value >= entry.chance) continue;
-                items.Add(template.CreateMapItem(entry.definition, entry.count, entry.magazine));
+                items.Add(MapLoot.CreateItem(catalog, entry.definition, entry.count, entry.magazine));
             }
             if (items.Count > 0)
-                Add(new Pile(point.position, RoleLoadoutController.CreateMapLoot(items),
+                Add(new Pile(point.position, MapLoot.Pack(items),
                     string.IsNullOrWhiteSpace(point.label) ? "物资" : point.label), index);
         }
     }
@@ -70,17 +70,25 @@ internal sealed class InventoryGround
     internal bool DropCorpse(Player actor, out string error)
     {
         var role = actor ? actor.Inventory?.Role : null;
-        if (!role) { error = "缺少可移交的角色库存。"; return false; }
+        if (role == null) { error = "缺少可移交的角色库存。"; return false; }
         var position = actor.InteractionPosition;
+        var pile = new Pile(position, new LootSource(), actor.IsBot ? "敌兵遗物" : "玩家遗物");
         try
         {
-            if (role.TryPrepareCorpseLoot(out var source, out error) && role.CommitCorpseLoot(source, out error))
-            {
-                if (!source.IsEmpty) Add(new Pile(position, source, actor.IsBot ? "敌兵遗物" : "玩家遗物"));
-                return true;
-            }
+            // 登记和订阅先完成。来源激活前查询始终视为空，库存提交的监听者不会看到移交空档。
+            Add(pile);
+            if (role.TryTransferCorpseLoot(pile.Source, out error)) return true;
         }
-        catch (Exception exception) { error = exception.Message; }
+        catch (Exception exception)
+        {
+            // 提交后的通知失败不能触发第二次掉落或把已移交物品重新记为失败。
+            if (pile.Source.IsActive) { Debug.LogException(exception); error = null; return true; }
+            error = exception.Message;
+        }
+        finally
+        {
+            if (pile.Source.IsEmpty) piles.Remove(pile);
+        }
 
         LoadoutSlotValue[] items = null;
         try
@@ -104,7 +112,7 @@ internal sealed class InventoryGround
     private void Add(Pile pile, int mapIndex = -1)
     {
         piles.Add(pile);
-        Revision++;
+        if (pile.Source.IsActive) Revision++;
         bool empty = pile.Source.IsEmpty;
         if (mapIndex >= 0) LootAvailability[mapIndex] = (byte)(empty ? 0 : 1);
         // 只在可选来源发生增减时通知旁观者重新查找，普通格子变化由正在查看该来源的人接收。

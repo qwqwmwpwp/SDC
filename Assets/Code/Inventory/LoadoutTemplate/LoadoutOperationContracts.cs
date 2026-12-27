@@ -22,22 +22,7 @@ namespace RPG4.LoadoutTemplate
 
     public enum LoadoutOperationChannel { Inventory, Loot, Runtime, Local, System, FirearmShot }
 
-    public readonly struct LoadoutOperationKey
-    {
-        public LoadoutOperationKey(uint actorNetId, string epoch, string session,
-            LoadoutOperationChannel channel, int requestId)
-        {
-            ActorNetId = actorNetId; Epoch = epoch ?? string.Empty; Session = session ?? string.Empty;
-            Channel = channel; RequestId = requestId;
-        }
-        public uint ActorNetId { get; }
-        public string Epoch { get; }
-        public string Session { get; }
-        public LoadoutOperationChannel Channel { get; }
-        public int RequestId { get; }
-    }
-
-    public readonly struct LoadoutStateVersion
+    internal readonly struct LoadoutStateVersion
     {
         public LoadoutStateVersion(string epoch, long roleRevision, string sourceId, int sourceRevision)
         {
@@ -50,58 +35,50 @@ namespace RPG4.LoadoutTemplate
         public int SourceRevision { get; }
     }
 
-    public sealed class LoadoutEndpointChange
+    internal readonly struct LoadoutEndpointChange
     {
-        public LoadoutEndpointChange(string endpointId, int beforeRevision, int afterRevision,
-            IEnumerable<string> itemIds)
+        public LoadoutEndpointChange(string endpointId, int beforeRevision, int afterRevision)
         {
             EndpointId = endpointId ?? string.Empty; BeforeRevision = beforeRevision; AfterRevision = afterRevision;
-            ItemIds = Array.AsReadOnly(itemIds == null ? Array.Empty<string>() : new List<string>(itemIds).ToArray());
         }
         public string EndpointId { get; }
         public int BeforeRevision { get; }
         public int AfterRevision { get; }
-        public IReadOnlyList<string> ItemIds { get; }
     }
 
     public sealed class LoadoutCommitRecord
     {
-        public LoadoutCommitRecord(LoadoutOperationKey key, LoadoutStateVersion before, LoadoutStateVersion after,
-            IEnumerable<LoadoutEndpointChange> changes, bool runtimeItemsChanged = false, bool selectedWeaponChanged = false,
+        // 提交完成后候选列表不再修改。只对外公开只读视图，省去每次提交重复复制。
+        internal LoadoutCommitRecord(LoadoutOperationChannel channel,
+            IReadOnlyList<LoadoutEndpointChange> changes, bool runtimeItemsChanged = false, bool selectedWeaponChanged = false,
             bool detailsComplete = true)
         {
-            Key = key; Before = before; After = after;
-            var copied = new List<LoadoutEndpointChange>();
-            if (changes != null)
-                foreach (LoadoutEndpointChange change in changes)
-                {
-                    if (change == null) throw new ArgumentException("提交记录不能包含空端点变化。", nameof(changes));
-                    copied.Add(new LoadoutEndpointChange(change.EndpointId, change.BeforeRevision, change.AfterRevision, change.ItemIds));
-                }
-            Changes = copied.AsReadOnly();
+            Channel = channel;
+            Changes = changes ?? Array.Empty<LoadoutEndpointChange>();
             RuntimeItemsChanged = runtimeItemsChanged; SelectedWeaponChanged = selectedWeaponChanged;
             DetailsComplete = detailsComplete;
         }
-        public LoadoutOperationKey Key { get; }
-        public LoadoutStateVersion Before { get; }
-        public LoadoutStateVersion After { get; }
-        public IReadOnlyList<LoadoutEndpointChange> Changes { get; }
-        public bool RuntimeItemsChanged { get; }
-        public bool SelectedWeaponChanged { get; }
+
+        // 只有原位扣弹才不需要重绑武器。同编号的全量副本也会替换物品引用。
+        internal static LoadoutCommitRecord Shot(LoadoutEndpointChange change) =>
+            new LoadoutCommitRecord(LoadoutOperationChannel.FirearmShot, new[] { change }, runtimeItemsChanged: true)
+                { IsShotDelta = true };
+
+        public bool IsShotDelta { get; private set; }
+        internal LoadoutOperationChannel Channel { get; }
+        internal IReadOnlyList<LoadoutEndpointChange> Changes { get; }
+        internal bool RuntimeItemsChanged { get; }
+        internal bool SelectedWeaponChanged { get; }
         /// <summary>为 false 时 Changes 是提交摘要，完整状态由同批权威快照提供。</summary>
-        public bool DetailsComplete { get; }
+        internal bool DetailsComplete { get; }
     }
 
     public sealed class LoadoutOperationOutcome
     {
-        public LoadoutOperationOutcome(LoadoutOperationKey key, LoadoutResultCode code, string message,
-            LoadoutCommitRecord commit, LoadoutStateVersion current)
-        { Key = key; Code = code; Message = message ?? string.Empty; Commit = commit; Current = current; }
-        public LoadoutOperationKey Key { get; }
+        internal LoadoutOperationOutcome(LoadoutResultCode code, string message)
+        { Code = code; Message = message ?? string.Empty; }
         public LoadoutResultCode Code { get; }
         public string Message { get; }
-        public LoadoutCommitRecord Commit { get; }
-        public LoadoutStateVersion Current { get; }
         public bool Success => Code == LoadoutResultCode.Success;
     }
 }

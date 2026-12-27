@@ -32,7 +32,7 @@ public sealed class LocalWeaponHud : MonoBehaviour
     private void OnEnable()
     {
         if (!player) { enabled = false; return; }
-        if (!player.TryGetComponent(out CharacterEquipment equipment) || !equipment.Role || !backpack || !view)
+        if (!player.TryGetComponent(out CharacterEquipment equipment) || equipment.Role == null || !backpack || !view)
         {
             Debug.LogError("武器 HUD 缺少本机玩家、装备、背包或视图引用。", this);
             enabled = false;
@@ -45,7 +45,7 @@ public sealed class LocalWeaponHud : MonoBehaviour
 
     // 普通单发不改变装备槽和备用匣。余弹另按预测与回执后的实际读数刷新。
     private void OnCommitted(LoadoutCommitRecord commit) =>
-        equipmentDirty |= commit.Key.Channel != LoadoutOperationChannel.FirearmShot;
+        equipmentDirty |= !commit.IsShotDelta;
 
     // 在实际开火与背包更新之后读取当前枪械，按需刷新静态数据和动态进度。
     private void LateUpdate()

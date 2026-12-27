@@ -14,11 +14,11 @@ internal sealed class GunsmithStats
     [SerializeField] private GameObject panel;
     [SerializeField] private GunsmithButton expand, collapse;
     private ItemManifestCatalog catalog;
-    private ItemDisplayData original;
+    private InventoryEntry original;
     private WeaponCombatParameters baseline;
     private BackpackTag ammoType;
 
-    internal void Bind(ItemManifestCatalog items, ItemDisplayData gun)
+    internal void Bind(ItemManifestCatalog items, InventoryEntry gun)
     {
         expand.Click = () => Toggle(true);
         collapse.Click = () => Toggle(false);
@@ -48,7 +48,7 @@ internal sealed class GunsmithStats
         expand.gameObject.SetActive(!value);
     }
 
-    internal void Show(ItemDisplayData display)
+    internal void Show(InventoryEntry display)
     {
         var gun = display.RuntimeItem;
         var state = gun.WeaponState;

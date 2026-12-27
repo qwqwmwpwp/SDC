@@ -8,17 +8,16 @@ namespace RPG4.LoadoutTemplate
     /// <summary>角色权威版本、事务互斥、提交事实和顺序发布的唯一拥有者。</summary>
     internal sealed class LoadoutCommitCoordinator
     {
-        private readonly RoleLoadoutController role;
+        private readonly RoleInventory role;
         private readonly Queue<(LoadoutCommitRecord commit, Action publish)> publications
             = new Queue<(LoadoutCommitRecord, Action)>();
         private bool executing;
         private bool publishing;
 
-        internal LoadoutCommitCoordinator(RoleLoadoutController role, LoadoutStateVersion? previous = null)
+        internal LoadoutCommitCoordinator(RoleInventory role)
         {
             this.role = role;
-            Epoch = previous?.Epoch ?? Guid.NewGuid().ToString("N");
-            Revision = previous?.RoleRevision ?? 0;
+            Epoch = Guid.NewGuid().ToString("N");
         }
 
         internal string Epoch { get; }
@@ -60,7 +59,7 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 在现有事务内一次写入手持槽差量并排队，发布时仍使用统一的提交顺序。
-        internal bool TryCommitShot(PreparedFirearmShot shot, LoadoutSlotEndpoint current, LoadoutOperationKey key,
+        internal bool TryCommitShot(PreparedFirearmShot shot, LoadoutSlotEndpoint current,
             LoadoutStateVersion before, out LoadoutFailure failure)
         {
             using var sample = LoadoutProfiler.Commit.Auto();
@@ -70,8 +69,7 @@ namespace RPG4.LoadoutTemplate
             if (!shot.Matches(current))
                 return Fail(LoadoutResultCode.RevisionConflict, "手持武器或弹药已改变。", out failure);
 
-            var after = new LoadoutStateVersion(Epoch, Revision + 1, before.SourceId, before.SourceRevision);
-            var commit = new LoadoutCommitRecord(key, before, after, new[] { shot.Change }, runtimeItemsChanged: true);
+            var commit = LoadoutCommitRecord.Shot(shot.Change);
             shot.Apply();
             AdvanceVersion();
             Queue(commit, null);
@@ -79,7 +77,7 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 校验参与者的版本，写入本地变更并生成对应的提交记录。
-        internal bool TryCommit(PreparedLoadoutOperation prepared, LoadoutOperationKey key,
+        internal bool TryCommit(PreparedLoadoutOperation prepared, LoadoutOperationChannel channel,
             LoadoutStateVersion before, LootSource source, out LoadoutCommitRecord commit,
             out LoadoutFailure failure, Action completeModel = null)
         {
@@ -91,16 +89,12 @@ namespace RPG4.LoadoutTemplate
             {
                 if (!string.Equals(source.Id, before.SourceId, StringComparison.Ordinal) || source.Revision != before.SourceRevision)
                     return Fail(LoadoutResultCode.RevisionConflict, "战利品库存版本已改变。", out failure);
-                int writes = 0;
-                foreach (ILoadoutEndpoint endpoint in prepared.Candidates.Keys)
-                    if (source.Owns(endpoint)) writes++;
-                if (source.Revision > int.MaxValue - writes)
+                if (source.Revision > int.MaxValue - prepared.CountWrites(source))
                     return Fail(LoadoutResultCode.RevisionConflict, "战利品库存版本已达到上限。", out failure);
             }
-            if (!prepared.TryCommit(out failure)) return false;
+            if (!prepared.TryCommit(channel, out commit, out failure)) return false;
             completeModel?.Invoke();
             AdvanceVersion();
-            commit = prepared.CreateCommitRecord(key, before, Capture(source));
             return true;
         }
 
@@ -119,19 +113,19 @@ namespace RPG4.LoadoutTemplate
                 while (publications.Count != 0)
                 {
                     var next = publications.Dequeue();
-                    // 保持先提交、再刷新端点的顺序，订阅者引发的后续提交留给下一轮。
+                    // 每笔先推送提交记录，再刷新外部来源与角色窗口。回调引发的新事务按顺序处理。
                     EventBus.Global.Publish(LoadoutChannels.Committed, role, next.commit);
                     if (next.publish != null) Notify(next.publish);
-                    if (role != null) Notify(role.PublishRuntimeChanged);
+                    Notify(role.PublishRuntimeChanged);
                 }
             }
             finally { publishing = false; }
         }
 
-        private void Notify(Action action)
+        private static void Notify(Action action)
         {
             try { action(); }
-            catch (Exception exception) { Debug.LogException(exception, role); }
+            catch (Exception exception) { Debug.LogException(exception); }
         }
 
         private static bool Fail(LoadoutResultCode code, string reason, out LoadoutFailure failure)

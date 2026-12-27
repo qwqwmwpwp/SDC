@@ -105,7 +105,7 @@ namespace RPG4.Backpack.Items
         }
 
         /// <summary>设置堆叠数，超出 1..单堆上限时抛出异常。</summary>
-        public void SetStackCount(int value)
+        internal void SetStackCount(int value)
         {
             int maxStackSize = MaxStackSize;
             if (value < 1 || value > maxStackSize)

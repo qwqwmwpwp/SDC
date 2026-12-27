@@ -1,6 +1,6 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using RPG4.Backpack.Core;
 
 namespace RPG4.Backpack.Items
@@ -109,7 +109,7 @@ namespace RPG4.Backpack.Items
 
             byte[] buffer = new byte[HeaderBytes + numbers.Count * NodeBytes];
             buffer[0] = 1; // 旧的纯数值API保持v1线格式。
-            WriteUInt16(buffer, 1, (ushort)numbers.Count);
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(1), (ushort)numbers.Count);
 
             int offset = HeaderBytes;
             for (int i = 0; i < numbers.Count; i++)
@@ -129,9 +129,9 @@ namespace RPG4.Backpack.Items
                     return false;
                 }
 
-                WriteUInt16(buffer, offset, (ushort)state.FragmentIndex);
-                WriteInt16(buffer, offset + 2, (short)state.ModifierIndex);
-                WriteInt32(buffer, offset + 4, ToInt32Bits(state.Value));
+                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(offset), (ushort)state.FragmentIndex);
+                BinaryPrimitives.WriteInt16LittleEndian(buffer.AsSpan(offset + 2), (short)state.ModifierIndex);
+                BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(offset + 4), BitConverter.SingleToInt32Bits(state.Value));
                 offset += NodeBytes;
             }
 
@@ -169,7 +169,7 @@ namespace RPG4.Backpack.Items
                 return false;
             }
 
-            int count = ReadUInt16(payload, 1);
+            int count = BinaryPrimitives.ReadUInt16LittleEndian(payload.AsSpan(1));
             if (count > RuntimeItemSnapshot.MaxNumberStateCount)
             {
                 error = $"载荷声明的节点数量 {count} 超过上限 {RuntimeItemSnapshot.MaxNumberStateCount}。";
@@ -187,9 +187,9 @@ namespace RPG4.Backpack.Items
             int offset = HeaderBytes;
             for (int i = 0; i < count; i++)
             {
-                int fragmentIndex = ReadUInt16(payload, offset);
-                int modifierIndex = ReadInt16(payload, offset + 2);
-                float value = ToSingle(ReadInt32(payload, offset + 4));
+                int fragmentIndex = BinaryPrimitives.ReadUInt16LittleEndian(payload.AsSpan(offset));
+                int modifierIndex = BinaryPrimitives.ReadInt16LittleEndian(payload.AsSpan(offset + 2));
+                float value = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(offset + 4)));
                 if (float.IsNaN(value) || float.IsInfinity(value))
                 {
                     error = $"载荷第 {i} 个节点的数值 {value} 不是有限数。";
@@ -289,55 +289,6 @@ namespace RPG4.Backpack.Items
             return true;
         }
 
-        /// <summary>以小端写入 16 位无符号整数。</summary>
-        private static void WriteUInt16(byte[] buffer, int offset, ushort value)
-        {
-            buffer[offset] = (byte)value;
-            buffer[offset + 1] = (byte)(value >> 8);
-        }
-
-        /// <summary>以小端读取 16 位无符号整数。</summary>
-        private static ushort ReadUInt16(byte[] buffer, int offset)
-        {
-            return (ushort)(buffer[offset] | (buffer[offset + 1] << 8));
-        }
-
-        /// <summary>以小端写入 16 位有符号整数。</summary>
-        private static void WriteInt16(byte[] buffer, int offset, short value)
-        {
-            WriteUInt16(buffer, offset, unchecked((ushort)value));
-        }
-
-        /// <summary>以小端读取 16 位有符号整数。</summary>
-        private static short ReadInt16(byte[] buffer, int offset)
-        {
-            return unchecked((short)ReadUInt16(buffer, offset));
-        }
-
-        /// <summary>以小端写入 32 位有符号整数。</summary>
-        private static void WriteInt32(byte[] buffer, int offset, int value)
-        {
-            buffer[offset] = (byte)value;
-            buffer[offset + 1] = (byte)(value >> 8);
-            buffer[offset + 2] = (byte)(value >> 16);
-            buffer[offset + 3] = (byte)(value >> 24);
-        }
-
-        /// <summary>以小端读取 32 位有符号整数。</summary>
-        private static int ReadInt32(byte[] buffer, int offset)
-        {
-            return buffer[offset]
-                | (buffer[offset + 1] << 8)
-                | (buffer[offset + 2] << 16)
-                | (buffer[offset + 3] << 24);
-        }
-
-        /// <summary>把 float 的位模式转为 int（位级重解释，无分配）。</summary>
-        private static int ToInt32Bits(float value) => new FloatBits { Float = value }.Int;
-
-        /// <summary>把 int 的位模式转为 float（位级重解释，无分配）。</summary>
-        private static float ToSingle(int bits) => new FloatBits { Int = bits }.Float;
-
         /// <summary>数值节点：坐标 + 可读写的运行时数值节点引用。</summary>
         private readonly struct NumberNode
         {
@@ -362,15 +313,6 @@ namespace RPG4.Backpack.Items
                     ? "Fragments[" + FragmentIndex + "]"
                     : "Fragments[" + FragmentIndex + "].Modifiers[" + ModifierIndex + "]";
             }
-        }
-
-        /// <summary>float 与 int 的位级重叠视图（避免 unsafe，且不依赖 BitConverter 的分配）。</summary>
-        [StructLayout(LayoutKind.Explicit)]
-        private struct FloatBits
-        {
-            [FieldOffset(0)] public float Float; // float 视图。
-
-            [FieldOffset(0)] public int Int; // int 位视图。
         }
     }
 }

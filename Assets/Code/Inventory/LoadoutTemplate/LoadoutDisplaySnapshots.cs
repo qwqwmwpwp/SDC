@@ -10,16 +10,16 @@ namespace RPG4.LoadoutTemplate
     {
         private readonly long sourceIdentity;
 
-        private ItemDisplaySnapshot(ItemDisplayData item)
+        private ItemDisplaySnapshot(InventoryEntry item)
         {
             sourceIdentity = LoadoutRuleSnapshot.IdentityOf(item);
             Id = item.Id;
             Origin = item.Origin;
             OriginalSize = item.OriginalSize;
             Rotated = item.Rotated;
-            Icon = item.Icon;
+            Icon = item.Definition.Icon;
             Count = item.Count;
-            Name = item.Name;
+            Name = item.Definition.DisplayName;
             // 只在构造界面快照时读运行时数据，弹匣内子弹与堆叠数量分别显示。
             var weapon = item.RuntimeItem?.WeaponState;
             var magazine = weapon?.Magazine?.MagazineState ?? item.RuntimeItem?.MagazineState;
@@ -27,7 +27,7 @@ namespace RPG4.LoadoutTemplate
             Chambered = weapon != null && !weapon.ChamberAmmo.IsEmpty;
             Capacity = magazine?.Capacity ?? 0;
             Rounds = magazine?.RoundCount ?? 0;
-            ItemType = item.ItemType;
+            ItemType = item.Definition.ItemType;
             IsContainer = item.IsContainer;
         }
 
@@ -46,7 +46,7 @@ namespace RPG4.LoadoutTemplate
         public BackpackTag ItemType { get; }
         public bool IsContainer { get; }
 
-        public static ItemDisplaySnapshot Capture(ItemDisplayData item) =>
+        public static ItemDisplaySnapshot Capture(InventoryEntry item) =>
             item == null ? null : new ItemDisplaySnapshot(item);
 
         /// <summary>重复采样同一库存条目时，视图沿用当前交互绑定。</summary>
@@ -68,34 +68,42 @@ namespace RPG4.LoadoutTemplate
     {
         private ContainerDisplaySnapshot(ContainerSnapshot source, ulong[] reserved)
         {
-            Id = source.Id;
-            Kind = source.Kind;
             EventSource = source.EventSource;
-            Revision = source.Revision;
-            IsSlot = source.IsSlot;
-            RejectContainers = source.RejectContainers;
-            IsReady = source.IsReady;
-            WithdrawalOnly = source.WithdrawalOnly;
             var items = new List<ItemDisplaySnapshot>(source.Items.Count);
-            foreach (ItemDisplayData item in source.Items)
+            foreach (InventoryEntry item in source.Items)
                 items.Add(ItemDisplaySnapshot.Capture(item));
             Items = items.AsReadOnly();
-            ValidCells = source.ValidCells == null ? null
-                : Array.AsReadOnly(new List<Vector2Int>(source.ValidCells).ToArray());
+            ValidCells = source.ValidCells;
             Rules = LoadoutRuleSnapshot.Capture(source, reserved);
         }
 
-        public string Id { get; }
-        public ContainerKind Kind { get; }
+        public string Id => Rules.Id;
+        public ContainerKind Kind => Rules.Kind;
         public IReadOnlyList<ItemDisplaySnapshot> Items { get; }
         public IReadOnlyList<Vector2Int> ValidCells { get; }
         public object EventSource { get; }
-        public int Revision { get; }
-        public bool IsSlot { get; }
-        public bool RejectContainers { get; }
-        public bool IsReady { get; }
-        public bool WithdrawalOnly { get; }
-        public LoadoutRuleSnapshot Rules { get; }
+        public int Revision => Rules.Revision;
+        public bool IsSlot => Rules.IsSlot;
+        public bool RejectContainers => Rules.RejectContainers;
+        public bool IsReady => Rules.IsReady;
+        public bool WithdrawalOnly => Rules.WithdrawalOnly;
+        public bool IsGroundGrid => Rules.IsGroundGrid;
+        public bool IsGroundBody => Rules.IsGroundBody;
+        internal LoadoutRuleSnapshot Rules { get; }
+
+        // 首次查询才为本次不可变快照建立占格索引，格线绘制和快捷选位共用。
+        private LoadoutGrid index;
+        public bool TryGetGrid(out LoadoutGrid grid, out string error)
+        {
+            error = null;
+            grid = index;
+            if (grid != null) return true;
+            if (IsSlot || ValidCells == null) { error = "容器快照缺少网格。"; return false; }
+            if (!LoadoutOperations.ValidateRules(Rules, Rules.Items, out var failure, out var result))
+            { error = failure.Reason; return false; }
+            index = grid = result;
+            return true;
+        }
 
         // 比较位置、权限及嵌套物品规则，识别同版本下的预占变化。
         public bool HasSameState(ContainerDisplaySnapshot other) => other != null

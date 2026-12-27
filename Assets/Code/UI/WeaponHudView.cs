@@ -34,9 +34,9 @@ public sealed class WeaponHudView : MonoBehaviour
     internal void SetVisible(bool visible) => gameObject.SetActive(visible);
 
     // 按已确认的装备更新剪影和兼容备用匣数量。
-    internal void SetWeapon(ItemDisplayData item, int spare)
+    internal void SetWeapon(InventoryEntry item, int spare)
     {
-        Sprite sprite = item.Icon;
+        Sprite sprite = item.Definition.Icon;
         foreach (var entry in weaponIcons)
         {
             if (!entry.definition || !entry.sprite || entry.definition.DefinitionId != item.DefinitionId) continue;

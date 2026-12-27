@@ -21,7 +21,7 @@ public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
     private Player owner;
     private LoadoutTemplateUI layout;
     private CharacterHealth health;
-    private RoleLoadoutController role;
+    private RoleInventory role;
     private LoadoutPortrait portrait;
     private EventSubscription commits;
     private bool refresh;
@@ -48,7 +48,7 @@ public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
     {
         var equipment = owner ? owner.GetComponent<CharacterEquipment>() : null;
         // 大厅只复用装备槽，关闭整个展示子树，避免透明预览块抢走大厅按钮的射线。
-        viewRoot.SetActive(equipment && equipment.Role);
+        viewRoot.SetActive(equipment && equipment.Role != null);
         if (!viewRoot.activeSelf) return;
         role = equipment.Role;
         layout = GetComponentInParent<LoadoutTemplateUI>();
@@ -105,13 +105,13 @@ public sealed class LoadoutCharacterPreview : MonoBehaviour, IDragHandler
     // 只反映提交后的实际手持，包含所选槽变空时的回退。旧枪卸下的通知可能早于新枪挂载。
     private void LateUpdate()
     {
-        if (portrait == null || !role) return;
+        if (portrait == null || role == null) return;
         if (refresh)
         {
             refresh = false;
             var entry = role.CurrentWeaponEntry(out var slot);
             layout.SetHeld(entry != null ? slot : null);
-            portrait.Equip(CharacterEquipment.ResolveGrips(role, entry), entry?.RuntimeItem);
+            portrait.Equip(CharacterEquipment.ResolveGrips(entry), entry?.RuntimeItem);
         }
         portrait.Pose();
     }

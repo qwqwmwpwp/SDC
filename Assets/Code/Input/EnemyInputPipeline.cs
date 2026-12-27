@@ -78,7 +78,7 @@ public sealed class EnemyInputPipeline : CharacterInputPipeline
     // 只在订阅时读取库存地址，运行时从战斗模块取得武器状态。
     private void OnEnable()
     {
-        if (TryGetComponent(out CharacterEquipment equipment) && equipment.Role)
+        if (TryGetComponent(out CharacterEquipment equipment) && equipment.Role != null)
             inventoryChanges = EventBus.Global.Subscribe<LoadoutCommitRecord>(
                 LoadoutChannels.Committed, equipment.Role, this, OnInventoryChanged);
     }

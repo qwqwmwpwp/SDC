@@ -6,7 +6,7 @@ using RPG4.LoadoutTemplate;
 // 将手持枪械的换匣、上膛和扣弹限定在其所属角色的库存事务中。
 internal sealed class CharacterFirearmInventory : IFirearmInventory
 {
-    private readonly RoleLoadoutController role;
+    private readonly RoleInventory role;
     private readonly List<(RuntimeItem item, int count, int order)> candidates = new();
     public ItemManifestCatalog Catalog => role.ManifestCatalog;
     public bool IsAuthority => role.IsAuthority;
@@ -15,7 +15,7 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
     internal ulong RequestId { get; private set; }
 
     // 绑定本角色实际持有物品的库存端。
-    internal CharacterFirearmInventory(RoleLoadoutController role)
+    internal CharacterFirearmInventory(RoleInventory role)
     {
         this.role = role;
     }
@@ -39,7 +39,7 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
 
     public bool CanFire(ItemId weaponId)
     {
-        if (!role || !role.isActiveAndEnabled) return false;
+        if (role == null || !role.IsActive) return false;
         if (IsAuthority) return role.CanFire(weaponId);
         return TryPredict(weaponId, false, out _);
     }
@@ -48,7 +48,7 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
     public bool TryStartShot(ItemId weaponId, out ConsumedRound round)
     {
         round = default;
-        if (!role || !role.isActiveAndEnabled) return false;
+        if (role == null || !role.IsActive) return false;
         if (IsAuthority) return role.TryConsumeShot(weaponId, out round, out _);
         return TryPredict(weaponId, true, out round);
     }
@@ -132,7 +132,7 @@ internal sealed class CharacterFirearmInventory : IFirearmInventory
         weapon.Assembly.CanAccept(ItemAssemblySlots.Magazine, item, Catalog);
 
     // 核实物品仍是角色手里的同一支枪。
-    private bool IsEquipped(ItemId id) => role && role.isActiveAndEnabled
+    private bool IsEquipped(ItemId id) => role != null && role.IsActive
         && role.CurrentWeaponEntry()?.RuntimeItem?.ItemId == id;
 
     // 在库存端交换已选弹匣，失败时保留现有弹匣及储物位置。

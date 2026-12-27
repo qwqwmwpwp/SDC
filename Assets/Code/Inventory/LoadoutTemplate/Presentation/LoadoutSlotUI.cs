@@ -26,7 +26,6 @@ namespace RPG4.LoadoutTemplate
 
         private Color normalColor;
         private bool cachedColor, dragging, hasPreview;
-        private LoadoutDragVisual interaction;
 
         internal void SetEquipment(LoadoutEquipmentSlotId id, Sprite empty)
         {
@@ -75,18 +74,14 @@ namespace RPG4.LoadoutTemplate
         // 视图隐藏时恢复被拖动物品的外观。
         private void OnDisable()
         {
-            if (drag) drag.Leave(this);
-            interaction?.Dispose();
             hasPreview = false;
-            SetDragState(false);
-            SetFeedback(CellFeedback.Normal);
+            CancelInteraction();
         }
 
         // 还原当前拖动状态。
         public void CancelInteraction()
         {
-            interaction?.Cancel();
-            SetDragState(false);
+            if (drag) drag.Detach(this);
             SetFeedback(CellFeedback.Normal);
         }
 
@@ -103,7 +98,6 @@ namespace RPG4.LoadoutTemplate
             Snapshot = state;
             Refresh();
             if (drag) drag.RefreshHover(this, Data);
-            BindInteraction();
         }
 
         // 对当前落点显示允许或拒绝反馈。
@@ -113,35 +107,7 @@ namespace RPG4.LoadoutTemplate
             SetFeedback(!hasPreview ? CellFeedback.Normal : preview.Value.Allowed ? CellFeedback.Allowed : CellFeedback.Blocked);
         }
 
-        // 由槽位接收指针事件，拖动层单独绘制当前物品。
-        private void BindInteraction()
-        {
-            if (interaction == null)
-                interaction = new LoadoutDragVisual(this);
-            interaction.Bind(Session);
-        }
-
-        // 以槽内图标的实际大小和位置创建随指针移动的图像，底板仍可接收落点。
-        internal RectTransform CreateDragIcon(RectTransform layer, Sprite sprite)
-        {
-            RectTransform source = icon != null ? icon.rectTransform : RectTransform;
-            var image = new GameObject("装备拖动图标", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
-            image.gameObject.layer = layer.gameObject.layer;
-            image.raycastTarget = false;
-            image.sprite = sprite;
-            image.preserveAspect = true;
-            if (icon != null)
-            {
-                image.color = icon.color;
-                image.material = icon.material;
-            }
-            var preview = image.rectTransform;
-            preview.SetParent(source, false);
-            preview.sizeDelta = source.rect.size;
-            preview.anchoredPosition = Vector2.zero;
-            preview.SetParent(layer, true);
-            return preview;
-        }
+        internal Image Icon => icon;
 
         private void Refresh()
         {
@@ -175,7 +141,9 @@ namespace RPG4.LoadoutTemplate
         {
             if (dragging == value) return;
             dragging = value;
-            if (frame) frame.enabled = !value;
+            // 拖动期间指针退出不会清理悬停，结束时按当前持枪状态复原描边。
+            if (!hasPreview) SetFeedback(CellFeedback.Normal);
+            if (frame) frame.SetOrigin(value);
             if (icon && Data != null) icon.color = value ? new Color(1, 1, 1, .22f) : Color.white;
         }
 
@@ -187,19 +155,11 @@ namespace RPG4.LoadoutTemplate
             cachedColor = true;
         }
 
-        public void OnPointerDown(PointerEventData e)
-        {
-            BindInteraction();
-            interaction.Press(e);
-        }
-        public void OnPointerClick(PointerEventData e) => interaction?.Click(e);
-        public void OnBeginDrag(PointerEventData e)
-        {
-            BindInteraction();
-            interaction.Begin(e);
-        }
-        public void OnDrag(PointerEventData e) => interaction?.Move(e);
-        public void OnEndDrag(PointerEventData e) => interaction?.End(e);
+        public void OnPointerDown(PointerEventData e) => drag?.Press(this, e);
+        public void OnPointerClick(PointerEventData e) => drag?.Click(this, e);
+        public void OnBeginDrag(PointerEventData e) => drag?.Begin(this, e);
+        public void OnDrag(PointerEventData e) => drag?.Move(this, e);
+        public void OnEndDrag(PointerEventData e) => drag?.Move(this, e, true);
         public void OnPointerEnter(PointerEventData e)
         {
             if (dragging || hasPreview) return;

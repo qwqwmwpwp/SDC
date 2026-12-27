@@ -48,6 +48,7 @@ namespace RPG4.LoadoutTemplate
         internal ContainerDisplaySnapshot Snapshot { get; private set; }
         internal bool HasPlacementPreview => gridView.HasPlacementPreview;
         internal LoadoutSlotUI Slot => containerSlot;
+        internal ItemViewUI ItemPrefab => itemPrefab;
         internal bool IsReady => isActiveAndEnabled && Snapshot?.IsReady == true && session?.IsActive == true;
 
         private ContainerGridLayout LayoutFor(ContainerDisplaySnapshot state)
@@ -59,7 +60,7 @@ namespace RPG4.LoadoutTemplate
         // 隐藏容器时取消交互，保留窗口最近一次推送的数据。
         private void OnDisable()
         {
-            gridView.CancelInteractions();
+            if (Snapshot != null) GetComponentInParent<LoadoutDragController>()?.Invalidate(Snapshot.EventSource);
             containerSlot?.CancelInteraction();
             ClearFeedback();
         }
@@ -94,7 +95,6 @@ namespace RPG4.LoadoutTemplate
             session = null;
             Snapshot = null;
             containerSlot?.Disconnect();
-            gridView.CancelInteractions();
             ClearFeedback();
             gridView.Hide();
             projection = ContainerDisplayProjection.Empty;
@@ -108,7 +108,6 @@ namespace RPG4.LoadoutTemplate
             if (!layout.Validate(out error) || !ValidatePrefabs(out error) ||
                 !ContainerDisplayProjection.TryFromSnapshot(grid, out var next, out error)) return false;
 
-            // 先切换快照，旧物品被回收时就不会按旧位置还原。
             Snapshot = grid;
             projection = next;
             ArrangeContents(grid);
@@ -170,7 +169,7 @@ namespace RPG4.LoadoutTemplate
             if (!hint) return;
             groundInstructions ??= hint.text;
             hint.text = canCycle ? $"[Q]  {page.Label}  {page.Index + 1}/{page.Count}  [E]" : groundInstructions;
-            groundHint.SetActive(canCycle || page.Count == 1 && Snapshot?.Rules.IsGroundGrid == true);
+            groundHint.SetActive(canCycle || page.Count == 1 && Snapshot?.IsGroundGrid == true);
         }
 
         public void OnPointerClick(PointerEventData eventData)
@@ -178,13 +177,6 @@ namespace RPG4.LoadoutTemplate
             if (!canCycle || eventData.pointerPressRaycast.gameObject != headerBackground.gameObject) return;
             if (eventData.button is PointerEventData.InputButton.Left or PointerEventData.InputButton.Right)
                 GetComponentInParent<LoadoutWindowUI>()?.CycleLoot(eventData.button == PointerEventData.InputButton.Left);
-        }
-
-        /// <summary>恢复当前快照中的位置；已被新快照移除的物品不会重新生成。</summary>
-        internal void RestoreItemVisual(string id)
-        {
-            if (projection.Items.TryGetValue(id, out var item))
-                gridView.RestoreItem(this, LayoutFor(Snapshot), item);
         }
 
         internal Vector3 CellCorner(Vector2Int cell)

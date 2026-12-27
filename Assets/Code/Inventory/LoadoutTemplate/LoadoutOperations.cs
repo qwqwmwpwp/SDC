@@ -5,7 +5,7 @@ using UnityEngine;
 namespace RPG4.LoadoutTemplate
 {
     /// <summary>预测与提交共用的完整候选状态验证。</summary>
-    public static class LoadoutOperations
+    internal static class LoadoutOperations
     {
         public static bool TryEvaluateDetailed(LoadoutRuleSnapshot source, LoadoutRuleSnapshot target,
             LoadoutDropIntent intent, out LoadoutFailure failure) =>
@@ -18,7 +18,7 @@ namespace RPG4.LoadoutTemplate
             if (source.IsWarehouse) return true;
             var item = Find(source.Items, itemId);
             if (item == null) return Fail(LoadoutResultCode.ItemUnavailable, "来源物品已改变。", out failure);
-            if (item.ContainerType == ContainerKind.Backpack && item.StorageItems.Count != 0)
+            if (item.ContainerType == ContainerKind.Backpack && item.HasContents)
                 return Fail(LoadoutResultCode.AccessDenied, "请先清空背包", out failure);
             return true;
         }
@@ -81,8 +81,13 @@ namespace RPG4.LoadoutTemplate
             return same || ValidateRules(target, targetItems, out failure);
         }
 
-        internal static bool ValidateRules(LoadoutRuleSnapshot endpoint, IReadOnlyList<LoadoutRuleItem> items, out LoadoutFailure failure)
+        private static bool ValidateRules(LoadoutRuleSnapshot endpoint, IReadOnlyList<LoadoutRuleItem> items,
+            out LoadoutFailure failure) => ValidateRules(endpoint, items, out failure, out _);
+
+        internal static bool ValidateRules(LoadoutRuleSnapshot endpoint, IReadOnlyList<LoadoutRuleItem> items,
+            out LoadoutFailure failure, out LoadoutGrid grid)
         {
+            grid = null;
             failure = default;
             if (endpoint.IsSlot)
             {
@@ -98,27 +103,19 @@ namespace RPG4.LoadoutTemplate
                     return Fail(LoadoutResultCode.SnapshotInvalid, "容器物品必须关联一个独立储物实例且不可堆叠。", out failure);
                 return Accepts(endpoint.Rule, item, out failure);
             }
-            var valid = new HashSet<Vector2Int>();
-            foreach (Vector2Int cell in endpoint.ValidCells ?? Array.Empty<Vector2Int>())
-                if (!BackpackContainerData.IsSupportedCoordinate(cell) || !valid.Add(cell))
-                    return Fail(LoadoutResultCode.SnapshotInvalid, "容器有效格坐标无效或重复；列坐标必须在 0 到 4 之间。", out failure);
-            var occupied = new HashSet<Vector2Int>();
+            // 每个储物区的物品数使用单字节编码。大型物品可以跨多个格，限制条数而非格数。
+            if (endpoint.Kind != ContainerKind.None && items.Count > byte.MaxValue)
+                return Fail(LoadoutResultCode.CapacityExceeded, "随身容器中的物品数量超过存档上限。", out failure);
+            if (!LoadoutGrid.TryCreate(endpoint.ValidCells, out grid, out var error))
+                return Fail(LoadoutResultCode.SnapshotInvalid, error, out failure);
             var ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (LoadoutRuleItem item in items)
             {
                 if (!ValidItem(item) || !ids.Add(item.Id)) return Fail(LoadoutResultCode.SnapshotInvalid, "物品实例数据无效或重复。", out failure);
                 if (endpoint.RejectContainers && item.IsContainer) return Fail(LoadoutResultCode.RuleRejected, "该储物容器禁止存放容器物品。", out failure);
                 if (endpoint.Rule != null && !Accepts(endpoint.Rule, item, out failure)) return false;
-                if ((long)item.Origin.x + item.Size.x > BackpackContainerData.MaxColumns)
-                    return Fail(LoadoutResultCode.CapacityExceeded, "物品占地超出容器最多 5 列的边界。", out failure);
-                if ((long)item.Size.x * item.Size.y > valid.Count) return Fail(LoadoutResultCode.CapacityExceeded, "物品占地超过容器容量。", out failure);
-                for (int y = 0; y < item.Size.y; y++)
-                for (int x = 0; x < item.Size.x; x++)
-                {
-                    var cell = item.Origin + new Vector2Int(x, y);
-                    if (!valid.Contains(cell)) return Fail(LoadoutResultCode.CapacityExceeded, "物品覆盖无效格或超出容器边界。", out failure);
-                    if (!occupied.Add(cell)) return Fail(LoadoutResultCode.CapacityExceeded, "物品占地重叠。", out failure);
-                }
+                if (!grid.TryFit(item.Origin, item.Size, out error, item.Id))
+                    return Fail(LoadoutResultCode.CapacityExceeded, error, out failure);
             }
             return true;
         }
@@ -157,7 +154,7 @@ namespace RPG4.LoadoutTemplate
             foreach (LoadoutRuleItem item in items) if (item != null && !SameId(item.Id, first) && !SameId(item.Id, second)) result.Add(item);
             return result;
         }
-        private static bool Overlap(Vector2Int a, Vector2Int aSize, Vector2Int b, Vector2Int bSize) =>
+        internal static bool Overlap(Vector2Int a, Vector2Int aSize, Vector2Int b, Vector2Int bSize) =>
             (long)a.x < (long)b.x + bSize.x && (long)b.x < (long)a.x + aSize.x
             && (long)a.y < (long)b.y + bSize.y && (long)b.y < (long)a.y + aSize.y;
         private static bool SameId(string first, string second) => string.Equals(first, second, StringComparison.Ordinal);
@@ -172,10 +169,14 @@ namespace RPG4.LoadoutTemplate
             return true;
         }
 
-        internal static bool Validate(ContainerSnapshot endpoint, IReadOnlyList<ItemDisplayData> items, out string error)
+        internal static bool Validate(ContainerSnapshot endpoint, IReadOnlyList<InventoryEntry> items,
+            out string error) => Validate(endpoint, items, out error, out _);
+
+        internal static bool Validate(ContainerSnapshot endpoint, IReadOnlyList<InventoryEntry> items,
+            out string error, out LoadoutGrid grid)
         {
-            LoadoutRuleSnapshot snapshot = LoadoutRuleSnapshot.Capture(endpoint, items);
-            bool success = ValidateRules(snapshot, snapshot.Items, out LoadoutFailure failure);
+            LoadoutRuleSnapshot snapshot = LoadoutRuleSnapshot.ForValidation(endpoint, items);
+            bool success = ValidateRules(snapshot, snapshot.Items, out LoadoutFailure failure, out grid);
             error = success ? null : failure.Reason;
             return success;
         }

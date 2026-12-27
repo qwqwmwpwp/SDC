@@ -12,6 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c6d32d868fbe4ae2b9158f48e28f9615, type: 3}
   m_Name: ChestRig
   m_EditorClassIdentifier:
+  definitionId: ChestRig
   displayName: 战术弹挂
   size: {x: 2, y: 2}
   icon: {fileID: 21300002, guid: e1177319e59742aba07d703331529e56, type: 3}
@@ -20,3 +21,6 @@ MonoBehaviour:
   equipmentType:
     name: GameItems.Equipment.Containers.ChestRig
   containerType: 1
+  gridSize: {x: 4, y: 3}
+  layoutMode: 1
+  validCells: []

@@ -8,7 +8,7 @@ namespace RPG4.LoadoutTemplate
     // 持有本地窗口路由、拾取交互和显示缓存，按会话分派物品操作。
     public sealed class LocalLoadoutWindow : IDisposable
     {
-        private readonly RoleLoadoutController role;
+        private readonly RoleInventory role;
         private readonly object route;
         private EventSubscription windowIntent, stateQuery, dropIntent, cycleIntent;
         private bool disposed;
@@ -24,9 +24,9 @@ namespace RPG4.LoadoutTemplate
         public event Action WindowOpened;
 
         // 绑定窗口将要访问的角色库存和本机视图地址。
-        public LocalLoadoutWindow(RoleLoadoutController role, object route, ILoadoutConnection connection = null)
+        public LocalLoadoutWindow(RoleInventory role, object route, ILoadoutConnection connection = null)
         {
-            this.role = role;
+            this.role = role ?? throw new ArgumentNullException(nameof(role));
             this.route = route ?? throw new ArgumentNullException(nameof(route));
             this.connection = connection;
         }
@@ -62,8 +62,8 @@ namespace RPG4.LoadoutTemplate
             if (open == IsWindowOpen) return;
             if (open)
             {
-                if (disposed || !role || !role.isActiveAndEnabled || connection?.CanOpen == false) return;
-                if (!role.EnsureInitialized(out string error)) { Debug.LogWarning(error, role); return; }
+                if (disposed || !role.IsActive || connection?.CanOpen == false) return;
+                if (!role.EnsureInitialized(out string error)) { Debug.LogWarning(error); return; }
                 if (BeginWindow() == null) return;
             }
             else EndWindow();
@@ -111,7 +111,8 @@ namespace RPG4.LoadoutTemplate
         // 整备页持有本地仓库，无需场景中的拾取点。对局连接不能通过这里绕开距离检查。
         public void OpenWarehouse(LootSource page)
         {
-            if (disposed || connection != null || page == null || !page.IsActive) return;
+            if (disposed || connection != null || !role.IsActive || !role.IsAuthority ||
+                page == null || !page.IsWarehouse || !page.IsActive) return;
             bool first = windowSession == null;
             if (first && BeginWindow() == null) return;
             BindSource(page);
@@ -149,13 +150,13 @@ namespace RPG4.LoadoutTemplate
             List<LootSectionSnapshot> sections = null;
             if (windowSession != null && (full || inventoryDirty))
             {
-                foreach (RoleSlotConfiguration slot in role.Configuration)
+                foreach (var slot in role.OwnedSlots)
                 {
-                    ContainerSnapshot body = ChangedSnapshot(role.GetRoleSlot(slot.slotId), full);
-                    ContainerSnapshot grid = ChangedSnapshot(slot.slotId.HasStorage() ? slot.containerController : null, full);
+                    ContainerSnapshot body = ChangedSnapshot(slot, full);
+                    ContainerSnapshot grid = ChangedSnapshot(slot.Storage, full);
                     if (body == null && grid == null) continue;
                     changes ??= new List<LoadoutRoleBinding>();
-                    changes.Add(new LoadoutRoleBinding(slot.slotId, body, grid, remoteReservations));
+                    changes.Add(new LoadoutRoleBinding(slot.SlotId, body, grid, remoteReservations));
                 }
             }
             bool refreshLoot = full || lootDirty;
@@ -163,12 +164,13 @@ namespace RPG4.LoadoutTemplate
             {
                 sections = new List<LootSectionSnapshot>();
                 foreach (LootSection part in lootSource.Sections)
-                    sections.Add(new LootSectionSnapshot(part.Kind, part.Grid.Snapshot, part.Body?.Snapshot));
+                    sections.Add(new LootSectionSnapshot(part.Kind, part.GridEndpoint.Snapshot, part.BodyEndpoint?.Snapshot));
             }
             inventoryDirty = lootDirty = false;
-            if (refreshLoot || changes != null)
-                EventBus.Global.Publish(LoadoutChannels.WindowChanged, route,
-                    new LoadoutWindowState(windowSession, changes, lootSource != null, sections, page));
+            if (!refreshLoot && changes == null) return;
+            var update = new LoadoutWindowState(windowSession, changes, lootSource != null, sections, page);
+            windowSession?.Apply(update);
+            EventBus.Global.Publish(LoadoutChannels.WindowChanged, route, update);
         }
 
         // 先按显示版本筛选端点，仅为首次展示或发生变化的槽位复制内容。

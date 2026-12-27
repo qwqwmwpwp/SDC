@@ -93,7 +93,7 @@ internal sealed class BattleWorld
     internal void Start()
     {
         double now = Time.timeAsDouble;
-        ground.Populate(map.loot, map.Template);
+        ground.Populate(map.loot, map.Catalog);
         Round.Start(now);
         foreach (var bot in bots) bot.Journey?.StartAt(now);
     }

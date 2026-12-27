@@ -17,7 +17,7 @@ internal sealed class BattleSettlement
     }
 
     // 最终清单和跨玩家物品来源由同一次快照生成，领取时无需读取已回收的角色。
-    internal byte[] Capture(RoleLoadoutController role, bool safeOnly,
+    internal byte[] Capture(RoleInventory role, bool safeOnly,
         out List<(uint owner, string original)> exports)
     {
         List<(uint, string)> carried = null;

@@ -127,11 +127,11 @@ namespace RPG4.LoadoutTemplate
         // 窗口承担指针输入、面板显隐及光标恢复。
         private void Display(bool open, bool loot)
         {
-            // Canvas 失活过程中不能重新挂接拖动物品，先在层级仍可用时还原。
+            // 关窗结束会话。仅撤下右栏时，已提交的请求仍由原会话接收回执。
             if (!open || IsLootOpen && !loot)
             {
                 var drag = GetComponent<LoadoutDragController>();
-                drag?.CancelDrag();
+                if (drag && (!open || !drag.IsWaiting)) drag.CancelDrag();
                 drag?.HidePointer();
             }
             isOpen = open;

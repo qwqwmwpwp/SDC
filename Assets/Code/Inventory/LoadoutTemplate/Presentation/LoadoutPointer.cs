@@ -35,7 +35,7 @@ namespace RPG4.LoadoutTemplate
         {
             if (pinned || item == null) return;
             hovered = source;
-            if (source is LoadoutSlotUI slot && slot.Snapshot?.Rules.IsGroundBody == true)
+            if (source is LoadoutSlotUI slot && slot.Snapshot?.IsGroundBody == true)
             {
                 Show(item.Name, string.Empty, LoadoutArt.Amber);
                 return;

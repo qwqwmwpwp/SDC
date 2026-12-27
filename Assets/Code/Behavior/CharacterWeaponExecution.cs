@@ -75,7 +75,7 @@ internal sealed class CharacterWeaponExecution : IShotPath
     // 申请、交接与最终提交共用同一武器身份和权限规则。
     internal bool AllowsAction(FirearmRuntime gun) => gun != null && AllowsWeapon && !controls.ActionRevoked &&
         equipment && equipment.isActiveAndEnabled && equipment.CurrentWeapon == gun &&
-        equipment.Role && equipment.Role.isActiveAndEnabled && !equipment.Role.SelectionPending &&
+        equipment.Role != null && equipment.Role.IsActive && !equipment.Role.SelectionPending &&
         (equipment.Role.IsAuthority || Requests?.CanRequest == true);
 
     // 单击可跨帧等到抵肩。已经准备的射击最多只有本帧一次提交机会。

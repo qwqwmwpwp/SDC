@@ -10,6 +10,7 @@ namespace RPG4.LoadoutTemplate
     {
         [SerializeField, Min(.5f)] private float width = 1.5f;
         [SerializeField] private bool dashed;
+        private bool origin;
         private IReadOnlyList<Rect> segments;
         private Color? baseTint;
 
@@ -31,13 +32,12 @@ namespace RPG4.LoadoutTemplate
             SetVerticesDirty();
         }
 
-        internal static LoadoutFrame AddDashed(Transform parent, Color tint)
+        // 原位虚线直接使用原框，拖动结束后恢复最新的持枪或悬停颜色。
+        internal void SetOrigin(bool value)
         {
-            var line = LoadoutArt.Child<LoadoutFrame>(parent, "来源虚线");
-            line.width = 2f;
-            line.color = tint;
-            line.dashed = true;
-            return line;
+            if (origin == value) return;
+            origin = value;
+            SetVerticesDirty();
         }
 
         protected override void OnPopulateMesh(VertexHelper vh)
@@ -69,7 +69,7 @@ namespace RPG4.LoadoutTemplate
                 }
             }
 #endif
-            if (dashed)
+            if (dashed || origin)
             {
                 // 两端保留等长的角标，旋转或换格距时仍四角闭合。
                 int columns = Mathf.Max(1, Mathf.RoundToInt(r.width / 13f));
@@ -98,10 +98,11 @@ namespace RPG4.LoadoutTemplate
             void Edge(float left, float bottom, float right, float top)
             {
                 int i = vh.currentVertCount;
-                vh.AddVert(new Vector2(left, bottom), color, Vector2.zero);
-                vh.AddVert(new Vector2(left, top), color, Vector2.zero);
-                vh.AddVert(new Vector2(right, top), color, Vector2.zero);
-                vh.AddVert(new Vector2(right, bottom), color, Vector2.zero);
+                var tint = origin ? LoadoutArt.Muted : color;
+                vh.AddVert(new Vector2(left, bottom), tint, Vector2.zero);
+                vh.AddVert(new Vector2(left, top), tint, Vector2.zero);
+                vh.AddVert(new Vector2(right, top), tint, Vector2.zero);
+                vh.AddVert(new Vector2(right, bottom), tint, Vector2.zero);
                 vh.AddTriangle(i, i + 1, i + 2);
                 vh.AddTriangle(i, i + 2, i + 3);
             }
@@ -114,20 +115,6 @@ namespace RPG4.LoadoutTemplate
         internal static readonly Color Amber = new Color32(255, 184, 84, 255);
         internal static readonly Color Red = new Color32(255, 115, 100, 255);
         internal static readonly Color Muted = new Color32(176, 197, 207, 255);
-
-        internal static T Child<T>(Transform parent, string name) where T : Graphic
-        {
-            var go = new GameObject(name, typeof(RectTransform), typeof(T));
-            go.layer = parent.gameObject.layer;
-            var graphic = go.GetComponent<T>();
-            var r = graphic.rectTransform;
-            r.SetParent(parent, false);
-            r.anchorMin = r.anchoredPosition = Vector2.zero;
-            r.anchorMax = Vector2.one;
-            r.sizeDelta = Vector2.zero;
-            graphic.raycastTarget = false;
-            return graphic;
-        }
 
         internal static string Amount(ItemDisplaySnapshot item)
         {

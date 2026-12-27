@@ -18,7 +18,12 @@ namespace RPG4.Backpack.Items
     public static class WeaponParameterCalculator
     {
         public static bool TryCalculate(RuntimeItem root, ItemManifestCatalog catalog, BackpackTag ammoItemType,
-            out WeaponCombatParameters parameters)
+            out WeaponCombatParameters parameters) =>
+            TryCalculate(root, catalog, ammoItemType, out parameters, requireIds: false);
+
+        // 射击时借同一次装配遍历核对全部运行编号，构建草稿仍可用未登记的试装件。
+        internal static bool TryCalculate(RuntimeItem root, ItemManifestCatalog catalog, BackpackTag ammoItemType,
+            out WeaponCombatParameters parameters, bool requireIds)
         {
             parameters = default;
             WeaponDefinitionFragment definition = root?.WeaponState?.Definition;
@@ -29,7 +34,10 @@ namespace RPG4.Backpack.Items
             try
             {
                 foreach (RuntimeItem item in ItemAssemblyTraversal.Enumerate(root))
+                {
+                    if (requireIds && !item.ItemId.IsValid) return false;
                     Apply(item, ref damage, ref spread, ref recoil, ref interval);
+                }
             }
             catch (InvalidOperationException) { return false; }
             damage *= ammo.DamageMultiplier; spread *= ammo.SpreadMultiplier;

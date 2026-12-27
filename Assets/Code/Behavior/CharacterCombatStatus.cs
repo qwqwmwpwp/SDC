@@ -34,17 +34,17 @@ internal readonly struct CharacterCombatStatus
     {
         ammo = default;
         pending = null;
-        if (gun == null || !equipment.Role || !equipment.Role.isActiveAndEnabled) return false;
+        if (gun == null || equipment.Role == null || !equipment.Role.IsActive) return false;
         ammo = equipment.FirearmInventory.RemainingAmmo(gun.Item);
         pending = equipment.Role.PendingSelection;
         return true;
     }
 
     // 只有手持身份与已确认库存一致时才显示装备，空槽回退取实际手持槽。
-    internal ItemDisplayData ReadEquipped(out LoadoutSlotId slot)
+    internal InventoryEntry ReadEquipped(out LoadoutSlotId slot)
     {
         slot = default;
-        if (gun == null || !equipment.Role) return null;
+        if (gun == null || equipment.Role == null) return null;
         var item = equipment.Role.CurrentWeaponEntry(out slot);
         return item?.RuntimeItem?.ItemId == WeaponId ? item : null;
     }

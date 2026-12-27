@@ -17,8 +17,6 @@ namespace RPG4.LoadoutTemplate
         public LootSectionKind Kind { get; }
         internal LootEndpoint GridEndpoint { get; }
         internal LootEndpoint BodyEndpoint { get; }
-        public ILoadoutEndpoint Grid => GridEndpoint;
-        public ILoadoutEndpoint Body => BodyEndpoint;
     }
 
     /// <summary>角色销毁后仍持有原物品和储物关联的战利品源。</summary>
@@ -28,9 +26,6 @@ namespace RPG4.LoadoutTemplate
         private readonly SourceKind kind;
         private readonly List<LootSection> sections = new List<LootSection>();
         private readonly Dictionary<string, ILoadoutEndpoint> endpoints = new Dictionary<string, ILoadoutEndpoint>(StringComparer.Ordinal);
-        internal RoleLoadoutController PreparedOwner;
-        internal readonly Dictionary<ILoadoutEndpoint, ContainerSnapshot> PreparedSlots = new Dictionary<ILoadoutEndpoint, ContainerSnapshot>();
-        internal readonly Dictionary<BackpackContainerData, int> PreparedStorages = new Dictionary<BackpackContainerData, int>();
         public string Id { get; }
         public int Revision { get; private set; }
         public LootAccessPolicy AccessPolicy { get; }
@@ -51,14 +46,14 @@ namespace RPG4.LoadoutTemplate
 
         // 地面只为散物占格。整包落地时单独追加本体和内格。
         public static LootSource CreateGround() =>
-            CreateGrid(SourceKind.Ground, "ground@" + Guid.NewGuid().ToString("N"), 0, Array.Empty<ItemDisplayData>(), 6);
+            CreateGrid(SourceKind.Ground, "ground@" + Guid.NewGuid().ToString("N"), 0, Array.Empty<InventoryEntry>(), 6);
 
         internal static LootSource CreateReplica(string id, int revision, bool withdrawalOnly) =>
             withdrawalOnly ? new LootSource(SourceKind.Loot, LootAccessPolicy.WithdrawalOnly, id, revision)
                 : new LootSource(SourceKind.Ground, LootAccessPolicy.ReadWrite, id, revision);
 
         // 场景物资与尸体散装装备共用装箱布局。容器本体另列成区。
-        internal bool TryAddPacked(LootSectionKind kind, List<ItemDisplayData> items, out string error)
+        internal bool TryAddPacked(LootSectionKind kind, List<InventoryEntry> items, out string error)
         {
             if (EquipmentRectanglePacking.TryPack(items, out var size, out var packed, out error))
                 return packed.Count == 0 || TryAddGrid(kind, size, packed, out error);
@@ -67,8 +62,8 @@ namespace RPG4.LoadoutTemplate
             string reason = error;
             foreach (var item in items)
             {
-                var entry = item.Place(Vector2Int.zero, item.OriginalSize.x > BackpackContainerData.MaxColumns);
-                if (entry.Size.x > BackpackContainerData.MaxColumns || entry.Size.x < 1 || entry.Size.y < 1 ||
+                var entry = item.Place(Vector2Int.zero, item.OriginalSize.x > LoadoutGrid.MaxColumns);
+                if (entry.Size.x > LoadoutGrid.MaxColumns || entry.Size.x < 1 || entry.Size.y < 1 ||
                     (long)entry.Size.x * entry.Size.y > 1024)
                 {
                     error = $"{reason} 单件 {entry.Id} 仍超出网格限制。";
@@ -81,29 +76,24 @@ namespace RPG4.LoadoutTemplate
             return true;
         }
 
-        private bool TryAddGrid(LootSectionKind kind, Vector2Int size, IReadOnlyList<ItemDisplayData> packed,
+        private bool TryAddGrid(LootSectionKind kind, Vector2Int size, IReadOnlyList<InventoryEntry> packed,
             out string error)
         {
-            var cells = new List<Vector2Int>(size.x * size.y);
-            for (int y = 0; y < size.y; y++)
-            for (int x = 0; x < size.x; x++) cells.Add(new Vector2Int(x, y));
+            if (!LoadoutGrid.TryRectangle(size, out var cells, out error)) return false;
             if (!BackpackContainerData.TryCreate(Id + "/grid/" + sections.Count, ContainerKind.None, null, cells,
                 packed, out var grid, out error)) return false;
             Add(kind, grid);
             return true;
         }
 
-        internal static LootSource CreateWarehouse(IEnumerable<ItemDisplayData> items, int rows) =>
+        internal static LootSource CreateWarehouse(IEnumerable<InventoryEntry> items, int rows) =>
             CreateGrid(SourceKind.Warehouse, "warehouse@" + Guid.NewGuid().ToString("N"), 0, items, rows);
 
-        private static LootSource CreateGrid(SourceKind kind, string id, int revision, IEnumerable<ItemDisplayData> items, int rows)
+        private static LootSource CreateGrid(SourceKind kind, string id, int revision, IEnumerable<InventoryEntry> items, int rows)
         {
-            var cells = new List<Vector2Int>();
-            for (int y = 0; y < rows; y++)
-                for (int x = 0; x < BackpackContainerData.MaxColumns; x++)
-                    cells.Add(new Vector2Int(x, y));
-            if (!BackpackContainerData.TryCreate(id + "/grid", ContainerKind.None, null, cells, items,
-                out var data, out string error, rejectContainers: kind == SourceKind.Ground)) throw new InvalidOperationException(error);
+            if (!LoadoutGrid.TryRectangle(new Vector2Int(LoadoutGrid.MaxColumns, rows), out var cells, out string error) ||
+                !BackpackContainerData.TryCreate(id + "/grid", ContainerKind.None, null, cells, items,
+                out var data, out error, rejectContainers: kind == SourceKind.Ground)) throw new InvalidOperationException(error);
             var source = new LootSource(kind, LootAccessPolicy.ReadWrite, id, revision);
             source.Add(LootSectionKind.FixedGrid, data);
             source.Activate();
@@ -111,7 +101,7 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 本体端点用来源和实例号寻址。原储物编号保留给拾取后的角色内格。
-        internal bool TryPrepareSection(ItemDisplayData item, out LootSection section, out string error,
+        internal bool TryPrepareSection(InventoryEntry item, out LootSection section, out string error,
             LootSectionKind kind = LootSectionKind.GroundStorage)
         {
             section = null;
@@ -151,11 +141,14 @@ namespace RPG4.LoadoutTemplate
         }
         public bool IsActive { get; private set; }
         public IReadOnlyList<LootSection> Sections { get; }
-        internal IReadOnlyList<ItemDisplayData> GroundItems => sections[0].GridEndpoint.Items;
+        // 仓库内部只有一张平面网格，使用者不依赖地面战利品的分区顺序。
+        internal LootEndpoint WarehouseGrid => IsWarehouse ? sections[0].GridEndpoint
+            : throw new InvalidOperationException("当前来源不是仓库页。");
         public bool IsEmpty
         {
             get
             {
+                if (!IsActive) return true;
                 foreach (LootSection section in sections)
                     if (section.GridEndpoint.IsReady && section.GridEndpoint.Items.Count != 0 ||
                         section.BodyEndpoint?.HasBody == true) return false;
@@ -163,7 +156,7 @@ namespace RPG4.LoadoutTemplate
             }
         }
         public event Action Changed;
-        internal void Add(LootSectionKind kind, BackpackContainerData data, ItemDisplayData body = null)
+        internal void Add(LootSectionKind kind, BackpackContainerData data, InventoryEntry body = null)
         {
             if (body != null)
             {
@@ -175,16 +168,14 @@ namespace RPG4.LoadoutTemplate
             sections.Add(new LootSection(kind, grid));
             endpoints.Add(grid.Id, grid);
         }
-        internal void Activate() { IsActive = true; PreparedOwner = null; PreparedSlots.Clear(); PreparedStorages.Clear(); }
-        public bool TryGetEndpoint(string id, out ILoadoutEndpoint endpoint)
-        { endpoint = null; return id != null && endpoints.TryGetValue(id, out endpoint); }
-        internal bool Owns(ILoadoutEndpoint endpoint) => endpoint is LootEndpoint loot &&
-            endpoints.TryGetValue(loot.Id, out var registered) && ReferenceEquals(registered, loot);
+        internal void Activate() => IsActive = true;
+        internal ILoadoutEndpoint FindActive(string id) =>
+            IsActive && id != null && endpoints.TryGetValue(id, out var endpoint) ? endpoint : null;
+
+        internal bool Owns(ILoadoutEndpoint endpoint) => endpoint is LootEndpoint loot && FindActive(loot.Id) == loot;
         internal void Bump() { Revision++; }
         internal void Publish()
         {
-            foreach (ILoadoutEndpoint endpoint in endpoints.Values)
-                try { endpoint.PublishChanged(); } catch (Exception exception) { Debug.LogException(exception); }
             if (Changed != null) foreach (Action subscriber in Changed.GetInvocationList())
                 try { subscriber(); } catch (Exception exception) { Debug.LogException(exception); }
         }
@@ -196,29 +187,29 @@ namespace RPG4.LoadoutTemplate
         internal LootEndpoint ParentBody;
         private readonly BackpackContainerData data;
         internal readonly string Id;
-        private ItemDisplayData body;
+        private InventoryEntry body;
         private readonly bool isBody;
         private readonly object address = new object();
-        internal ItemDisplayData Body => body;
+        internal InventoryEntry Body => body;
         internal BackpackContainerData Data => data;
         internal LootEndpoint(LootSource owner, BackpackContainerData data, string id = null)
         { this.owner = owner; this.data = data; Id = id ?? data.Id; }
-        internal LootEndpoint(LootSource owner, ItemDisplayData body, string id = null)
+        internal LootEndpoint(LootSource owner, InventoryEntry body, string id = null)
         { this.owner = owner; this.body = body.At(Vector2Int.zero); isBody = true; Id = id ?? owner.Id + "/body/" + (int)body.ContainerType; }
         public object EventSource => address;
         internal bool HasBody => body != null;
         internal bool IsReady => owner.IsActive && owner.Owns(this) && (ParentBody == null || ParentBody.HasBody);
         (string id, int revision, int contents, bool ready) IRoleDisplayEndpoint.DisplayVersion =>
             (Id, owner.Revision, body?.Storage?.Revision ?? 0, IsReady);
-        internal IReadOnlyList<ItemDisplayData> Items => isBody
-            ? body == null ? Array.Empty<ItemDisplayData>() : new[] { body }
-            : ParentBody != null && !ParentBody.HasBody ? Array.Empty<ItemDisplayData>() : data.Items;
+        internal IReadOnlyList<InventoryEntry> Items => isBody
+            ? body == null ? Array.Empty<InventoryEntry>() : new[] { body }
+            : ParentBody != null && !ParentBody.HasBody ? Array.Empty<InventoryEntry>() : data.Items;
         public ContainerSnapshot Snapshot => new ContainerSnapshot(Id, isBody ? body?.ContainerType ?? ContainerKind.None : data.Kind,
-            isBody ? body?.Icon : data.Icon, Items, data?.ValidCells, EventSource, owner.Revision, isSlot: isBody,
+            isBody ? body?.Definition.Icon : data.Icon, Items, data?.ValidCells, EventSource, owner.Revision, isSlot: isBody,
             rejectContainers: !isBody && data.RejectContainers, isReady: IsReady,
             withdrawalOnly: owner.AccessPolicy == LootAccessPolicy.WithdrawalOnly, isWarehouse: owner.IsWarehouse,
             isGround: owner.IsGround);
-        public bool TryPrepare(IReadOnlyList<ItemDisplayData> items, out object prepared, out string error)
+        public bool TryPrepare(IReadOnlyList<InventoryEntry> items, out object prepared, out string error)
         {
             prepared = null; error = null;
             if (!IsReady) { error = "战利品分区已失效。"; return false; }
@@ -252,106 +243,52 @@ namespace RPG4.LoadoutTemplate
             owner.Bump();
         }
         // 分区变更由 LootSource 在整个事务提交后统一发布。
-        public void PublishChanged() { }
     }
 
-    public sealed partial class RoleLoadoutController
+    public sealed partial class RoleInventory
     {
-        /// <summary>仅准备；生成实体失败时角色库存没有变化。</summary>
-        public bool TryPrepareCorpseLoot(out LootSource source, out string error)
+        // 战场先登记不可见的空来源。只有全部可掉落装备装箱、清槽都通过后才激活。
+        public bool TryTransferCorpseLoot(LootSource source, out string error)
         {
-            source = null;
             if (!CanStartRuntime(out error)) return false;
-            var candidate = new LootSource { PreparedOwner = this };
-            var equipment = new List<ItemDisplayData>();
-            foreach (LoadoutSlotId id in LoadoutSlots.All)
-            {
-                var layout = id.Layout();
-                if (!layout.Loot.HasValue) continue;
-                ILoadoutEndpoint endpoint = GetSlot(id);
-                ContainerSnapshot snapshot = endpoint.Snapshot;
-                candidate.PreparedSlots.Add(endpoint, snapshot);
-                foreach (ItemDisplayData item in snapshot.Items)
-                {
-                    if (layout.Loot == LootSectionKind.Equipment) equipment.Add(item);
-                    else if (item.Storage != null) candidate.PreparedStorages.Add(item.Storage, item.Storage.Revision);
-                }
-            }
-            if (!candidate.TryAddPacked(LootSectionKind.Equipment, equipment, out error)) return false;
-            foreach (LoadoutSlotId id in LoadoutSlots.All)
-            {
-                var layout = id.Layout();
-                if (!layout.IsLootStorage) continue;
-                var item = GetRoleSlot(id).Item;
-                if (item?.Storage != null) candidate.Add(layout.Loot.Value, item.Storage, layout.DropBody ? item : null);
-            }
-            source = candidate; return true;
-        }
-
-        /// <summary>预检全部版本后一次提交；提交后广播异常不改变成功结果。</summary>
-        public bool CommitCorpseLoot(LootSource source, out string error)
-        {
-            error = null;
-            if (source == null || source.IsActive || !ReferenceEquals(source.PreparedOwner, this))
-                return Fail("尸体战利品准备令牌无效。", out error);
-            if (!CommitCoordinator.TryEnter(out IDisposable transaction, out LoadoutFailure failure))
+            if (source == null || source.IsActive || source.Sections.Count != 0 ||
+                source.AccessPolicy != LootAccessPolicy.WithdrawalOnly)
+                return Fail("遗物需要尚未启用的空来源。", out error);
+            if (!CommitCoordinator.TryEnter(out var transaction, out var failure))
                 return Fail(failure.Reason, out error);
-            using var transactionScope = transaction;
-            LoadoutCommitRecord commit = null;
-            try
+            using (transaction)
             {
-                LoadoutStateVersion before = CaptureStateVersion(source);
-                var states = new Dictionary<ILoadoutEndpoint, object>();
-                var candidates = new Dictionary<ILoadoutEndpoint, List<ItemDisplayData>>();
-                var dependencies = new Dictionary<ILoadoutEndpoint, LoadoutRuleSnapshot>();
-                foreach (var entry in source.PreparedSlots)
+                var before = CaptureStateVersion(source);
+                var prepared = new PreparedLoadoutOperation();
+                var equipment = new List<InventoryEntry>();
+                // 保留原来的打包顺序。保险箱从不参加移交，口袋只交付内格。
+                foreach (var id in LoadoutSlots.All)
                 {
-                    ContainerSnapshot current = entry.Key.Snapshot;
-                    if (current.Id != entry.Value.Id || current.Revision != entry.Value.Revision
-                        || current.Revision == int.MaxValue)
-                        return Fail("角色库存已变化，尸体战利品需要重新准备。", out error);
-                    dependencies.Add(entry.Key, LoadoutRuleSnapshot.CaptureEndpoint(entry.Key, current));
-                    if (!entry.Key.TryPrepare(Array.Empty<ItemDisplayData>(), out object empty, out error)) return false;
-                    states.Add(entry.Key, empty);
-                    candidates.Add(entry.Key, new List<ItemDisplayData>());
+                    var layout = id.Layout();
+                    if (!layout.Loot.HasValue) continue;
+                    var slot = GetRoleSlot(id);
+                    if (slot.Item == null) continue;
+                    if (layout.Loot == LootSectionKind.Equipment) equipment.Add(slot.Item);
+                    if (!prepared.TryWrite(slot, Array.Empty<InventoryEntry>(), out failure))
+                        return Fail(failure.Reason, out error);
                 }
-                foreach (RoleSlotConfiguration configuration in slots)
+                if (!source.TryAddPacked(LootSectionKind.Equipment, equipment, out error)) return false;
+                foreach (var id in LoadoutSlots.All)
                 {
-                    if (!configuration.slotId.Layout().IsLootStorage) continue;
-                    ILoadoutEndpoint grid = configuration.containerController;
-                    ContainerSnapshot current = grid.Snapshot;
-                    if (current.Revision == int.MaxValue)
-                        return Fail("角色储物网格版本已达到上限。", out error);
-                    dependencies.Add(grid, LoadoutRuleSnapshot.CaptureEndpoint(grid, current));
+                    var layout = id.Layout();
+                    if (!layout.IsLootStorage) continue;
+                    var item = GetRoleSlot(id).Item;
+                    if (item?.Storage != null) source.Add(layout.Loot.Value, item.Storage, layout.DropBody ? item : null);
                 }
-                foreach (var entry in source.PreparedStorages)
-                    if (entry.Key.Revision != entry.Value) return Fail("角色储物内容已变化。", out error);
-                var prepared = new PreparedLoadoutOperation(candidates, states, dependencies);
-
-                // 安全箱从未纳入候选。清空角色端点、激活新归属并推进角色版本后才发布。
-                if (!CommitCoordinator.TryCommit(prepared, CreateOperationKey(LoadoutOperationChannel.System), before,
-                    source, out commit, out failure, completeModel: () =>
+                if (!CommitCoordinator.TryCommit(prepared, LoadoutOperationChannel.System, before,
+                    source, out var commit, out failure, completeModel: () =>
                     {
-                        ClearRuntimeReservations();
+                        consumableReservations.Clear();
                         source.Activate();
                     })) return Fail(failure.Reason, out error);
-                PublishRuntimeTransaction(commit, () => prepared.PublishChanges(source));
+                PublishRuntimeTransaction(commit, source.Publish);
                 return true;
             }
-            catch (Exception exception)
-            {
-                error = commit == null ? exception.Message : null;
-                if (commit != null) Debug.LogException(exception, this);
-                return commit != null;
-            }
-        }
-
-        internal bool OwnsEndpoint(ILoadoutEndpoint endpoint)
-        {
-            foreach (RoleSlotConfiguration configuration in slots)
-                if (ReferenceEquals(GetSlot(configuration.slotId), endpoint)
-                    || (configuration.slotId.HasStorage() && ReferenceEquals(configuration.containerController, endpoint))) return true;
-            return false;
         }
     }
 }

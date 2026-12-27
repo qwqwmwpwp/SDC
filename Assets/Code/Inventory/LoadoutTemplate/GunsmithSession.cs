@@ -15,12 +15,12 @@ namespace RPG4.LoadoutTemplate
 
     public sealed class GunsmithChoice
     {
-        public ItemDisplayData Item { get; }
+        public InventoryEntry Item { get; }
         public string Source { get; }
         public bool Owned { get; }
-        internal ItemDisplayData ForDraft { get; }
+        internal InventoryEntry ForDraft { get; }
 
-        internal GunsmithChoice(ItemDisplayData item, string source, bool owned, ItemDisplayData draft = null)
+        internal GunsmithChoice(InventoryEntry item, string source, bool owned, InventoryEntry draft = null)
         {
             Item = item;
             Source = source;
@@ -32,7 +32,7 @@ namespace RPG4.LoadoutTemplate
     /// <summary>一次本地整备只编辑一把枪。悬停和试装在快照上重建，应用时只向库存提交目标树。</summary>
     public sealed class GunsmithSession
     {
-        private readonly RoleLoadoutController role;
+        private readonly RoleInventory role;
         private readonly LootSource[] pages;
         private readonly int[] pageRevisions;
         private readonly long roleRevision;
@@ -40,20 +40,20 @@ namespace RPG4.LoadoutTemplate
         private readonly HashSet<ItemId> selected = new();
         private ulong virtualId = ulong.MaxValue;
 
-        public ItemDisplayData Original { get; }
+        public InventoryEntry Original { get; }
         public string Source { get; }
         public ContainerSnapshot Location { get; }
-        public ItemDisplayData Draft { get; private set; }
-        public ItemDisplayData Hover { get; private set; }
+        public InventoryEntry Draft { get; private set; }
+        public InventoryEntry Hover { get; private set; }
         public bool IsDirty { get; private set; }
         public int MissingCount { get; private set; }
         public string ReturnSummary { get; private set; }
         public Vector2Int? SuggestedOrigin { get; private set; }
         public bool NeedsRelocation => SuggestedOrigin.HasValue;
 
-        public GunsmithSession(RoleLoadoutController role, LootSource[] pages, ItemId gunId)
+        public GunsmithSession(RoleInventory role, LootSource[] pages, ItemId gunId)
         {
-            if (!role || !role.IsAuthority || !role.isActiveAndEnabled || !role.EnsureInitialized(out _)
+            if (role == null || !role.IsAuthority || !role.IsActive || !role.EnsureInitialized(out _)
                 || !gunId.IsValid || pages == null || pages.Length != LoadoutKit.PageCount)
                 throw new InvalidOperationException("整备会话不可用。");
             this.role = role;
@@ -87,41 +87,37 @@ namespace RPG4.LoadoutTemplate
             Reset();
         }
 
-        private static IEnumerable<(ItemDisplayData Item, string Source, ILoadoutEndpoint Endpoint)> Inventory(
-            RoleLoadoutController role, LootSource[] pages)
+        private static IEnumerable<(InventoryEntry Item, string Source, ILoadoutEndpoint Endpoint)> Inventory(
+            RoleInventory role, LootSource[] pages)
         {
-            foreach (var slot in LoadoutSlots.All)
+            foreach (var (item, slot, endpoint) in role.ReadEntries())
             {
-                var entry = role.GetRoleSlot(slot)?.Item;
-                if (entry == null) continue;
-                string name = slot switch
+                if (item.RuntimeItem == null) continue;
+                string source = slot switch
                 {
                     LoadoutSlotId.PrimaryWeapon1 => "主武器 1",
                     LoadoutSlotId.PrimaryWeapon2 => "主武器 2",
                     LoadoutSlotId.SecondaryWeapon => "副武器",
-                    _ => entry.Name
+                    _ => role.GetRoleSlot(slot).Item.Definition.DisplayName
                 };
-                if (entry.RuntimeItem != null) yield return (entry, name, role.GetRoleSlot(slot));
-                if (entry.Storage == null) continue;
-                foreach (var child in entry.Storage.Items)
-                    if (child.RuntimeItem != null) yield return (child, name, role.RequireSlot(slot).containerController);
+                yield return (item, source, endpoint);
             }
             for (int i = 0; i < pages.Length; i++)
-                foreach (var entry in pages[i].GroundItems)
-                    if (entry.RuntimeItem != null) yield return (entry, $"仓库第 {i + 1} 页", pages[i].Sections[0].Grid);
+                foreach (var entry in pages[i].WarehouseGrid.Items)
+                    if (entry.RuntimeItem != null) yield return (entry, $"仓库第 {i + 1} 页", pages[i].WarehouseGrid);
         }
 
-        public static IEnumerable<GunsmithChoice> Weapons(RoleLoadoutController role, LootSource[] pages)
+        public static IEnumerable<GunsmithChoice> Weapons(RoleInventory role, LootSource[] pages)
         {
             foreach (var entry in Inventory(role, pages))
                 if (entry.Item.RuntimeItem.WeaponState != null)
                     yield return new GunsmithChoice(entry.Item, Label(entry.Item, entry.Source, entry.Endpoint), true);
         }
 
-        private static string Label(ItemDisplayData item, string source, ILoadoutEndpoint endpoint) =>
+        private static string Label(InventoryEntry item, string source, ILoadoutEndpoint endpoint) =>
             endpoint is LoadoutSlotEndpoint ? source : $"{source} · {item.Origin.y + 1}行{item.Origin.x + 1}列";
 
-        private void Index(ItemDisplayData root, string source)
+        private void Index(InventoryEntry root, string source)
         {
             foreach (var node in ItemAssemblyTraversal.Enumerate(root.RuntimeItem))
             {
@@ -131,15 +127,15 @@ namespace RPG4.LoadoutTemplate
             }
         }
 
-        public ItemDisplayData Display(RuntimeItem node)
+        public InventoryEntry Display(RuntimeItem node)
         {
             if (stock.TryGetValue(node.ItemId, out var existing)) return existing.Item.WithRuntime(node);
-            if (role.TryDefinition(node, out var definition)) return definition.Create(null, default, runtimeItem: node);
+            if (role.Catalog.TryDefinition(node, out var definition)) return definition.Create(null, default, runtimeItem: node);
             throw new InvalidOperationException("配件缺少显示定义。");
         }
 
         public bool IsMissing(ItemId id) => id.IsValid && !stock.ContainsKey(id);
-        public bool WillConsume(ItemDisplayData entry) => entry?.RuntimeItem != null
+        public bool WillConsume(InventoryEntry entry) => entry?.RuntimeItem != null
             && entry.RuntimeItem.ItemId != Original.RuntimeItem.ItemId && selected.Contains(entry.RuntimeItem.ItemId);
 
         private RuntimeItem Clone(RuntimeItem item)
@@ -182,7 +178,7 @@ namespace RPG4.LoadoutTemplate
                 types.Add(entry.Item.DefinitionId);
                 yield return new GunsmithChoice(entry.Item.WithRuntime(copy), entry.Source, true, draft);
             }
-            foreach (var def in role.AssemblyDefinitions)
+            foreach (var def in role.Catalog.AssemblyDefinitions)
             {
                 if (!def || !def.Manifest || types.Contains(def.DefinitionId)
                     || !target.Assembly.GetSlot(slot).Allows(def.Manifest.ItemType)) continue;
@@ -236,7 +232,7 @@ namespace RPG4.LoadoutTemplate
 
         public void Reset() => SetDraft(Original);
 
-        private void SetDraft(ItemDisplayData next)
+        private void SetDraft(InventoryEntry next)
         {
             Draft = next;
             Hover = null;
@@ -332,7 +328,7 @@ namespace RPG4.LoadoutTemplate
                 if (entry.Item.DefinitionId == definition && !used.Contains(node.ItemId)
                     && (node.ParentItem == null || used.Contains(node.ParentItem.ItemId))) return Bare(node);
             }
-            foreach (var def in role.AssemblyDefinitions)
+            foreach (var def in role.Catalog.AssemblyDefinitions)
                 if (def && def.Manifest && def.DefinitionId == definition) return Virtual(def);
             return null;
         }

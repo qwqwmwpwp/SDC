@@ -7,11 +7,12 @@ using System.Threading;
 using RPG4.Backpack.Core;
 using RPG4.Backpack.Items;
 using UnityEngine;
+using static RPG4.LoadoutTemplate.LoadoutRuleSnapshot;
 
 namespace RPG4.LoadoutTemplate
 {
     /// <summary>规则计算的值快照。捕获边界之外不保存展示资产、运行物品或储物模型引用。</summary>
-    public sealed class LoadoutRuleSnapshot
+    internal sealed class LoadoutRuleSnapshot
     {
         private sealed class EndpointIdentity
         {
@@ -21,20 +22,27 @@ namespace RPG4.LoadoutTemplate
         private static readonly ConditionalWeakTable<object, EndpointIdentity> identities =
             new ConditionalWeakTable<object, EndpointIdentity>();
 
-        private LoadoutRuleSnapshot(ContainerSnapshot source, IEnumerable<ItemDisplayData> items,
-            HashSet<BackpackContainerData> visited, object endpointIdentity = null, ulong[] reserved = null)
+        private LoadoutRuleSnapshot(ContainerSnapshot source, IEnumerable<InventoryEntry> items,
+            object endpointIdentity = null, ulong[] reserved = null, bool trackDependencies = true)
         {
             Id = source.Id; Revision = source.Revision; Kind = source.Kind;
-            EndpointToken = IdentityOf(endpointIdentity ?? source.EventSource ?? source);
+            if (trackDependencies) EndpointToken = IdentityOf(endpointIdentity ?? source.EventSource ?? source);
             IsSlot = source.IsSlot; IsReady = source.IsReady; WithdrawalOnly = source.WithdrawalOnly;
             IsWarehouse = source.IsWarehouse;
             IsGround = source.IsGround;
             RejectContainers = source.RejectContainers; Rule = source.Rule == null ? null : source.Rule.CaptureRule();
             ValidCells = source.ValidCells ?? Array.Empty<Vector2Int>();
+            // 只为需要复核的原始状态生成一份签名。摆放候选仍做完整规则校验。
+            var signature = trackDependencies ? BeginSignature() : null;
             var captured = new List<LoadoutRuleItem>();
-            foreach (ItemDisplayData item in items) captured.Add(LoadoutRuleItem.Capture(item, visited, reserved));
+            HashSet<BackpackContainerData> visited = null;
+            foreach (var item in items)
+            {
+                if (item?.Storage != null) visited ??= new HashSet<BackpackContainerData>();
+                captured.Add(LoadoutRuleItem.Capture(item, visited, reserved ?? source.Reserved, signature));
+            }
             Items = captured.AsReadOnly();
-            DependencySignature = BuildSignature();
+            DependencySignature = signature?.ToString();
         }
 
         public string Id { get; }
@@ -55,14 +63,13 @@ namespace RPG4.LoadoutTemplate
         internal string DependencySignature { get; }
 
         public static LoadoutRuleSnapshot Capture(ContainerSnapshot source, ulong[] reserved = null) => source == null ? null
-            : new LoadoutRuleSnapshot(source, source.Items, new HashSet<BackpackContainerData>(), reserved: reserved);
+            : new LoadoutRuleSnapshot(source, source.Items, reserved: reserved);
 
-        internal static LoadoutRuleSnapshot Capture(ContainerSnapshot source, IEnumerable<ItemDisplayData> items) =>
-            new LoadoutRuleSnapshot(source, items, new HashSet<BackpackContainerData>());
+        internal static LoadoutRuleSnapshot ForValidation(ContainerSnapshot source, IEnumerable<InventoryEntry> items) =>
+            new LoadoutRuleSnapshot(source, items, trackDependencies: false);
 
         internal static LoadoutRuleSnapshot CaptureEndpoint(ILoadoutEndpoint endpoint, ContainerSnapshot snapshot) =>
-            snapshot == null ? null : new LoadoutRuleSnapshot(snapshot, snapshot.Items,
-                new HashSet<BackpackContainerData>(), endpoint.EventSource ?? endpoint);
+            snapshot == null ? null : new LoadoutRuleSnapshot(snapshot, snapshot.Items, endpoint.EventSource ?? endpoint);
 
         internal bool Matches(ILoadoutEndpoint endpoint, ContainerSnapshot current)
         {
@@ -71,17 +78,24 @@ namespace RPG4.LoadoutTemplate
                 && string.Equals(DependencySignature, captured.DependencySignature, StringComparison.Ordinal);
         }
 
-        private string BuildSignature()
+        private StringBuilder BeginSignature()
         {
             var result = new StringBuilder();
             Append(result, Id); Append(result, Revision); Append(result, Kind); Append(result, IsSlot);
             Append(result, IsReady); Append(result, WithdrawalOnly); Append(result, IsWarehouse); Append(result, IsGround);
             Append(result, RejectContainers);
-            Append(result, Rule?.Signature);
-            foreach (Vector2Int cell in ValidCells) { Append(result, cell.x); Append(result, cell.y); }
-            Append(result, "items");
-            foreach (LoadoutRuleItem item in Items) Append(result, item?.DependencySignature);
-            return result.ToString();
+            Append(result, Rule != null);
+            if (Rule != null)
+            {
+                Append(result, Rule.Source); Append(result, Rule.Match);
+                Append(result, Rule.Allowed.Count);
+                foreach (var tag in Rule.Allowed) Append(result, tag.Name);
+                Append(result, Rule.Denied.Count);
+                foreach (var tag in Rule.Denied) Append(result, tag.Name);
+            }
+            Append(result, ValidCells.Count);
+            foreach (var cell in ValidCells) { Append(result, cell.x); Append(result, cell.y); }
+            return result;
         }
 
         internal static long IdentityOf(object value) => identities.GetValue(value, _ => new EndpointIdentity()).Value;
@@ -93,7 +107,7 @@ namespace RPG4.LoadoutTemplate
         }
     }
 
-    public sealed class LoadoutRuleConstraint
+    internal sealed class LoadoutRuleConstraint
     {
         internal LoadoutRuleConstraint(LoadoutTagSource source, LoadoutTagMatch match,
             IEnumerable<BackpackTag> allowed, IEnumerable<BackpackTag> denied)
@@ -101,19 +115,11 @@ namespace RPG4.LoadoutTemplate
             Source = source; Match = match;
             Allowed = new List<BackpackTag>(allowed ?? Array.Empty<BackpackTag>()).AsReadOnly();
             Denied = new List<BackpackTag>(denied ?? Array.Empty<BackpackTag>()).AsReadOnly();
-            var signature = new StringBuilder();
-            LoadoutRuleSnapshot.Append(signature, source); LoadoutRuleSnapshot.Append(signature, match);
-            LoadoutRuleSnapshot.Append(signature, Allowed.Count);
-            foreach (BackpackTag tag in Allowed) LoadoutRuleSnapshot.Append(signature, tag.Name);
-            LoadoutRuleSnapshot.Append(signature, Denied.Count);
-            foreach (BackpackTag tag in Denied) LoadoutRuleSnapshot.Append(signature, tag.Name);
-            Signature = signature.ToString();
         }
         public LoadoutTagSource Source { get; }
         public LoadoutTagMatch Match { get; }
         public IReadOnlyList<BackpackTag> Allowed { get; }
         public IReadOnlyList<BackpackTag> Denied { get; }
-        internal string Signature { get; }
         // 对显示快照和实际库存使用相同的标签匹配规则。
         internal bool Accepts(BackpackTag itemType, BackpackTag equipmentType, out string reason) =>
             Accepts(Source, Match, Allowed, Denied, itemType, equipmentType, out reason);
@@ -137,124 +143,101 @@ namespace RPG4.LoadoutTemplate
             ? item.MatchesTagExact(rule) : item.MatchesTag(rule);
     }
 
-    public sealed class LoadoutRuleItem
+    internal sealed class LoadoutRuleItem
     {
-        private LoadoutRuleItem(ItemDisplayData item, HashSet<BackpackContainerData> visited, ulong[] remote)
+        private LoadoutRuleItem(InventoryEntry item, HashSet<BackpackContainerData> visited, ulong[] reservations,
+            StringBuilder signature)
         {
-            Id = item.Id; DefinitionId = item.DefinitionId; Count = item.Count; Origin = item.Origin;
+            Id = item.Id; Count = item.Count; Origin = item.Origin;
             OriginalSize = item.OriginalSize; Rotated = item.Rotated; ContainerType = item.ContainerType;
-            ItemType = item.ItemType; EquipmentType = item.EquipmentType;
+            ItemType = item.Definition.ItemType; EquipmentType = item.Definition.EquipmentType;
+            if (signature != null)
+            {
+                Append(signature, Id); Append(signature, item.DefinitionId); Append(signature, Count);
+                Append(signature, Origin.x); Append(signature, Origin.y); Append(signature, Rotated);
+                Append(signature, OriginalSize.x); Append(signature, OriginalSize.y);
+                Append(signature, ContainerType); Append(signature, ItemType.Name); Append(signature, EquipmentType.Name);
+            }
+
             RuntimeValid = item.RuntimeItem == null;
-            // 远端编号仅用于本人本次窗口预览，不能写入本机档案和主机共用的预占表。
-            bool reserved = LoadoutRuntimeItems.IsReserved(item.RuntimeItem) ||
-                remote != null && Array.IndexOf(remote, item.RuntimeItemId) >= 0;
-            var dependency = new StringBuilder();
-            var runtimeIds = new List<ulong>();
             if (item.RuntimeItem != null)
-                foreach (RuntimeItem node in ItemAssemblyTraversal.Enumerate(item.RuntimeItem))
+                foreach (var node in ItemAssemblyTraversal.Enumerate(item.RuntimeItem))
                 {
-                    runtimeIds.Add(node.ItemId.Value);
-                    LoadoutRuleSnapshot.Append(dependency, LoadoutRuleSnapshot.IdentityOf(node));
-                    LoadoutRuleSnapshot.Append(dependency, node.ItemId.Value);
-                    LoadoutRuleSnapshot.Append(dependency, node.ParentItem?.ItemId.Value ?? 0UL);
-                    LoadoutRuleSnapshot.Append(dependency, node.Revision);
-                    LoadoutRuleSnapshot.Append(dependency, node.StructureRevision);
-                    LoadoutRuleSnapshot.Append(dependency, node.StackCount);
-                    LoadoutRuleSnapshot.Append(dependency, node.ItemType.Name);
-                    var size = ItemDisplayData.RuntimeSize(node);
+                    if (reservations != null && Array.IndexOf(reservations, node.ItemId.Value) >= 0) Reserved = true;
+                    if (signature == null && node != item.RuntimeItem) continue;
+                    var size = InventoryEntry.RuntimeSize(node);
                     if (node == item.RuntimeItem)
                         RuntimeValid = node.ItemId.IsValid && node.StackCount == Count && size == OriginalSize;
-                    LoadoutRuleSnapshot.Append(dependency, size.x);
-                    LoadoutRuleSnapshot.Append(dependency, size.y);
+                    if (signature == null) continue;
+                    Append(signature, IdentityOf(node)); Append(signature, node.ItemId.Value);
+                    Append(signature, node.ParentItem?.ItemId.Value ?? 0UL);
+                    Append(signature, node.Revision); Append(signature, node.StructureRevision);
+                    Append(signature, node.StackCount); Append(signature, node.ItemType.Name);
+                    Append(signature, size.x); Append(signature, size.y);
                 }
-            RuntimeItemIds = runtimeIds.AsReadOnly();
-            RuntimeSignature = dependency.ToString();
-            dependency.Clear();
-            LoadoutRuleSnapshot.Append(dependency, RuntimeSignature);
-            HasStorage = item.Storage != null;
-            StorageId = item.Storage?.Id ?? string.Empty;
-            StorageRevision = item.Storage?.Revision ?? 0;
-            bool storageValid = true;
-            var contents = new List<LoadoutRuleItem>();
-            if (item.Storage != null)
+
+            // 内装只参与预占、储物有效性和版本复核，不在本体上再保留一份物品列表。
+            var storage = item.Storage;
+            HasStorage = storage != null;
+            HasContents = storage != null && storage.Items.Count > 0;
+            StorageValid = storage == null || visited.Add(storage);
+            if (signature != null)
             {
-                if (!visited.Add(item.Storage)) storageValid = false;
-                else
-                {
-                    LoadoutRuleSnapshot.Append(dependency, LoadoutRuleSnapshot.IdentityOf(item.Storage));
-                    LoadoutRuleSnapshot.Append(dependency, item.Storage.Kind);
-                    LoadoutRuleSnapshot.Append(dependency, item.Storage.RejectContainers);
-                    LoadoutRuleSnapshot.Append(dependency, item.Storage.ValidCells.Count);
-                    foreach (Vector2Int cell in item.Storage.ValidCells)
-                    { LoadoutRuleSnapshot.Append(dependency, cell.x); LoadoutRuleSnapshot.Append(dependency, cell.y); }
-                    LoadoutRuleSnapshot.Append(dependency, item.Storage.Items.Count);
-                    foreach (ItemDisplayData child in item.Storage.Items)
-                    {
-                        LoadoutRuleItem captured = Capture(child, visited, remote);
-                        contents.Add(captured);
-                        reserved |= captured != null && captured.Reserved;
-                        storageValid &= captured != null && captured.StorageValid;
-                        LoadoutRuleSnapshot.Append(dependency, captured?.DependencySignature);
-                    }
-                    visited.Remove(item.Storage);
-                }
+                Append(signature, "storage"); Append(signature, HasStorage);
+                Append(signature, storage?.Id); Append(signature, storage?.Revision ?? 0);
             }
-            Reserved = reserved;
-            StorageValid = storageValid;
-            StorageItems = contents.AsReadOnly();
-            StorageSignature = dependency.ToString();
-            DependencySignature = BuildSignature();
+            if (storage != null && StorageValid)
+            {
+                if (signature != null)
+                {
+                    Append(signature, IdentityOf(storage)); Append(signature, storage.Kind);
+                    Append(signature, storage.RejectContainers); Append(signature, storage.ValidCells.Count);
+                    foreach (var cell in storage.ValidCells) { Append(signature, cell.x); Append(signature, cell.y); }
+                    Append(signature, storage.Items.Count);
+                }
+                foreach (var child in storage.Items)
+                {
+                    var captured = Capture(child, visited, reservations, signature);
+                    if (captured?.Reserved == true) Reserved = true;
+                    if (captured?.StorageValid != true) StorageValid = false;
+                }
+                visited.Remove(storage);
+            }
+            if (signature != null)
+            {
+                Append(signature, RuntimeValid); Append(signature, Reserved); Append(signature, StorageValid);
+            }
         }
 
-        private LoadoutRuleItem(LoadoutRuleItem original, Vector2Int origin, bool rotated)
-        {
-            Id = original.Id; DefinitionId = original.DefinitionId; Count = original.Count; Origin = origin;
-            OriginalSize = original.OriginalSize; Rotated = rotated; ContainerType = original.ContainerType;
-            ItemType = original.ItemType; EquipmentType = original.EquipmentType; RuntimeValid = original.RuntimeValid;
-            Reserved = original.Reserved; RuntimeSignature = original.RuntimeSignature; RuntimeItemIds = original.RuntimeItemIds;
-            HasStorage = original.HasStorage; StorageId = original.StorageId; StorageRevision = original.StorageRevision;
-            StorageValid = original.StorageValid; StorageItems = original.StorageItems; StorageSignature = original.StorageSignature;
-            DependencySignature = BuildSignature();
-        }
         public string Id { get; }
-        public string DefinitionId { get; }
         public int Count { get; }
-        public Vector2Int Origin { get; }
-        public Vector2Int OriginalSize { get; }
-        public bool Rotated { get; }
+        public Vector2Int Origin { get; private set; }
+        private Vector2Int OriginalSize { get; }
+        public bool Rotated { get; private set; }
         public Vector2Int Size => Rotated ? new Vector2Int(OriginalSize.y, OriginalSize.x) : OriginalSize;
         public ContainerKind ContainerType { get; }
         public BackpackTag ItemType { get; }
         public BackpackTag EquipmentType { get; }
         public bool IsContainer => ContainerType != ContainerKind.None || HasStorage;
         public bool HasStorage { get; }
-        public string StorageId { get; }
-        public int StorageRevision { get; }
-        public IReadOnlyList<LoadoutRuleItem> StorageItems { get; }
+        public bool HasContents { get; }
         public bool Reserved { get; }
-        public IReadOnlyList<ulong> RuntimeItemIds { get; }
         internal bool RuntimeValid { get; }
         internal bool StorageValid { get; }
-        internal string RuntimeSignature { get; }
-        internal string StorageSignature { get; }
-        internal string DependencySignature { get; }
-        internal static LoadoutRuleItem Capture(ItemDisplayData item, HashSet<BackpackContainerData> visited, ulong[] remote = null) =>
-            item == null ? null : new LoadoutRuleItem(item, visited, remote);
-        internal LoadoutRuleItem At(Vector2Int origin, bool? rotated = null) =>
-            new LoadoutRuleItem(this, origin, rotated ?? Rotated);
-        private string BuildSignature()
+
+        internal static LoadoutRuleItem Capture(InventoryEntry item, HashSet<BackpackContainerData> visited,
+            ulong[] reservations = null, StringBuilder signature = null)
         {
-            var result = new StringBuilder();
-            LoadoutRuleSnapshot.Append(result, Id); LoadoutRuleSnapshot.Append(result, DefinitionId);
-            LoadoutRuleSnapshot.Append(result, Count); LoadoutRuleSnapshot.Append(result, Origin.x);
-            LoadoutRuleSnapshot.Append(result, Origin.y); LoadoutRuleSnapshot.Append(result, OriginalSize.x);
-            LoadoutRuleSnapshot.Append(result, OriginalSize.y); LoadoutRuleSnapshot.Append(result, Rotated);
-            LoadoutRuleSnapshot.Append(result, ContainerType); LoadoutRuleSnapshot.Append(result, ItemType.Name);
-            LoadoutRuleSnapshot.Append(result, EquipmentType.Name); LoadoutRuleSnapshot.Append(result, RuntimeValid);
-            LoadoutRuleSnapshot.Append(result, Reserved); LoadoutRuleSnapshot.Append(result, HasStorage);
-            LoadoutRuleSnapshot.Append(result, StorageId); LoadoutRuleSnapshot.Append(result, StorageRevision);
-            LoadoutRuleSnapshot.Append(result, StorageValid); LoadoutRuleSnapshot.Append(result, StorageSignature);
-            return result.ToString();
+            if (signature != null) Append(signature, item != null);
+            return item == null ? null : new LoadoutRuleItem(item, visited, reservations, signature);
+        }
+
+        internal LoadoutRuleItem At(Vector2Int origin, bool? rotated = null)
+        {
+            var copy = (LoadoutRuleItem)MemberwiseClone();
+            copy.Origin = origin;
+            copy.Rotated = rotated ?? Rotated;
+            return copy;
         }
     }
 }

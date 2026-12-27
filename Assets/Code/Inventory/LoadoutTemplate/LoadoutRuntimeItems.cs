@@ -3,21 +3,14 @@ using RPG4.Backpack.Items;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>管理运行物品的身份与预占，并为库存事务复制物品树。</summary>
-    public static class LoadoutRuntimeItems
+    /// <summary>管理运行物品的身份，并为库存事务复制物品树。</summary>
+    internal static class LoadoutRuntimeItems
     {
-        public static ItemIdGenerator SharedItemIds { get; } = new ItemIdGenerator();
-        private static readonly HashSet<ItemId> reserved = new HashSet<ItemId>();
-        internal static void Reserve(ItemId id) => reserved.Add(id);
-        internal static void Release(ItemId id) => reserved.Remove(id);
-        // 有预占时才遍历装配子树，检查根物品和所有配件。
-        internal static bool IsReserved(RuntimeItem item)
-        {
-            if (item == null || reserved.Count == 0) return false;
-            foreach (RuntimeItem node in ItemAssemblyTraversal.Enumerate(item))
-                if (reserved.Contains(node.ItemId)) return true;
-            return false;
-        }
+        internal static ItemIdGenerator SharedItemIds { get; } = new ItemIdGenerator();
+        // 子件被单独取走后也用同一格式与出战原物建立对应。
+        internal static string Key(ItemId id) =>
+            "runtime/" + id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
         internal static bool TryClone(RuntimeItem item, ItemManifestCatalog catalog, out RuntimeItem clone, out string error)
         {
             clone = null;
@@ -31,13 +24,5 @@ namespace RPG4.LoadoutTemplate
                 if (revisions.TryGetValue(node.ItemId, out RuntimeItem old)) node.RestoreRevisions(old.Revision, old.StructureRevision);
             return true;
         }
-    }
-
-    /// <summary>效果在全部库存候选准备完成后提交；失败也须可以回滚，Publish 不得重入提交。</summary>
-    public interface IReservedConsumeEffect
-    {
-        bool TryCommit(out string error);
-        void Rollback();
-        void Publish();
     }
 }

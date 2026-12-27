@@ -49,7 +49,7 @@ internal sealed class GunsmithSlots
     private Slot open;
     private int page, capacity, count;
     private bool installed = true, empty = true, owned, popupPlaced;
-    private Action<ItemDisplayData> show;
+    private Action<InventoryEntry> show;
     private Action changed;
     private Action<string> notice;
     internal bool HasPopup => open != null;
@@ -65,7 +65,7 @@ internal sealed class GunsmithSlots
         LayoutDirty = true;
     }
 
-    internal void Bind(GunsmithSession value, Action<ItemDisplayData> preview, Action refresh, Action<string> notify)
+    internal void Bind(GunsmithSession value, Action<InventoryEntry> preview, Action refresh, Action<string> notify)
     {
         session = value;
         show = preview;
@@ -236,7 +236,7 @@ internal sealed class GunsmithSlots
             var mag = item.RuntimeItem.MagazineState;
             string detail = mag != null ? $"余弹 {mag.RoundCount} / {mag.Capacity}" : $"占格 {item.Size.x} × {item.Size.y}";
             if (item.RuntimeItem.GetFragment<TextFragment>() is { } text && mag == null) detail = text.Text;
-            hint.text = $"{item.Name}　{choice.Source}\n{detail}";
+            hint.text = $"{item.Definition.DisplayName}　{choice.Source}\n{detail}";
         }
         show(current ? session.Draft : session.Hover);
     }

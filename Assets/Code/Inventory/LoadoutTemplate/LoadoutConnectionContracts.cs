@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 namespace RPG4.LoadoutTemplate
@@ -18,15 +17,6 @@ namespace RPG4.LoadoutTemplate
     {
         public string Id, Label;
         public int Index, Count;
-    }
-
-    // 本机用会话引用定向分发拖放事件，网络只传编号。展示端不持有窗口控制器。
-    public sealed class LoadoutWindowSession
-    {
-        public string Id { get; } = Guid.NewGuid().ToString("N");
-        public bool IsActive { get; private set; } = true;
-        internal LoadoutWindowSession() { }
-        internal void Close() => IsActive = false;
     }
 
     // 一个角色槽位中发生变化的显示数据，空字段表示该部分未更新。

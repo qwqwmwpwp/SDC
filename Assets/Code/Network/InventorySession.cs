@@ -18,7 +18,7 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
     private bool CanSend => !disposed && Actor.IsLocal && sync.Session.CanPlay && NetworkClient.isConnected;
 
     internal readonly BattleInventory Authority;
-    internal readonly RoleLoadoutController Role;
+    internal readonly RoleInventory Role;
     internal bool IsOpen => Authority?.IsOpen ?? clientWindow != null;
     public bool CanOpen => CanSend && BattleInventory.CanAccess(Actor, Role);
     // 最新申请未收到回执，或本地库存落后于回执版本时，保留所申请的槽位。
@@ -43,19 +43,15 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
             return;
         }
 
-        Role = BattleInventory.RequireRole(Actor);
-        if (Actor.IsLocal)
-        {
-            Role.BindReplica(Actor.ActorId, LoadoutAudience.Owner, this);
-            if (Actor.TryGetComponent(out LocalRoleBackpack backpack)) backpack.Bind(Role, this);
-        }
-        else Role.BindReplica(Actor.ActorId, LoadoutAudience.Observer);
+        var audience = Actor.IsLocal ? LoadoutAudience.Owner : LoadoutAudience.Observer;
+        Role = BattleInventory.RequireLoadout(Actor).AttachReplica(Actor.ActorId, audience, Actor.IsLocal ? this : null);
+        if (Actor.IsLocal && Actor.TryGetComponent(out LocalRoleBackpack backpack)) backpack.Bind(Role, this);
     }
 
     // 重连时原角色仍由主机控制，席位已验证的接收者可先取得自己的库存。
     internal void SendTo(NetworkConnectionToClient recipient)
     {
-        if (disposed || recipient == null || Authority == null || !Role) return;
+        if (disposed || recipient == null || Authority == null || Role == null) return;
         var audience = recipient == sync.Session.Server.Recipient(sync) ? LoadoutAudience.Owner : LoadoutAudience.Observer;
         recipient.Send(new InventoryStateMessage { Actor = Actor.ActorId, State = Role.CaptureReplica(audience) });
     }
@@ -66,7 +62,7 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
         if (disposed || !Actor) return;
         uint id = Actor.ActorId;
         var recipient = sync.Session.Server.Recipient(sync);
-        if (commit.Key.Channel == LoadoutOperationChannel.FirearmShot)
+        if (commit.IsShotDelta)
         {
             recipient?.Send(new InventoryShotMessage { Actor = id, Shot = Role.CaptureShot() });
             return;
@@ -216,7 +212,7 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
     {
         if (clientWindow != message.Session || window == null) return;
         if (message.Closed) CloseWindow();
-        else window.SetGround(clientWindow, Role.RestoreGround(message.Ground), message.Page, message.Reserved);
+        else window.SetGround(clientWindow, message.Ground.Restore(Role.Catalog), message.Page, message.Reserved);
     }
 
     // 交给窗口按请求编号完成操作。

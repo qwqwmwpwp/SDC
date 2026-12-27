@@ -15,7 +15,7 @@ namespace RPG4.LoadoutTemplate
         public ulong RuntimeId;
         public byte[] Payload;
 
-        internal static LoadoutItemValue Capture(ItemDisplayData item, bool visibleOnly)
+        internal static LoadoutItemValue Capture(InventoryEntry item, bool visibleOnly)
         {
             if (item == null) return default;
             var result = new LoadoutItemValue
@@ -31,14 +31,14 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 出战和结算在接收端重新发号，普通存档与同步保留原编号。
-        internal ItemDisplayData Restore(LoadoutItemDefinition definition, ItemManifestCatalog catalog,
+        internal InventoryEntry Restore(LoadoutItemDefinition definition, ItemManifestCatalog catalog,
             BackpackContainerData storage = null, HashSet<ulong> kitIds = null,
             System.Func<ItemId, ItemId> reissue = null, bool preserveValues = false)
         {
             RuntimeItem runtime = null;
             if (RuntimeId != 0)
             {
-                if (!definition.Manifest || Id != "runtime/" + RuntimeId)
+                if (!definition.Manifest || Id != LoadoutRuntimeItems.Key(new ItemId(RuntimeId)))
                     throw new InvalidDataException("物品清单或运行身份不一致。");
                 if (!RuntimeItemSnapshotCodec.TryDecodeSnapshot(new ItemId(RuntimeId), definition.Manifest.ItemType,
                     Count, Payload, out var snapshot, out string error)) throw new InvalidDataException(error);
@@ -62,7 +62,7 @@ namespace RPG4.LoadoutTemplate
         public Vector2Int[] Cells;
         public LoadoutItemValue[] Contents;
 
-        internal static LoadoutEntryValue Capture(ItemDisplayData item, bool visibleOnly = false,
+        internal static LoadoutEntryValue Capture(InventoryEntry item, bool visibleOnly = false,
             BackpackContainerData grid = null)
         {
             var result = new LoadoutEntryValue { Item = LoadoutItemValue.Capture(item, visibleOnly) };
@@ -76,6 +76,28 @@ namespace RPG4.LoadoutTemplate
             for (int i = 0; i < result.Contents.Length; i++)
                 result.Contents[i] = LoadoutItemValue.Capture(storage.Items[i], false);
             return result;
+        }
+
+        // 观察者只收到容器本体。没有储物编号时不读取格形或内容，也不创建新储物实例。
+        internal InventoryEntry Restore(LoadoutCatalog catalog)
+        {
+            if (string.IsNullOrEmpty(Item.Id)) return null;
+            var definition = catalog.ResolveDefinition(Item.Definition);
+            var storage = string.IsNullOrEmpty(StorageId) ? null :
+                RestoreStorage(catalog, definition.ContainerType, definition.Icon);
+            return Item.Restore(definition, catalog.ManifestCatalog, storage);
+        }
+
+        // 地面散物区和只掉落内容的口袋可以只有内格，不要求同时存在本体。
+        internal BackpackContainerData RestoreStorage(LoadoutCatalog catalog, ContainerKind kind, Sprite icon)
+        {
+            var items = new List<InventoryEntry>(Contents.Length);
+            foreach (var item in Contents)
+                items.Add(item.Restore(catalog.ResolveDefinition(item.Definition), catalog.ManifestCatalog));
+            if (!BackpackContainerData.TryCreate(StorageId, kind, icon, Cells, items,
+                out var storage, out string error)) throw new InvalidDataException(error);
+            storage.RestoreRevision(StorageRevision);
+            return storage;
         }
     }
 
@@ -113,59 +135,18 @@ namespace RPG4.LoadoutTemplate
                 WithdrawalOnly = source.AccessPolicy == LootAccessPolicy.WithdrawalOnly
             };
         }
-    }
 
-    public sealed partial class RoleLoadoutController
-    {
-        public LootSource RestoreGround(GroundLootValue value)
+        public LootSource Restore(LoadoutCatalog catalog)
         {
-            var source = LootSource.CreateReplica(value.Id, value.Revision, value.WithdrawalOnly);
-            foreach (var section in value.Sections)
+            var source = LootSource.CreateReplica(Id, Revision, WithdrawalOnly);
+            foreach (var section in Sections)
             {
-                var body = RestoreEntry(section.Entry);
-                var grid = body?.Storage ?? RestoreStorage(section.Entry, section.Container, null);
+                var body = section.Entry.Restore(catalog);
+                var grid = body?.Storage ?? section.Entry.RestoreStorage(catalog, section.Container, null);
                 source.Add(section.Kind, grid, body);
             }
             source.Activate();
             return source;
-        }
-
-        // 同一清单可以配多种手持模型。也要查初始装备和四个容器，不能只按运行类型查找。
-        internal LoadoutItemDefinition ResolveDefinition(string id)
-        {
-            foreach (var slot in slots)
-            {
-                if (slot.initialItem && slot.initialItem.DefinitionId == id) return slot.initialItem;
-                var controller = slot.containerController;
-                if (!controller) continue;
-                if (controller.BodyDefinition && controller.BodyDefinition.DefinitionId == id)
-                    return controller.BodyDefinition;
-                foreach (var content in controller.InitialContents)
-                    if (content?.definition && content.definition.DefinitionId == id) return content.definition;
-            }
-            foreach (var definition in runtimeItemDefinitions)
-                if (definition && definition.DefinitionId == id) return definition;
-            throw new InvalidDataException("库存找不到物品显示定义 " + id);
-        }
-
-        private ItemDisplayData RestoreEntry(LoadoutEntryValue entry)
-        {
-            if (string.IsNullOrEmpty(entry.Item.Id)) return null;
-            var definition = ResolveDefinition(entry.Item.Definition);
-            var storage = string.IsNullOrEmpty(entry.StorageId) ? null :
-                RestoreStorage(entry, definition.ContainerType, definition.Icon);
-            return entry.Item.Restore(definition, manifestCatalog, storage);
-        }
-
-        private BackpackContainerData RestoreStorage(LoadoutEntryValue entry, ContainerKind kind, Sprite icon)
-        {
-            var items = new List<ItemDisplayData>(entry.Contents.Length);
-            foreach (var item in entry.Contents)
-                items.Add(item.Restore(ResolveDefinition(item.Definition), manifestCatalog));
-            if (!BackpackContainerData.TryCreate(entry.StorageId, kind, icon,
-                entry.Cells, items, out var storage, out string error)) throw new InvalidDataException(error);
-            storage.RestoreRevision(entry.StorageRevision);
-            return storage;
         }
     }
 }

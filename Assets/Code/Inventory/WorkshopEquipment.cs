@@ -27,12 +27,12 @@ internal static class WorkshopEvents
         internal readonly string GunId;
         internal bool IsGun => GunId != null;
 
-        internal Weapon(RoleLoadoutController role)
+        internal Weapon(RoleInventory role)
         {
             var entry = role.CurrentWeaponEntry(out var slot);
             if (entry == null) return;
             Slot = slot;
-            Name = entry.Name;
+            Name = entry.Definition.DisplayName;
             var gun = entry.RuntimeItem;
             if (gun?.WeaponState == null) return;
             GunId = entry.Id;
@@ -51,7 +51,7 @@ internal static class WorkshopEvents
 internal sealed class WorkshopEquipment : IDisposable
 {
     private readonly LocalProfile profile;
-    private RoleLoadoutController Role => profile.Role;
+    private RoleInventory Role => profile.Role;
     private readonly object address;
     private readonly LocalLoadoutWindow window;
     private readonly List<EventSubscription> subscriptions = new(6);
