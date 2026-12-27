@@ -5,6 +5,23 @@ using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
+    // 窗口只持有当前会话，主机和本机玩家共用此请求入口。
+    public interface ILoadoutConnection
+    {
+        bool CanOpen { get; }
+        void Open(LocalLoadoutWindow window, string session);
+        void Close(string session);
+        void Submit(string session, LoadoutDropIntent intent);
+        void CycleLoot(string session, string source, bool forward);
+    }
+
+    // 主机只公开当前页和可选来源数量。翻页带回旧来源编号，不能按客户端提供的坐标访问物资。
+    public struct LootPage
+    {
+        public string Id, Label;
+        public int Index, Count;
+    }
+
     // 持有本地窗口路由、拾取交互和显示缓存，按会话分派物品操作。
     public sealed class LocalLoadoutWindow : IDisposable
     {
@@ -202,17 +219,15 @@ namespace RPG4.LoadoutTemplate
                 connection.Submit(session.Id, intent);
                 return;
             }
-            var outcome = standalone.Submit(intent, lootSource);
-            Complete(session.Id, intent.RequestId, outcome.Code, outcome.Message);
+            Complete(session.Id, standalone.Submit(intent, lootSource));
         }
 
-        // 回调可能同步关窗或切换来源，只有原会话仍在时才补发投影。
-        public void Complete(string session, int id, LoadoutResultCode code, string message)
+        // 迟到回执不触发刷新。有效回执的回调可能同步关窗，返回后再核对原会话。
+        public void Complete(string session, LoadoutOperationResult result)
         {
             var current = windowSession;
-            if (current == null || current.Id != session) return;
-            current.Complete(id, code, message);
-            if (current.IsActive) PublishWindow(code != LoadoutResultCode.Success);
+            if (current == null || current.Id != session || !current.TryComplete(result)) return;
+            if (current.IsActive) PublishWindow(!result.Success);
         }
     }
 }

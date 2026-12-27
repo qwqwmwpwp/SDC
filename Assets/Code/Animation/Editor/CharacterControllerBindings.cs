@@ -14,7 +14,7 @@ internal sealed class CharacterControllerBindings
 {
     private static readonly ILookup<int, CharacterMotion> States = Enum.GetValues(typeof(CharacterMotion))
         .Cast<CharacterMotion>().Where(m => !Layers.IsNonState(m)).ToLookup(Layers.Layer);
-    private readonly RunStopTiming[] stops = new RunStopTiming[2];
+    private readonly RunStopTiming[] stops = new RunStopTiming[Layers.StopCount];
     private readonly RunTurnTiming[] turns = new RunTurnTiming[Layers.TurnCount];
     private readonly InjuryMotionTiming[] injuries = new InjuryMotionTiming[Layers.BodyCount];
     private readonly AnimationClip[] bodyClips = new AnimationClip[Layers.BodyCount];
@@ -146,7 +146,8 @@ internal sealed class CharacterControllerBindings
         if (motion == CharacterMotion.Locomotion)
             return ResolveGaits(state);
         var clip = state.motion as AnimationClip;
-        bool stop = Layers.IsStop(motion);
+        int stopIndex = Layers.StopIndex(motion);
+        bool stop = stopIndex >= 0;
         bool turn = Layers.IsTurn(motion);
         bool raise = motion == CharacterMotion.RifleRaise;
         if (!clip || state.speed != 1f || state.timeParameterActive != (stop || turn || raise) ||
@@ -208,7 +209,7 @@ internal sealed class CharacterControllerBindings
                 !HasSupport(left, right, 0f, (timing.remainingMeters.Length - 1) / timing.frameRate))
                 return "跑停剩余位移标定无效，或制动采样区间没有足部支撑。";
             tracks.Add(motion, clip, left, right);
-            stops[motion == CharacterMotion.RunStopLeftFoot ? 0 : 1] = timing;
+            stops[stopIndex] = timing;
         }
         else return "未知动作。";
         return null;

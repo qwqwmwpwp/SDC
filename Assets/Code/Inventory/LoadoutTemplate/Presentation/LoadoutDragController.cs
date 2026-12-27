@@ -12,7 +12,9 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private LoadoutPointer pointer;
         private LoadoutWindowUI screen;
         private readonly LoadoutDragVisual visual = new();
-        private MonoBehaviour active, pressed;
+        private MonoBehaviour active, pressed, hovered;
+        private (LoadoutWindowSession session, string endpoint, string item) hoverBinding;
+        private Vector2 hoverPosition;
         private ContainerDisplaySnapshot pressSource;
         private int pointerId;
         private PointerEventData.InputButton button;
@@ -34,13 +36,53 @@ namespace RPG4.LoadoutTemplate
 
         private void Awake() => screen = GetComponent<LoadoutWindowUI>();
 
-        internal void Hover(Component source, ItemDisplaySnapshot value)
+        // 悬停按逻辑编号延续。补弹会复制条目，网络同步也可能重建同一地面分区。
+        internal void Hover(MonoBehaviour view, Vector2 position)
         {
-            if (!IsDragging && !IsWaiting && value != null) pointer?.Inspect(source, value);
+            if (IsDragging || IsWaiting || SnapshotOf(view) is not { IsReady: true } snapshot) return;
+            if (hovered) Leave(hovered);
+            hovered = view;
+            hoverPosition = position;
+            var value = DataOf(view);
+            hoverBinding = (Session, snapshot.Id, value?.Id);
+            SetHovered(view, true);
+            pointer?.Inspect(view, value);
         }
-        internal void RefreshHover(Component source, ItemDisplaySnapshot item) => pointer?.Refresh(source, item);
-        internal void Leave(Component source) => pointer?.Leave(source);
-        internal void HidePointer() => pointer?.Clear();
+
+        // 整批视图和滚动位置更新后，只复核仍在悬停的那一个控件。
+        internal void RefreshHover()
+        {
+            if (!hovered) return;
+            var snapshot = SnapshotOf(hovered);
+            var value = DataOf(hovered);
+            var hit = visual.Hit(Mouse.current?.position.ReadValue() ?? hoverPosition).gameObject;
+            if (snapshot?.IsReady != true || hoverBinding != (Session, snapshot.Id, value?.Id) ||
+                !hit || !hit.transform.IsChildOf(hovered.transform))
+                Leave(hovered);
+            else pointer?.Inspect(hovered, value);
+        }
+
+        internal bool IsHovered(MonoBehaviour view) => hovered == view;
+        private static void SetHovered(MonoBehaviour view, bool value)
+        {
+            if (view is LoadoutSlotUI slot) slot.SetHovered(value);
+            else ((ItemViewUI)view).SetSelected(value);
+        }
+
+        internal void Leave(MonoBehaviour view)
+        {
+            if (view != hovered) return;
+            hovered = null;
+            hoverBinding = default;
+            SetHovered(view, false);
+            pointer?.Leave();
+        }
+
+        internal void HidePointer()
+        {
+            if (hovered) Leave(hovered);
+            pointer?.Clear();
+        }
         internal void Point(Vector2 position) => pointer?.Point(position);
 
         // 按下的位置和快照必须匹配。来源换页或被重绑后，旧指针不能操作新物品。
@@ -54,6 +96,8 @@ namespace RPG4.LoadoutTemplate
         internal void Press(MonoBehaviour view, PointerEventData e)
         {
             if (IsDragging || IsWaiting) return;
+            ClearPress();
+            if (view is ItemViewUI cell && e.button == PointerEventData.InputButton.Left) cell.SetSelected(true);
             pressed = view;
             pointerId = e.pointerId;
             button = e.button;
@@ -76,6 +120,7 @@ namespace RPG4.LoadoutTemplate
 
         private void ClearPress()
         {
+            if (pressed is ItemViewUI view && view && view != hovered) view.SetSelected(false);
             pressed = null;
             pressSource = null;
         }
@@ -202,10 +247,12 @@ namespace RPG4.LoadoutTemplate
         internal void ShowResult(LoadoutOperationResult result) =>
             Finish(result.Code == LoadoutResultCode.Success ? null : result.Reason);
 
-        // 权威数据改变拖动的来源或当前目标时，撤回旧版本预览。
+        // 按下和拖动都绑定旧快照。同物品仍可悬停，但不能继续执行旧版本的操作。
         internal void Invalidate(object address)
         {
-            if (!active || address == null || !ReferenceEquals(source.EventSource, address) &&
+            if (address == null) return;
+            if (ReferenceEquals(pressSource?.EventSource, address)) ClearPress();
+            if (!active || !ReferenceEquals(source.EventSource, address) &&
                 !ReferenceEquals(target?.EventSource, address)) return;
             ReleaseVisual();
         }
@@ -215,7 +262,7 @@ namespace RPG4.LoadoutTemplate
         {
             Leave(view);
             if (pressed == view) ClearPress();
-            if (active == view) ReleaseVisual();
+            if (active == view || highlightedSlot == view) ReleaseVisual();
         }
 
         private void ReleaseVisual()

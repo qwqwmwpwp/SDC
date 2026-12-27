@@ -77,9 +77,12 @@ internal sealed class WorkshopEquipment : IDisposable
     internal string Select(LoadoutSlotId slot) =>
         role.TrySelectWeapon(slot, out string reason) ? null : reason;
 
-    internal string Chamber() =>
-        role.TryGetCurrentWeapon(out var gun, out _) && !role.TryChamberRound(gun.ItemId, out string reason)
-            ? reason : null;
+    // 读取当前实际手持的实物，提交时由库存复核同一把枪。
+    internal string Chamber()
+    {
+        var gun = role.CurrentWeaponEntry()?.RuntimeItem;
+        return gun != null && !role.TryChamberRound(gun.ItemId, out string reason) ? reason : null;
+    }
 
     internal string FillMagazines() => role.TryFillSpareMagazines(out string reason) ? null : reason;
 

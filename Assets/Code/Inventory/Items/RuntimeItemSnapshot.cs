@@ -201,4 +201,56 @@ namespace RPG4.Backpack.Items
             return ItemId + " " + ItemType + " x" + StackCount + " nodes=" + Numbers.Count;
         }
     }
+
+    // 逐发保留弹种和顺序，配置与解码共用可保存的弹数上限。
+    public sealed class MagazineStateSnapshot : IEquatable<MagazineStateSnapshot>
+    {
+        internal const int MaxRounds = 256;
+        public IReadOnlyList<BackpackTag> Rounds { get; }
+        public MagazineStateSnapshot(IEnumerable<BackpackTag> rounds)
+        {
+            if (rounds == null) throw new ArgumentNullException(nameof(rounds));
+            var copy = new List<BackpackTag>();
+            foreach (BackpackTag round in rounds)
+            {
+                if (copy.Count >= MaxRounds) throw new ArgumentException($"弹匣状态超过{MaxRounds}发。");
+                WeaponDefinitionValidation.Tag(round, false, nameof(rounds));
+                copy.Add(round);
+            }
+            Rounds = copy.AsReadOnly();
+        }
+        public bool Equals(MagazineStateSnapshot other)
+        {
+            if (other == null || Rounds.Count != other.Rounds.Count) return false;
+            for (int i = 0; i < Rounds.Count; i++) if (!Rounds[i].Equals(other.Rounds[i])) return false;
+            return true;
+        }
+        public override bool Equals(object obj) => Equals(obj as MagazineStateSnapshot);
+        public override int GetHashCode()
+        {
+            int hash = 17;
+            unchecked { foreach (BackpackTag round in Rounds) hash = hash * 31 + round.GetHashCode(); }
+            return hash;
+        }
+    }
+
+    // 枪身的持久状态，弹匣与其他配件由装配树分别保存。
+    public sealed class WeaponStateSnapshot : IEquatable<WeaponStateSnapshot>
+    {
+        public float Durability { get; }
+        public BackpackTag ChamberAmmo { get; }
+        public ulong ShotSequence { get; }
+        public WeaponStateSnapshot(float durability, BackpackTag chamberAmmo, ulong shotSequence)
+        {
+            WeaponDefinitionValidation.Number(durability, 0f, nameof(durability));
+            WeaponDefinitionValidation.Tag(chamberAmmo, true, nameof(chamberAmmo));
+            Durability = durability; ChamberAmmo = chamberAmmo; ShotSequence = shotSequence;
+        }
+
+        // 弹匣与配件由物品树统一比较。
+        public bool Equals(WeaponStateSnapshot other) => other != null && Durability.Equals(other.Durability)
+            && ChamberAmmo == other.ChamberAmmo && ShotSequence == other.ShotSequence;
+        public override bool Equals(object obj) => Equals(obj as WeaponStateSnapshot);
+        public override int GetHashCode() => (Durability, ChamberAmmo, ShotSequence).GetHashCode();
+    }
 }

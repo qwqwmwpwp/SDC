@@ -16,7 +16,6 @@ namespace RPG4.LoadoutTemplate
         [SerializeField, Min(1)] private float maxWidth = 650;
         [SerializeField, Min(1)] private float titleHeight = 44;
         [SerializeField, Min(1)] private float detailsHeight = 34;
-        private Component hovered;
         private float expires;
         private bool pinned;
         private Vector2 position;
@@ -34,7 +33,6 @@ namespace RPG4.LoadoutTemplate
         internal void Inspect(Component source, ItemDisplaySnapshot item)
         {
             if (pinned || item == null) return;
-            hovered = source;
             if (source is LoadoutSlotUI slot && slot.Snapshot?.IsGroundBody == true)
             {
                 Show(item.Name, string.Empty, LoadoutArt.Amber);
@@ -47,21 +45,14 @@ namespace RPG4.LoadoutTemplate
             Show(item.Name, info, LoadoutArt.Amber);
         }
 
-        internal void Refresh(Component source, ItemDisplaySnapshot item)
+        // 退出悬停只撤下物品描述，不能盖掉请求等待或失败反馈。
+        internal void Leave()
         {
-            if (pinned || source != hovered) return;
-            if (item == null) Clear();
-            else Inspect(source, item);
-        }
-
-        internal void Leave(Component source)
-        {
-            if (hovered == source && !pinned) Clear();
+            if (!pinned) Clear();
         }
 
         internal void Action(string text, Color color, float seconds = 0)
         {
-            hovered = null;
             pinned = true;
             expires = seconds > 0 ? Time.unscaledTime + seconds : 0;
             Show(text, "", color);
@@ -85,7 +76,7 @@ namespace RPG4.LoadoutTemplate
         private void LateUpdate()
         {
             var panel = Panel;
-            if (pinned ? expires > 0 && Time.unscaledTime >= expires : !hovered || !hovered.gameObject.activeInHierarchy)
+            if (pinned && expires > 0 && Time.unscaledTime >= expires)
             { Clear(); return; }
             if (!pinned && Mouse.current != null) position = Mouse.current.position.ReadValue();
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(canvas, position, eventCamera, out Vector2 pos)) return;
@@ -100,7 +91,6 @@ namespace RPG4.LoadoutTemplate
         internal void Clear()
         {
             pinned = false;
-            hovered = null;
             gameObject.SetActive(false);
         }
     }

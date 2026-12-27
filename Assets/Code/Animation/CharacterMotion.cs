@@ -34,6 +34,10 @@ public static class CharacterMotionLayers
     public static string Name(int layer) => Layers[layer].name;
     public static CharacterMotion Default(int layer) => Layers[layer].initial;
 
+    private static readonly CharacterMotion[] Stops =
+    {
+        CharacterMotion.RunStopLeftFoot, CharacterMotion.RunStopRightFoot
+    };
     private static readonly CharacterMotion[] Turns =
     {
         CharacterMotion.RunTurnLeftLeftFoot, CharacterMotion.RunTurnLeftRightFoot,
@@ -44,8 +48,13 @@ public static class CharacterMotionLayers
         CharacterMotion.KnockdownBack, CharacterMotion.KnockdownFront,
         CharacterMotion.GetUpBack, CharacterMotion.GetUpFront
     };
+    public static int StopCount => Stops.Length;
     public static int TurnCount => Turns.Length;
     public static int BodyCount => Body.Length;
+
+    // 跑停片段与标定按相同的左右脚顺序读写，缺片时保留对应空槽。
+    internal static CharacterMotion StopAt(int index) => Stops[index];
+    public static int StopIndex(CharacterMotion motion) => Array.IndexOf(Stops, motion);
 
     // 按左右方向和承重脚选定的槽位获取掉头状态。
     internal static CharacterMotion TurnAt(int index) => Turns[index];
@@ -76,8 +85,7 @@ public static class CharacterMotionLayers
     public static bool IsBodyMotion(CharacterMotion motion) => BodyIndex(motion) >= 0;
 
     // 识别使用距离采样的制动片段。
-    public static bool IsStop(CharacterMotion motion) =>
-        motion == CharacterMotion.RunStopLeftFoot || motion == CharacterMotion.RunStopRightFoot;
+    public static bool IsStop(CharacterMotion motion) => StopIndex(motion) >= 0;
 
     // 循环、跑停和掉头各自推进，待机和非移动全身动作共用基础层。
     public static int Layer(CharacterMotion motion)

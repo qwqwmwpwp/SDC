@@ -72,16 +72,12 @@ internal sealed class InjuryMotionImporter : ScriptedImporter
             data.keys.Skip(1).Where((key, i) => !(key.time > data.keys[i].time)).Any())
             throw new InvalidDataException("全身动作关键帧必须从零开始且严格递增。");
         var source = FootSupportClip.LoadSource(context, data.sourceGuid, data.sourceClipId);
-        var model = Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GetAssetPath(source)));
-        model.hideFlags = HideFlags.HideAndDontSave;
-        try
+        FootSupportClip.WithFirstFrame(source, root =>
         {
-            source.SampleAnimation(model, 0f);
-            var clip = Bake(model.transform, source, data.keys);
+            var clip = Bake(root, source, data.keys);
             var support = AnimationCurve.Constant(0f, clip.length, 0f);
             FootSupportClip.Publish(context, clip, support, support);
-        }
-        finally { DestroyImmediate(model); }
+        });
     }
 
     // 从立姿确定角色上下及左右轴，逐帧摆放关节并用身体最低接触点保持贴地。

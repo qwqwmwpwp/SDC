@@ -50,7 +50,6 @@ namespace RPG4.LoadoutTemplate
 
         internal void Bind(ContainerUI owner, ItemDisplaySnapshot value, Vector2 pixelSize)
         {
-            if (drag && (Owner != owner || !value.HasSameSource(Data))) drag.Detach(this);
             if (!Owner)
             {
                 CacheComponents();
@@ -60,7 +59,6 @@ namespace RPG4.LoadoutTemplate
             Owner = owner;
             Data = value;
             ApplyDragAppearance(value, pixelSize);
-            if (drag) drag.RefreshHover(this, value);
         }
 
         internal void ApplyDragAppearance(ItemDisplaySnapshot value, Vector2 pixelSize)
@@ -126,11 +124,12 @@ namespace RPG4.LoadoutTemplate
             if (nameLabel) nameLabel.enabled = !value;
             if (countLabel) countLabel.enabled = !value;
             if (frame) frame.SetOrigin(value);
-            if (!value) SetSelected(false);
+            SetSelected(value);
         }
 
-        private void SetSelected(bool value)
+        internal void SetSelected(bool value)
         {
+            if (selected == value) return;
             selected = value;
             CacheComponents();
             RefreshSelection();
@@ -153,26 +152,16 @@ namespace RPG4.LoadoutTemplate
             if (frame) frame.Highlight(selected ? selectedFrameColor : null);
         }
 
-        public void OnPointerDown(PointerEventData e)
-        {
-            if (e.button == PointerEventData.InputButton.Left) SetSelected(true);
-            drag?.Press(this, e);
-        }
-        public void OnPointerUp(PointerEventData e) { if (!dragging) SetSelected(false); }
+        public void OnPointerDown(PointerEventData e) => drag?.Press(this, e);
+        public void OnPointerUp(PointerEventData e) { if (!dragging) SetSelected(drag && drag.IsHovered(this)); }
         public void OnPointerClick(PointerEventData e) => drag?.Click(this, e);
         public void OnBeginDrag(PointerEventData e) => drag?.Begin(this, e);
         public void OnDrag(PointerEventData e) => drag?.Move(this, e);
         public void OnEndDrag(PointerEventData e) => drag?.Move(this, e, true);
         public void OnPointerEnter(PointerEventData e)
         {
-            if (dragging) return;
-            SetSelected(true);
-            if (drag) drag.Hover(this, Data);
+            if (!dragging && drag) drag.Hover(this, e.position);
         }
-        public void OnPointerExit(PointerEventData e)
-        {
-            if (drag) drag.Leave(this);
-            if (!dragging) SetSelected(false);
-        }
+        public void OnPointerExit(PointerEventData e) => drag?.Leave(this);
     }
 }

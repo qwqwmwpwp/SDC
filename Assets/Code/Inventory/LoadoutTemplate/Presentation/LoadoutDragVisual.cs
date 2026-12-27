@@ -145,6 +145,23 @@ namespace RPG4.LoadoutTemplate
             Move(lastPosition);
         }
 
+        // 拖动和库存刷新共用同一命中顺序，遮挡物、滚动区裁切也参与判断。
+        internal RaycastResult Hit(Vector2 position)
+        {
+            var system = EventSystem.current;
+            if (!system) return default;
+            if (input != system)
+            {
+                input = system;
+                probe = new PointerEventData(input);
+            }
+            probe.position = position;
+            system.RaycastAll(probe, hits);
+            var result = hits.Count > 0 ? hits[0] : default;
+            hits.Clear();
+            return result;
+        }
+
         /// <summary>移动拖动视图，按实际落点上报命中的槽位或网格坐标。</summary>
         internal void Move(Vector2 position)
         {
@@ -160,38 +177,27 @@ namespace RPG4.LoadoutTemplate
             ContainerUI targetGrid = null;
             Vector2Int origin = Vector2Int.zero;
             ScrollRect scroll = null;
-            EventSystem system = EventSystem.current;
-            if (system != null)
+            var result = Hit(position);
+            GameObject hit = result.gameObject;
+            if (hit)
             {
-                if (input != system)
+                LoadoutSlotUI slot = hit.GetComponentInParent<LoadoutSlotUI>();
+                if (slot != null && slot.isActiveAndEnabled && ReferenceEquals(slot.Session, session))
+                    targetSlot = slot;
+                else
                 {
-                    input = system;
-                    probe = new PointerEventData(input);
-                }
-                probe.position = position;
-                hits.Clear();
-                system.RaycastAll(probe, hits);
-                if (hits.Count > 0 && hits[0].gameObject != null)
-                {
-                    GameObject hit = hits[0].gameObject;
-                    LoadoutSlotUI slot = hit.GetComponentInParent<LoadoutSlotUI>();
-                    if (slot != null && slot.isActiveAndEnabled && ReferenceEquals(slot.Session, session))
-                        targetSlot = slot;
-                    else
+                    CellUI cell = hit.GetComponentInParent<CellUI>();
+                    ItemViewUI other = hit.GetComponentInParent<ItemViewUI>();
+                    ContainerUI owner = cell != null ? cell.Owner : other != null ? other.Owner : null;
+                    Camera camera = result.module != null ? result.module.eventCamera : null;
+                    if (owner != null && owner.IsReady && ReferenceEquals(owner.Session, session)
+                        && owner.TryResolveCell(position, camera, out origin))
                     {
-                        CellUI cell = hit.GetComponentInParent<CellUI>();
-                        ItemViewUI other = hit.GetComponentInParent<ItemViewUI>();
-                        ContainerUI owner = cell != null ? cell.Owner : other != null ? other.Owner : null;
-                        Camera camera = hits[0].module != null ? hits[0].module.eventCamera : null;
-                        if (owner != null && owner.IsReady && ReferenceEquals(owner.Session, session)
-                            && owner.TryResolveCell(position, camera, out origin))
-                        {
-                            targetGrid = owner;
-                            if (sourceItem) origin = Vector2Int.Max(Vector2Int.zero, origin - grabbedCell);
-                        }
+                        targetGrid = owner;
+                        if (sourceItem) origin = Vector2Int.Max(Vector2Int.zero, origin - grabbedCell);
                     }
-                    scroll = hit.GetComponentInParent<ScrollRect>();
                 }
+                scroll = hit.GetComponentInParent<ScrollRect>();
             }
             // 同栏拖动和分区标题、间隙也要保留当前滚动区，避免滚到网格边界就停止。
             SetTargetScroll(scroll && scroll.transform.IsChildOf(controller.transform) ? scroll : null);
@@ -225,7 +231,6 @@ namespace RPG4.LoadoutTemplate
             if (sourceSlot) sourceSlot.SetDragState(false);
             SetTargetScroll(null);
             if (sourceScroll) sourceScroll.enabled = sourceScrollEnabled;
-            hits.Clear();
             sourceScroll = null;
             sourceSlot = null;
             sourceItem = null;

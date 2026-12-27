@@ -5,14 +5,11 @@ using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
-    /// <summary>界面持有的物品值投影。实例关联在生成投影时转换为稳定编号。</summary>
+    /// <summary>界面持有的物品值快照，保留库存编号，不持有库存条目。</summary>
     public sealed class ItemDisplaySnapshot
     {
-        private readonly long sourceIdentity;
-
         private ItemDisplaySnapshot(InventoryEntry item)
         {
-            sourceIdentity = LoadoutRuleSnapshot.IdentityOf(item);
             Id = item.Id;
             Origin = item.Origin;
             OriginalSize = item.OriginalSize;
@@ -48,10 +45,6 @@ namespace RPG4.LoadoutTemplate
 
         public static ItemDisplaySnapshot Capture(InventoryEntry item) =>
             item == null ? null : new ItemDisplaySnapshot(item);
-
-        /// <summary>重复采样同一库存条目时，视图沿用当前交互绑定。</summary>
-        public bool HasSameSource(ItemDisplaySnapshot other) =>
-            other != null && sourceIdentity == other.sourceIdentity;
 
         // 预览只改变方向，复用原快照的只读字段和图标，不重新读取运行时物品。
         public ItemDisplaySnapshot WithRotation(bool rotated)

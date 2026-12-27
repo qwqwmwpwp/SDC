@@ -182,8 +182,7 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
     // 失败时先重新同步两端来源，再按原会话和请求号发送结果。
     internal void Transfer(string session, LoadoutDropIntent intent)
     {
-        var result = Authority.Transfer(session, intent);
-        if (result == null) return;
+        if (Authority.Transfer(session, intent) is not { } result) return;
         if (!result.Success)
         {
             SendTo(sync.Owner);
@@ -191,8 +190,8 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
         }
         sync.Owner?.Send(new InventoryReceipt
         {
-            Actor = Actor.ActorId, Session = session, Request = intent.RequestId,
-            Code = result.Code, Reason = result.Message
+            Actor = Actor.ActorId, Session = session, Request = result.RequestId,
+            Code = result.Code, Reason = result.Reason
         });
     }
 
@@ -217,7 +216,7 @@ internal sealed class InventorySession : ILoadoutConnection, IWeaponSelection, I
 
     // 交给窗口按请求编号完成操作。
     internal void ReceiveReceipt(InventoryReceipt receipt) =>
-        window?.Complete(receipt.Session, receipt.Request, receipt.Code, receipt.Reason);
+        window?.Complete(receipt.Session, new LoadoutOperationResult(receipt.Request, receipt.Code, receipt.Reason));
 
     // 解除库存订阅并关闭仍处于等待状态的窗口。
     public void Dispose()

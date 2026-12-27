@@ -74,7 +74,6 @@ namespace RPG4.LoadoutTemplate
         internal void CycleLoot(bool forward)
         {
             if (!IsLootOpen || page.Count < 2 || ConsumesEscape || LocalCursor.HasOtherPointer(cursorCaptured)) return;
-            drag.HidePointer();
             EventBus.Global.Publish(LoadoutChannels.CycleLoot, bindings.Session, (page.Id, forward));
         }
 
@@ -127,17 +126,19 @@ namespace RPG4.LoadoutTemplate
             bindings.Apply(update);
             if (update.Loot != null) lootBindings.Bind(update.Loot, update.Session, update.Page);
             page = update.Page;
+            drag.RefreshHover();
         }
 
         // 窗口承担指针输入、面板显隐及光标恢复。
         private void Display(bool open, bool loot)
         {
-            // 关窗结束会话。仅撤下右栏时，已提交的请求仍由原会话接收回执。
-            if (!open || IsLootOpen && !loot)
+            // 关窗结束会话。仅撤下右栏时，保留原请求的提示和随身栏悬停。
+            if (!open)
             {
                 drag.CancelDrag();
                 drag.HidePointer();
             }
+            else if (IsLootOpen && !loot && drag.IsDragging) drag.CancelDrag();
             isOpen = open;
             if (lootRoot) lootRoot.SetActive(open && loot);
             windowRoot.SetActive(open);

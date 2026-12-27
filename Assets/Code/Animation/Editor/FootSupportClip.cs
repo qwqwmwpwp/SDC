@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEditor.AssetImporters;
 using UnityEngine;
 
-// 统一基础层和移动各层的左右脚绑定，按导入依赖定位源片段。
+// 按导入依赖定位和采样源片段，按需为基础层和移动各层绑定左右脚支撑。
 internal static class FootSupportClip
 {
     internal static readonly EditorCurveBinding Left = EditorCurveBinding.FloatCurve(
@@ -21,6 +21,19 @@ internal static class FootSupportClip
         context.DependsOnArtifact(path);
         return AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>().Single(clip =>
             AssetDatabase.TryGetGUIDAndLocalFileIdentifier(clip, out string _, out long id) && id == clipId);
+    }
+
+    // 每次烘焙独占源骨架，避免关节修改污染其他片段。采样或烘焙失败时同样释放临时模型。
+    internal static void WithFirstFrame(AnimationClip source, System.Action<Transform> bake)
+    {
+        var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GetAssetPath(source)));
+        try
+        {
+            model.hideFlags = HideFlags.HideAndDontSave;
+            source.SampleAnimation(model, 0f);
+            bake(model.transform);
+        }
+        finally { Object.DestroyImmediate(model); }
     }
 
     // 将秒制曲线绑定到模型 Animator 根节点，保持主片段的局部标识稳定。

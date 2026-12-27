@@ -1,3 +1,5 @@
+using UnityEngine;
+
 namespace RPG4.LoadoutTemplate
 {
     public enum LoadoutResultCode
@@ -17,50 +19,44 @@ namespace RPG4.LoadoutTemplate
         public string Reason { get; }
     }
 
-    internal readonly struct LoadoutStateVersion
+    // 以预览时确认的两端、位置、方向和版本提交，重发必须保留完整意图。
+    public readonly struct LoadoutDropIntent
     {
-        public LoadoutStateVersion(string epoch, long roleRevision, string sourceId, int sourceRevision)
+        public LoadoutDropIntent(int requestId, string sourceContainerId,
+            string targetContainerId, string itemId, string targetItemId, Vector2Int sourceOrigin,
+            Vector2Int origin, Vector2Int targetItemOrigin, int sourceVersion, int targetVersion, bool? rotated = null)
         {
-            Epoch = epoch ?? string.Empty; RoleRevision = roleRevision;
-            SourceId = sourceId ?? string.Empty; SourceRevision = sourceRevision;
+            RequestId = requestId; SourceContainerId = sourceContainerId; TargetContainerId = targetContainerId;
+            ItemId = itemId; TargetItemId = targetItemId; SourceOrigin = sourceOrigin; Origin = origin;
+            Rotated = rotated; TargetItemOrigin = targetItemOrigin; SourceVersion = sourceVersion; TargetVersion = targetVersion;
         }
-        public string Epoch { get; }
-        public long RoleRevision { get; }
-        public string SourceId { get; }
-        public int SourceRevision { get; }
+        public int RequestId { get; }
+        public string SourceContainerId { get; }
+        public string TargetContainerId { get; }
+        public string ItemId { get; }
+        public string TargetItemId { get; }
+        public Vector2Int SourceOrigin { get; }
+        public Vector2Int Origin { get; }
+        public Vector2Int TargetItemOrigin { get; }
+        public int SourceVersion { get; }
+        public int TargetVersion { get; }
+        public bool? Rotated { get; }
+        public bool IsSwap => !string.IsNullOrEmpty(TargetItemId);
     }
 
-    // 同一次写入只报告受影响的角色槽、手持和穿戴。外部来源有自己的版本。
-    public sealed class LoadoutCommitRecord
+    // 按请求号交付存取回执或本机超时提示，实际库存和来源变化独立更新。
+    public readonly struct LoadoutOperationResult
     {
-        internal int AffectedSlots { get; }
-        public bool AffectsEquippedWeapon { get; }
-        public bool AffectsAppearance { get; }
-        public bool IsShotDelta { get; private set; }
-
-        internal LoadoutCommitRecord(int slots, bool equipped, bool appearance)
-        {
-            AffectedSlots = slots;
-            AffectsEquippedWeapon = equipped;
-            AffectsAppearance = appearance;
-        }
-
-        // 与副本校验共用十槽编号。全量副本替换物品引用，即使同编号也要重新绑定。
-        internal static int Bit(LoadoutSlotId id) => 1 << (int)id;
-        public bool AffectsSlot(LoadoutSlotId id) => (AffectedSlots & Bit(id)) != 0;
-        internal static readonly LoadoutCommitRecord Full = new(-1, true, true);
-
-        // 仅原位扣弹走专用差量。
-        internal static LoadoutCommitRecord Shot(LoadoutSlotId id) =>
-            new LoadoutCommitRecord(Bit(id), false, false) { IsShotDelta = true };
-    }
-
-    public sealed class LoadoutOperationOutcome
-    {
-        internal LoadoutOperationOutcome(LoadoutResultCode code, string message)
-        { Code = code; Message = message ?? string.Empty; }
-        public LoadoutResultCode Code { get; }
-        public string Message { get; }
+        public readonly int RequestId;
+        public readonly LoadoutResultCode Code;
+        public readonly string Reason;
         public bool Success => Code == LoadoutResultCode.Success;
+
+        public LoadoutOperationResult(int requestId, LoadoutResultCode code, string reason)
+        {
+            RequestId = requestId;
+            Code = code;
+            Reason = reason ?? string.Empty;
+        }
     }
 }

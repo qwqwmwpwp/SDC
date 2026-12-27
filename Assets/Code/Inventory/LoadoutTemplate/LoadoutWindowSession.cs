@@ -54,18 +54,19 @@ namespace RPG4.LoadoutTemplate
         }
 
         // 库存推送不能代替回执，已超时的旧请求也不能解除下一笔等待。
-        internal void Complete(int request, LoadoutResultCode code, string message)
+        internal bool TryComplete(LoadoutOperationResult result)
         {
-            if (!IsWaiting || request != sequence) return;
+            if (!IsWaiting || result.RequestId != sequence) return false;
             deadline = 0;
-            EventBus.Global.Publish(LoadoutChannels.OperationCompleted, this, new LoadoutOperationResult(request, code, message));
+            EventBus.Global.Publish(LoadoutChannels.OperationCompleted, this, result);
+            return true;
         }
 
         // 超时只结束本机等待，后续权威库存更新仍按正常路径接收。
         internal void CheckTimeout()
         {
             if (IsWaiting && Time.unscaledTimeAsDouble >= deadline)
-                Complete(sequence, LoadoutResultCode.Timeout, "背包操作回执超时，请核对库存。");
+                TryComplete(new LoadoutOperationResult(sequence, LoadoutResultCode.Timeout, "背包操作回执超时，请核对库存。"));
         }
 
         // 左栏按受影响槽位更新，右栏换页时整体替换。

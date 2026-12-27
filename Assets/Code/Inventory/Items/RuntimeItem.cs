@@ -9,7 +9,7 @@ using RPG4.Backpack.Core;
 namespace RPG4.Backpack.Items
 {
     /// <summary>运行时物品实例：持有标识、类型与克隆自模板的片段集合，堆叠数可变且受单堆上限约束。</summary>
-    public sealed class RuntimeItem : BackpackItem
+    public sealed class RuntimeItem
     {
         private readonly List<ItemFragment> fragments; // 克隆自模板的片段实例。
         private readonly ReadOnlyCollection<ItemFragment> readOnlyFragments; // Fragments 的只读包装，构造时一次性创建。
@@ -35,11 +35,11 @@ namespace RPG4.Backpack.Items
 
         public ItemId ItemId { get; } // 实例唯一标识；ItemId.None 表示离线/尚未登记，一旦创建即不可变更，网络层只接受有效标识。
 
-        public override BackpackTag ItemType { get; } // 物品类型标签（模板身份）。
+        public BackpackTag ItemType { get; } // 物品类型标签（模板身份）。
 
         public IReadOnlyList<ItemFragment> Fragments => readOnlyFragments; // 片段集合（只读）。
 
-        public override int StackCount => stackCount; // 当前堆叠数。
+        public int StackCount => stackCount; // 当前堆叠数。
         public ItemAssemblyState Assembly { get; }
         public WeaponItemState WeaponState { get; }
         public MagazineItemState MagazineState { get; }
@@ -60,7 +60,7 @@ namespace RPG4.Backpack.Items
         { Revision = revision; StructureRevision = structureRevision; }
 
         // 基础网格尺寸加整棵装配树的配置扩展；没有网格片段时基础为1×1。
-        public override GridCoord Size => ItemAssemblySizeCalculator.GetDimensions(this);
+        public GridCoord Size => ItemAssemblySizeCalculator.GetDimensions(this);
 
         public bool IsStackable => GetFragment<ItemAssemblyDefinitionFragment>() == null && Assembly.InstalledChildren.Count == 0 && WeaponState == null && MagazineState == null && GetFragment<AttachmentDefinitionFragment>() == null && GetFragment<StackableFragment>() != null; // 有状态物品不可合堆或分堆。
 

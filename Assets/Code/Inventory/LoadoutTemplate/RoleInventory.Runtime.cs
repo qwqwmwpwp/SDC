@@ -11,12 +11,6 @@ namespace RPG4.LoadoutTemplate
     {
         private readonly Dictionary<ItemId, ulong> consumableReservations = new();
 
-        public bool TryGetCurrentWeapon(out RuntimeItem item, out ItemManifestCatalog catalog)
-        {
-            catalog = ManifestCatalog;
-            item = CurrentWeaponEntry()?.RuntimeItem;
-            return item != null;
-        }
         // 按既有槽位顺序逐个读取根物品，允许查询者找到候选后立即停止。
         public IEnumerable<RuntimeItem> EnumerateOwnedRootItems()
         {

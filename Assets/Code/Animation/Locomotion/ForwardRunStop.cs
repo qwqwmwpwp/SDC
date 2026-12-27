@@ -112,15 +112,18 @@ internal sealed class ForwardRunStop
         waiting = false;
         if (timings == null || distance <= 0f) return;
         var match = phase.Capture(previous);
+        // 缺脚步轨迹时，优先用当前支撑脚的对侧接步。
+        var fallback = match.Left ? CharacterMotion.RunStopRightFoot : CharacterMotion.RunStopLeftFoot;
         float best = float.PositiveInfinity;
-        for (int i = 0; i < Mathf.Min(timings.Length, 2); i++)
+        int count = Mathf.Min(timings.Length, CharacterMotionLayers.StopCount);
+        for (int i = 0; i < count; i++)
         {
             var timing = timings[i];
-            var motion = i == 0 ? CharacterMotion.RunStopLeftFoot : CharacterMotion.RunStopRightFoot;
+            var motion = CharacterMotionLayers.StopAt(i);
             if (timing == null || !timing.IsValid() || !phase.CanPlay(motion, out var track)) continue;
             if (distance > timing.remainingMeters[0]) { waiting = true; continue; }
             float time = timing.TimeAtDistance(distance) / timing.duration;
-            float score = track != null ? match.Cost(track, time) : (match.Left == (i == 1) ? 0f : 1f);
+            float score = track != null ? match.Cost(track, time) : (motion == fallback ? 0f : 1f);
             if (score >= best) continue;
             best = score;
             playing = timing;

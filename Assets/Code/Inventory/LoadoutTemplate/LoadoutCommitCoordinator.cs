@@ -5,6 +5,45 @@ using UnityEngine;
 
 namespace RPG4.LoadoutTemplate
 {
+    // 一次操作需要共同复核的角色和外部来源版本。
+    internal readonly struct LoadoutStateVersion
+    {
+        public LoadoutStateVersion(string epoch, long roleRevision, string sourceId, int sourceRevision)
+        {
+            Epoch = epoch ?? string.Empty; RoleRevision = roleRevision;
+            SourceId = sourceId ?? string.Empty; SourceRevision = sourceRevision;
+        }
+        public string Epoch { get; }
+        public long RoleRevision { get; }
+        public string SourceId { get; }
+        public int SourceRevision { get; }
+    }
+
+    // 同一次写入只报告受影响的角色槽、手持和穿戴。外部来源有自己的版本。
+    public sealed class LoadoutCommitRecord
+    {
+        internal int AffectedSlots { get; }
+        public bool AffectsEquippedWeapon { get; }
+        public bool AffectsAppearance { get; }
+        public bool IsShotDelta { get; private set; }
+
+        internal LoadoutCommitRecord(int slots, bool equipped, bool appearance)
+        {
+            AffectedSlots = slots;
+            AffectsEquippedWeapon = equipped;
+            AffectsAppearance = appearance;
+        }
+
+        // 与副本校验共用十槽编号。全量副本替换物品引用，即使同编号也要重新绑定。
+        internal static int Bit(LoadoutSlotId id) => 1 << (int)id;
+        public bool AffectsSlot(LoadoutSlotId id) => (AffectedSlots & Bit(id)) != 0;
+        internal static readonly LoadoutCommitRecord Full = new(-1, true, true);
+
+        // 仅原位扣弹走专用差量。
+        internal static LoadoutCommitRecord Shot(LoadoutSlotId id) =>
+            new LoadoutCommitRecord(Bit(id), false, false) { IsShotDelta = true };
+    }
+
     /// <summary>角色权威版本、事务互斥、提交事实和顺序发布的唯一拥有者。</summary>
     internal sealed class LoadoutCommitCoordinator
     {

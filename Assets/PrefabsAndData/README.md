@@ -22,7 +22,7 @@
 
 [容器定义](Inventory/Definitions/Backpack.asset)的有效格决定内部容量，`size` 决定本体占地。编辑器示例和界面格距都不改变容量。矩形用 `gridSize`，异形用 `validCells`，坐标须唯一，列限 0～4。
 
-缩格或改形前核对[旧档](../../Docs/Inventory.md#旧档兼容)物品占用的每一格。即使总格数不变，移掉跨格物品覆盖的一格也会使原布局失效。地面散物和仓库有独立的网格，修改仓库页数还要保留旧页顺序的读取方式。
+缩格或改形前，核对初始配置和需保留的[存档](../../Docs/Inventory.md#存档格式与替换)中物品占用的每一格。即使总格数不变，移掉跨格物品覆盖的一格也会使原布局失效。地面散物和仓库有独立的网格，改仓库页数时同步核对建档与读写顺序。
 
 ## 武器构建
 
@@ -65,6 +65,6 @@
 
 ## 物品与手持模型
 
-- **编号稳定，类型允许多种外观。** `definitionId` 在[物品定义目录](Inventory/物品定义目录.asset)内唯一。留空时用资产名，改名前先保留[旧档编号](../../Docs/Inventory.md#旧档兼容)。改装和退件按类型取默认定义，`assemblyDefinitions` 每种类型限一个，容器及其他外观放入 `otherDefinitions`。
+- **编号稳定，类型允许多种外观。** `definitionId` 在[物品定义目录](Inventory/物品定义目录.asset)内唯一。留空时用资产名。若要保留[存档](../../Docs/Inventory.md#存档格式与替换)中的物品，改名前将原资产名填入空白的 `definitionId`。改装和退件按类型取默认定义，`assemblyDefinitions` 每种类型限一个，容器及其他外观放入 `otherDefinitions`。
 - **定义和清单一致。** 引用的清单须按完整类型标签登记到[物品清单目录](Inventory/物品清单目录.asset)。有运行时实例按装配结果取尺寸，否则用定义的 `size`。储物容器单件创建，不挂运行时清单。空槽也受容器类别和[标签规则](Inventory/SlotRules/)约束。
 - **手持与预览共用模型规则。** [选取模型](../Code/Inventory/CharacterEquipment.cs)依次用显示定义、清单和装备片段。只换外观时由显示定义覆盖，避免改动共用清单的其他枪。改装预览要求枪械根节点有 `WeaponGrips`，配置 `AimAxis` 与 `ShotView`，后者同节点绑定 `ItemAssemblyModelView`。配件缺少自身模型才取父槽的备用模型。

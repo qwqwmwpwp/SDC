@@ -192,7 +192,7 @@ namespace RPG4.Backpack.Items
             else if (kind == 2)
             {
                 int roundCount = reader.ReadUInt16();
-                if (roundCount > 256) throw new InvalidDataException("弹数超限。");
+                if (roundCount > MagazineStateSnapshot.MaxRounds) throw new InvalidDataException("弹数超限。");
                 var rounds = new List<BackpackTag>();
                 for (int i = 0; i < roundCount; i++) rounds.Add(ReadTag(reader));
                 magazine = new MagazineStateSnapshot(rounds);

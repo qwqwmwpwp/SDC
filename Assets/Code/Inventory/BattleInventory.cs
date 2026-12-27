@@ -152,12 +152,11 @@ internal sealed class BattleInventory : ILoadoutConnection, IDisposable
     // 本机提交可同步完成，回执仍按原会话和请求号投递。
     public void Submit(string session, LoadoutDropIntent intent)
     {
-        var result = Transfer(session, intent);
-        if (result != null) window?.Complete(session, intent.RequestId, result.Code, result.Message);
+        if (Transfer(session, intent) is { } result) window?.Complete(session, result);
     }
 
     // 提交时按当前位置复核，只从当前可访问的来源解析端点。
-    internal LoadoutOperationOutcome Transfer(string session, LoadoutDropIntent intent)
+    internal LoadoutOperationResult? Transfer(string session, LoadoutDropIntent intent)
     {
         if (ActiveSession != session || transfers == null) return null;
         CheckAccess();

@@ -47,7 +47,8 @@ namespace RPG4.LoadoutTemplate
         internal void SetHeld(bool value)
         {
             held = value;
-            if (!hasPreview) Outline(value ? LoadoutArt.Mint : null);
+            if (hasPreview || drag && drag.IsHovered(this)) return;
+            Outline(value ? LoadoutArt.Mint : null);
         }
 
         internal void Outline(Color? color)
@@ -92,12 +93,11 @@ namespace RPG4.LoadoutTemplate
         internal void BindDisplay(LoadoutWindowSession session, ContainerDisplaySnapshot state)
         {
             if (ReferenceEquals(Session, session) && (state == null ? Snapshot == null : state.HasSameState(Snapshot))) return;
-            GetComponentInParent<LoadoutDragController>()?.Invalidate(Snapshot?.EventSource);
-            CancelInteraction();
+            if (drag) drag.Invalidate(Snapshot?.EventSource);
+            if (state == null || !ReferenceEquals(Session, session)) CancelInteraction();
             Session = session;
             Snapshot = state;
             Refresh();
-            if (drag) drag.RefreshHover(this, Data);
         }
 
         // 对当前落点显示允许或拒绝反馈。
@@ -141,7 +141,7 @@ namespace RPG4.LoadoutTemplate
         {
             if (dragging == value) return;
             dragging = value;
-            // 拖动期间指针退出不会清理悬停，结束时按当前持枪状态复原描边。
+            // 落点反馈优先，拖动结束后按最新持枪状态复原描边。
             if (!hasPreview) SetFeedback(CellFeedback.Normal);
             if (frame) frame.SetOrigin(value);
             if (icon && Data != null) icon.color = value ? new Color(1, 1, 1, .22f) : Color.white;
@@ -162,14 +162,13 @@ namespace RPG4.LoadoutTemplate
         public void OnEndDrag(PointerEventData e) => drag?.Move(this, e, true);
         public void OnPointerEnter(PointerEventData e)
         {
-            if (dragging || hasPreview) return;
-            SetFeedback(CellFeedback.Hovered);
-            if (drag) drag.Hover(this, Data);
+            if (!dragging && !hasPreview && drag) drag.Hover(this, e.position);
         }
-        public void OnPointerExit(PointerEventData e)
+        public void OnPointerExit(PointerEventData e) => drag?.Leave(this);
+
+        internal void SetHovered(bool value)
         {
-            if (drag) drag.Leave(this);
-            if (!dragging && !hasPreview) SetFeedback(CellFeedback.Normal);
+            if (!dragging && !hasPreview) SetFeedback(value ? CellFeedback.Hovered : CellFeedback.Normal);
         }
     }
 }

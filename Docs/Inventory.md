@@ -11,11 +11,11 @@
 | 进入战场 | 单机或主机按本地目录校验装备、重建内格、重新发号并生成随机属性。已入场角色重连或 [AI 唤醒](LocalLoading.md#生成与回收)时沿用原库存和版本 |
 | 联机同步 | [InventorySession](../Assets/Code/Network/InventorySession.cs) 只向本人发送私有库存。[穿戴数据](../Assets/Code/Inventory/LoadoutTemplate/RoleInventory.Replica.cs)整批校验再写入，首次完整应用后才确认入场。其他人只收到手持物和头盔、防弹衣、弹挂、背包本体，不含内格 |
 
-### 旧档兼容
+### 存档格式与替换
 
-- **改名、缩格、换槽**　[物品定义](../Assets/PrefabsAndData/README.md#物品与手持模型)若用资产名作编号，改名前把旧名填入 `definitionId`。缩格先查旧物品是否越界。变更[槽位](../Assets/Code/Inventory/LoadoutTemplate/LoadoutSlots.cs)编号或仓库页数时保留旧顺序的读取方式。
-- **增删或重排片段、修饰器**　[运行时数值](../Assets/Code/Inventory/Items/RuntimeItemSnapshotCodec.cs)按下标还原，先核对旧档映射。[读档](../Assets/Code/Inventory/Items/ItemManifest.cs)保留运行时编号和属性，结算写回时重新编号但保留属性。
-- **存档格式**　含待领物品的本地库存用格式 2，在仓库页后追加待领清单。其余存档、出战和结算用格式 1。
+- **只读写当前格式。** [个人档案](../Assets/Code/UI/Lobby/LocalProfile.cs)为 v2，[整备清单](../Assets/Code/Inventory/LoadoutTemplate/LoadoutKit.cs)为 v3，[物品树](../Assets/Code/Inventory/Items/RuntimeItemTreeCodec.cs)为 v4。本机档案在随身清单后写入仓库页和待领清单，无待领物品时写入数量 0。出战与结算只传随身清单。
+- **保留现有数据时**，核对物品定义编号、[槽位](../Assets/Code/Inventory/LoadoutTemplate/LoadoutSlots.cs)和仓库页顺序、容器格形及[片段与修饰器下标](../Assets/Code/Inventory/Items/RuntimeItemSnapshotCodec.cs)。读档保留物品编号和属性，结算写回重新编号并保留属性。
+- **明确要求重置整备时**，先依照[删除与替换](../Assets/Code/README.md#删除与替换)核对待领物品、改枪预设及结算记录的清理范围。用[角色基底和大厅配置](../Assets/PrefabsAndData/README.md#大厅与整备)重建随身装备和仓库，保留玩家标识、昵称、角色选择与个人设置。回读 `Loadout.json` 和 `.bak`，确认两份都能按当前格式还原。普通读档失败仍按上表处理。
 
 ## 个人结算与恢复
 
@@ -35,6 +35,7 @@
 | --- | --- |
 | 左键拖动、R 旋转 | [拖动](../Assets/Code/Inventory/LoadoutTemplate/Presentation/LoadoutDragVisual.cs)按指针选容器，按抓取格和目标格距定位。抓取格随物品旋转 |
 | Ctrl + 左键 | 整备与当前仓库页双向存取，战斗只快捷拾取，丢弃须拖到地面。按下和点击时均须按住 Ctrl，拖动过或来源快照已变则跳过 |
+| 悬停时库存刷新 | [拖动控制器](../Assets/Code/Inventory/LoadoutTemplate/Presentation/LoadoutDragController.cs)在本批更新后复核指针命中。同一会话、同一容器或槽位的同一件物品沿用悬停并更新提示。按压和未提交拖动仍随原快照失效 |
 | Esc、切页、关窗 | Esc、切换装备与健康页或关窗都要还原未提交的拖动。拖动或等待回执时禁止翻仓库页、打开武器构建 |
 | 横拖角色 | 在角色画面拖动可旋转[展示台](../Assets/Code/UI/LoadoutPortrait.cs)镜头和灯。隐藏时停用，销毁时释放纹理 |
 
@@ -44,7 +45,7 @@
 
 **同一操作的预览和提交共用[落点规则](../Assets/Code/Inventory/LoadoutTemplate/LoadoutOperations.cs)。** 快捷存取与拖放都须遵守。穿戴、交换、读档和归还都要查[槽位类别与标签](../Assets/Code/Inventory/LoadoutTemplate/LoadoutRuleSnapshot.cs)，空槽也有限制。容器本体数量须为一，内格须同类且禁止嵌套容器。
 
-- **仓库**　新档只填第一页，快捷入库只查当前页。仅背包新入库时须清空，含交换入库。旧档已入库的非空背包仍可整理和取出。
+- **仓库**　新档只填第一页，快捷入库只查当前页。仅背包新入库时须清空，含交换入库。仓库内已有的非空背包仍可整理和取出。
 - **地面**　[附近物资](../Assets/Code/Inventory/InventoryGround.cs)按距离排列，Q、E 切换。地图物资和遗物只允许取到空位。附近没有可写地面时追加空地面页，取空只读来源后切到可写地面。
 - **遗物**　弹挂和背包连同内格掉落，口袋只掉内容，保险箱不参与。散装装备放不下时逐件分区。移交仍失败则记录错误，尝试保留快照至关局，避免重复生成。
 - **整包落地**　从装备槽拖弹挂或背包到有效地面格，已有散物原样保留。[右栏](../Assets/Code/Inventory/LoadoutTemplate/LootSource.cs)单列本体槽和原内格。本体只与对应装备槽交接，同类交换时内容随包走。口袋和保险箱本体不可丢弃。
@@ -53,9 +54,9 @@
 
 **同一存取请求至多生效一次。** 物品来源和目标一起写入或同时保持原状。库存更新只能说明数据变化，不能代替该请求的回执。
 
-1. **查原请求**　大厅本地提交，单机和房主直连[战场库存](../Assets/Code/Inventory/BattleInventory.cs)，客机提交给主机。执行方先在[本次开窗的回执表](../Assets/Code/Inventory/LoadoutTemplate/LocalLoadoutReceipts.cs)查请求号。重发时有记录且意图一致就返回原结果，同号不同操作或回执已过期都拒绝。
+1. **查原请求**　大厅本地提交，单机和房主直连[战场库存](../Assets/Code/Inventory/BattleInventory.cs)，客机提交给主机。执行方先在[本次开窗的回执表](../Assets/Code/Inventory/LoadoutTemplate/LoadoutTransferSession.cs)查请求号。重发时有记录且意图一致就返回原结果，同号不同操作或回执已过期都拒绝。
 2. **提交新请求**　只从角色和当前可访问来源解析两端，按预览编号、位置和版本[复核后一起写入](../Assets/Code/Inventory/LoadoutTemplate/PreparedLoadoutOperation.cs)。目标过期就拒绝，不改投其他格。取空遗物会切页，所以[存取会话](../Assets/Code/Inventory/LoadoutTemplate/LoadoutTransferSession.cs)先保存结果，再依次发布 `Committed`、外部来源变化和角色库存变化。
-3. **确认完成**　客机可能先收到库存更新。来源图标消失后，[拖动控制器](../Assets/Code/Inventory/LoadoutTemplate/Presentation/LoadoutDragController.cs)仍按原会话和请求号等回执。8 秒超时只结束界面等待，重试前核对最新库存。
+3. **确认完成**　客机可能先收到库存更新。来源图标消失或窗口失焦后，[窗口会话](../Assets/Code/Inventory/LoadoutTemplate/LoadoutWindowSession.cs)仍按原请求号等[操作回执](../Assets/Code/Inventory/LoadoutTemplate/LoadoutOperationContracts.cs)。8 秒超时只结束界面等待。迟到的旧回执不会解除下一笔等待或触发整窗刷新，主机推送的库存变化仍照常显示。
 
 ## 整备补弹与上膛
 

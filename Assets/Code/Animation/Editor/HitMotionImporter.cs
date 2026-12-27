@@ -50,18 +50,14 @@ internal sealed class HitMotionImporter : ScriptedImporter
         if (data?.keys == null || data.keys.Length != HitReactionLayer.KeyCount - 2 || data.frames < 6)
             throw new InvalidDataException("受击动作需要冲击、峰值、回收、回弹四组姿势，首尾自动回到参考姿势。");
         var source = FootSupportClip.LoadSource(context, data.sourceGuid, data.sourceClipId);
-        var model = Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GetAssetPath(source)));
-        model.hideFlags = HideFlags.HideAndDontSave;
-        try
+        FootSupportClip.WithFirstFrame(source, root =>
         {
-            source.SampleAnimation(model, 0f);
-            var clip = Bake(model.transform, data);
+            var clip = Bake(root, data);
             clip.name = Path.GetFileNameWithoutExtension(context.assetPath);
             AnimationUtility.SetAdditiveReferencePose(clip, source, 0f);
             context.AddObjectToAsset("motion", clip);
             context.SetMainObject(clip);
-        }
-        finally { DestroyImmediate(model); }
+        });
     }
 
     // 局部受击不写入脚步或击倒标定。缺片仅丢失相应反馈，越权曲线则在编辑期阻止交付。

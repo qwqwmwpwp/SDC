@@ -36,7 +36,6 @@ namespace RPG4.LoadoutTemplate
         [SerializeField] private ContainerGridView gridView = new ContainerGridView();
         [SerializeField] private LoadoutFrame placement;
 
-        private ContainerDisplayProjection projection = ContainerDisplayProjection.Empty;
         private Color? normalHeaderColor;
         private LoadoutWindowSession session;
         private string groundInstructions;
@@ -97,22 +96,20 @@ namespace RPG4.LoadoutTemplate
             containerSlot?.Disconnect();
             ClearFeedback();
             gridView.Hide();
-            projection = ContainerDisplayProjection.Empty;
         }
 
-        private bool ApplyGrid(ContainerDisplaySnapshot grid, out string error)
+        private bool ApplyGrid(ContainerDisplaySnapshot state, out string error)
         {
-            if (string.IsNullOrWhiteSpace(grid.Id)) return Fail("容器快照编号不能为空。", out error);
-            if (grid.Kind != ContainerKind.None && !SupportedKind(grid.Kind)) return Fail("容器快照类别无效。", out error);
-            var layout = LayoutFor(grid);
-            if (!layout.Validate(out error) || !ValidatePrefabs(out error) ||
-                !ContainerDisplayProjection.TryFromSnapshot(grid, out var next, out error)) return false;
+            if (string.IsNullOrWhiteSpace(state.Id)) return Fail("容器快照编号不能为空。", out error);
+            if (state.Kind != ContainerKind.None && !SupportedKind(state.Kind)) return Fail("容器快照类别无效。", out error);
+            if (state.Grid == null) return Fail("容器快照缺少网格。", out error);
+            var layout = LayoutFor(state);
+            if (!layout.Validate(out error) || !ValidatePrefabs(out error)) return false;
 
-            Snapshot = grid;
-            projection = next;
-            ArrangeContents(grid);
-            gridView.Render(this, layout, grid.ValidCells, projection, cellPrefab, itemPrefab);
-            UpdateHeader(grid);
+            Snapshot = state;
+            ArrangeContents(state);
+            gridView.Render(this, layout, state, cellPrefab, itemPrefab);
+            UpdateHeader(state);
             ClearFeedback();
             return true;
         }
@@ -157,7 +154,7 @@ namespace RPG4.LoadoutTemplate
             title.text = state.Kind == ContainerKind.None
                 ? StorageTitle ?? (state.WithdrawalOnly ? "战利品" : "附近地面")
                 : TitleFor(state.Kind);
-            capacity.text = $"{projection.OccupiedCount} / {state.ValidCells.Count}";
+            capacity.text = $"{state.Grid.OccupiedCount} / {state.ValidCells.Count}";
             groundHint.SetActive(loot && !state.WithdrawalOnly);
         }
 
@@ -190,7 +187,7 @@ namespace RPG4.LoadoutTemplate
         {
             coordinate = default;
             return IsReady && LayoutFor(Snapshot).TryResolveCell(screen, camera, out coordinate)
-                && projection.ContainsCell(coordinate);
+                && Snapshot.Grid.ContainsCell(coordinate);
         }
 
         /// <summary>显示拖动操作给出的占格预览。</summary>
@@ -205,12 +202,11 @@ namespace RPG4.LoadoutTemplate
             placement.enabled = true;
         }
 
-        /// <summary>清除网格和容器槽上的交互反馈。</summary>
+        /// <summary>仅清除格区反馈，本体槽单独维护悬停和落点。</summary>
         internal void ClearFeedback()
         {
             if (placement) placement.enabled = false;
             gridView.ClearFeedback();
-            containerSlot?.SetFeedback(CellFeedback.Normal);
         }
 
         /// <summary>计算物品当前占地对应的像素尺寸。</summary>

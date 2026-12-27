@@ -41,17 +41,13 @@ internal sealed class RifleRaiseImporter : ScriptedImporter
             end.arm != 0f || end.elbow != 0f)
             throw new InvalidDataException("抬枪末帧必须回到源抵肩姿势。");
         var source = FootSupportClip.LoadSource(context, data.sourceGuid, data.sourceClipId);
-        var model = Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GetAssetPath(source)));
-        model.hideFlags = HideFlags.HideAndDontSave;
-        try
+        FootSupportClip.WithFirstFrame(source, root =>
         {
-            source.SampleAnimation(model, 0f);
-            var clip = Bake(model.transform, source, keys);
+            var clip = Bake(root, source, keys);
             clip.name = Path.GetFileNameWithoutExtension(context.assetPath);
             context.AddObjectToAsset("motion", clip);
             context.SetMainObject(clip);
-        }
-        finally { DestroyImmediate(model); }
+        });
     }
 
     // 以源片段首帧固定上身姿势，并只在有动作的骨骼上写入关键旋转。
